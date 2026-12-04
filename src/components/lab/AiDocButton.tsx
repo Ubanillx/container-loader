@@ -1,0 +1,124 @@
+"use client";
+
+/**
+ * AI 读单按钮（货物工具栏，常显）。
+ * 旧版逻辑见 app.deobf.js:4009-4098；文件解析与压缩见 @/lib/ai/readDocument。
+ * 成功后整体替换货物清单并提示核对；失败只影响本次读单，不影响手动录入与计算。
+ */
+
+import { useRef, useState, type ChangeEvent } from "react";
+import { useT } from "@/lib/i18n/useT";
+import { useAppStore } from "@/lib/store";
+import { fetchAiStatus } from "@/lib/ai/client";
+import { readDocumentToGoods } from "@/lib/ai/readDocument";
+
+interface DocStatus {
+  text: string;
+  error: boolean;
+}
+
+const FILE_ACCEPT = ".pdf,.txt,.csv,.md,.png,.jpg,.jpeg,.webp";
+
+export function AiDocButton() {
+  const { t, lang } = useT();
+  const aiConfigured = useAppStore((s) => s.aiConfigured);
+  const setAiStatus = useAppStore((s) => s.setAiStatus);
+  const replaceGoodsList = useAppStore((s) => s.replaceGoodsList);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isMobile = useAppStore((s) => s.isMobile);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<DocStatus | null>(null);
+
+  const handleClick = async () => {
+    if (busy) return;
+
+    let configured = aiConfigured;
+    if (configured === null) {
+      try {
+        const info = await fetchAiStatus();
+        setAiStatus(info.configured, info.model);
+        configured = info.configured;
+      } catch {
+        // 状态接口偶发失败时放行；聊天接口会返回更具体的中文错误。
+        configured = true;
+      }
+    }
+    if (configured === false) {
+      setStatus({ text: t("lab.notConfigured"), error: true });
+      return;
+    }
+    inputRef.current?.click();
+  };
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setBusy(true);
+    setStatus({ text: t("lab.parseStatus"), error: false });
+    try {
+      const goods = await readDocumentToGoods(file, lang);
+      replaceGoodsList(goods);
+      setStatus({ text: t("lab.parseOk", { n: goods.length }), error: false });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus({ text: `❌ ${message}（不影响手动录入与计算）`, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        id="btnAiDoc"
+        className="btn btn-soft btn-xs"
+        title={t("lab.docBtn")}
+        aria-busy={busy}
+        disabled={busy}
+        onClick={handleClick}
+      >
+        {t("lab.docBtn")}
+      </button>
+      <input
+        ref={inputRef}
+        id="aiFileIn"
+        type="file"
+        accept={FILE_ACCEPT}
+        className="hidden"
+        aria-label={t("lab.docBtn")}
+        onChange={handleFile}
+      />
+      {status ? (
+        <div
+          id="aiDocStatus"
+          role="status"
+          aria-live="polite"
+          className={`ai-status${status.error ? " err" : ""}`}
+          style={{
+            position: "fixed",
+            left: "50%",
+            bottom: isMobile ? "calc(110px + env(safe-area-inset-bottom))" : 16,
+            transform: "translateX(-50%)",
+            zIndex: 60,
+            width: "max-content",
+            maxWidth: "min(92vw, 560px)",
+            marginTop: 0,
+            padding: "8px 12px",
+            borderRadius: 10,
+            border: "1px solid var(--border)",
+            background: "var(--surface)",
+            boxShadow: "0 10px 30px rgba(15, 23, 42, 0.18)",
+            pointerEvents: "none",
+          }}
+        >
+          {busy ? <span className="ai-spin" /> : null}
+          {status.text}
+        </div>
+      ) : null}
+    </>
+  );
+}

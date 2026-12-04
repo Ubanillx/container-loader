@@ -1,0 +1,172 @@
+/**
+ * 货物导入模板下载（对应旧版 app.deobf.js:3832-3841 的 btnTpl）。
+ *
+ * 24 列三语表头 + 示例行 + sheet 名 + 文件名逐字对照旧版。
+ * 仅 xlsx 模板；导入侧另见 ./excel.ts（CSV 仅导入）。
+ */
+import type { Lang } from "@/lib/packing/types";
+
+type TemplateCell = string | number;
+
+interface TemplateText {
+  headers: string[];
+  sample: TemplateCell[];
+  sheetName: string;
+  fileName: string;
+}
+
+const TEMPLATE_TEXT: Record<Lang, TemplateText> = {
+  "zh-CN": {
+    headers: [
+      "名称",
+      "长",
+      "宽",
+      "高",
+      "单重",
+      "数量",
+      "是否托盘",
+      "托盘长",
+      "托盘宽",
+      "每层数量",
+      "每托层数",
+      "每托数量",
+      "托盘最大承重",
+      "托盘重",
+      "托盘高",
+      "允许水平旋转",
+      "向上",
+      "禁止堆叠",
+      "禁止滚动",
+      "优先级",
+      "分组",
+      "最大上层承重",
+      "堆码限制层数",
+      "顶层可侧放",
+    ],
+    sample: ["样品A", 400, 300, 300, 20, 50, "是", 1200, 1000, "", "", "", 1000, 0, 150, "是", "是", "否", "否", 1, "", 0, 0, "否"],
+    sheetName: "模板",
+    fileName: "装柜导入模板.xlsx",
+  },
+  en: {
+    headers: [
+      "Name",
+      "Length",
+      "Width",
+      "Height",
+      "Weight",
+      "Qty",
+      "IsPallet",
+      "PalletL",
+      "PalletW",
+      "PerLayer",
+      "PalletLayers",
+      "PerPallet",
+      "PalletMaxLoad",
+      "PalletTare",
+      "PalletH",
+      "AllowRotate",
+      "ThisWayUp",
+      "DoNotStack",
+      "DoNotRoll",
+      "Priority",
+      "Group",
+      "MaxTopLoad",
+      "MaxStackLayers",
+      "SideLayTopOnly",
+    ],
+    sample: [
+      "Sample A",
+      400,
+      300,
+      300,
+      20,
+      50,
+      "Yes",
+      1200,
+      1000,
+      "",
+      "",
+      "",
+      1000,
+      0,
+      150,
+      "Yes",
+      "Yes",
+      "No",
+      "No",
+      1,
+      "",
+      0,
+      0,
+      "No",
+    ],
+    sheetName: "Template",
+    fileName: "container_loading_template.xlsx",
+  },
+  ja: {
+    headers: [
+      "品名",
+      "長",
+      "幅",
+      "高",
+      "単重",
+      "数量",
+      "パレット",
+      "パレット長",
+      "パレット幅",
+      "1層あたり数量",
+      "パレット層数",
+      "パレット積載数",
+      "パレット最大耐荷重",
+      "パレット自重",
+      "パレット高",
+      "水平回転許可",
+      "天地無用",
+      "段積み禁止",
+      "転がし禁止",
+      "優先度",
+      "グループ",
+      "天面耐荷重",
+      "段積み上限",
+      "最上段のみ横積み可",
+    ],
+    sample: [
+      "サンプルA",
+      400,
+      300,
+      300,
+      20,
+      50,
+      "有",
+      1200,
+      1000,
+      "",
+      "",
+      "",
+      1000,
+      0,
+      150,
+      "有",
+      "有",
+      "無",
+      "無",
+      1,
+      "",
+      0,
+      0,
+      "無",
+    ],
+    sheetName: "テンプレート",
+    fileName: "コンテナ積載テンプレート.xlsx",
+  },
+};
+
+/** 下载填写模板（xlsx）；文件名与旧版一致 */
+export async function downloadTemplate(lang: Lang): Promise<void> {
+  const text = TEMPLATE_TEXT[lang] ?? TEMPLATE_TEXT["zh-CN"];
+  const XLSX = await import("xlsx");
+  const workbook = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([text.headers, text.sample]);
+  XLSX.utils.book_append_sheet(workbook, sheet, text.sheetName);
+  XLSX.writeFile(workbook, text.fileName);
+}

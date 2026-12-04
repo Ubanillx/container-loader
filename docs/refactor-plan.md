@@ -2,7 +2,7 @@
 
 > v2 修订：并入两份独立计划 QA 报告（`docs/qa-plan-report-architecture.md` 7 阻断/36 主要/13 次要；`docs/qa-plan-report-feasibility.md` 技术验证结论）。
 > 基线：git tag `baseline`；参考材料：`.reference/`（将随仓库提交作为迁移证据）。
-> 状态：待计划复核（第二轮）。
+> 状态：第二轮复核通过（docs/qa-plan-rereview.md：7/7 阻断闭环，放行 W2，放行补丁已全部落实）。
 
 ## 1. 背景与目标
 
@@ -21,7 +21,7 @@
 | PDF 导出 | **忠实旧版：Canvas 手绘页面 + 逐柜 3D 截图 addImage（jsPDF 2.5.1）**；不引入 autotable |
 | 方案对比 | 忠实旧版语义：`_plans` 仅**同规格非托盘货物**的网格排布备选（≤3，点击触发 Worker 重算）；UI 文案保持原样；不实现「混装方案」 |
 | 遗留清理 | 删除 html/worker/libs/serve 脚本/使用说明；移除嵌入父页面 hack、CDN、importmap、混淆产物；`.env*` 必须被忽略 |
-| 单位契约 | store 中货物尺寸恒 mm（cm 仅显示换算）；货物重量 kg；`ContainerSpec.maxLoad` 及所有 Worker 输入输出重量为**克**；详见 §4.3 单位表 |
+| 单位契约 | store 中货物尺寸恒 mm（cm 仅显示换算）；`Goods.weight/palletWeight/palletMaxLoad/maxTopWeight` 为 **kg**；`ContainerSpec.maxLoad`、`PackedItem/ContainerResult/weightBalance` 的重量为**克**（job 构造时仅 maxLoad kg→克）；详见 §4.3 单位表 |
 | 已知缺陷修复（有意差异） | ① 3D 颜色与卡片色点统一用 good.id；② 货物名/分组在浮层等处由 React 自动转义（旧版 innerHTML 未转义）；③ `<html lang>` 同步；④ 导出按钮在手动错误态禁用逻辑修复（旧版存在残留态）。以上均入 QA 基线差异清单 |
 | 依赖锁版 | next 16.5.0 / react 19.3.1 / three 0.160.1（=旧 r160）/ jspdf 2.5.1 / pdfjs-dist 3.11.174 / xlsx 0.20.3（SheetJS 官方 tarball）/ zustand 5.1.0 / tailwindcss 4.3.3 / vitest 5.1.2 |
 
@@ -89,8 +89,8 @@ src/
       theory.ts       # theoryCapacity（Mt 算法，纯函数，不写 store）
       pallet.ts       # T/R 层数、bt/Lt/vt 托盘布局/描述（供卡片预览与浮层共用）
       worker.ts       # 协议壳（ready/job/progress/result/error）
-    exporters/ excel.ts pdf.ts template.ts（模板在 importers 亦可，见 ownership）
-    importers/ excel.ts
+    exporters/ excel.ts pdf.ts
+    importers/ excel.ts template.ts
     ai/ prompts.ts readDocument.ts client.ts
     i18n/ dictionary.ts useT.ts modules/*.ts   # 按模块命名空间追加
     colors.ts format.ts goods.ts goodsReducer.ts store.ts compute.ts manual.ts resultEdit.ts viewerCapture.ts
@@ -128,11 +128,11 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 | 朝向 `te/ne/xe/be/resolveOrientationLock` | app:743-899,1299-1353；worker:458-605 | `packing/orientation.ts` |
 | 支撑/重校验/重量分布 `q/U/G/V/Y/X/K/se/le/ae/Z` | app:493-1074,709-728 | `packing/validate.ts` |
 | 托盘层数/布局/预览 `T/R/H/bt/Lt/vt` | app:211-371,3185-3413 | `packing/pallet.ts` + `ui/PalletPlanSvg` |
-| 理论容量 `Mt/St` | app:3414-3699 | `packing/theory.ts` + `setup/TheoryCapacityBox` |
+| 理论容量 `Mt/St` | app:3414-3699 | `packing/theory.ts`（对传入 good 副本回写 palletResolvedLayers/perPallet，调用方传副本并落库——faithful 旧版副作用）+ `setup/TheoryCapacityBox` |
 | 计算编排 `ye/ge/fe` | app:1105-1297 | `compute.ts` + `packing/client.ts` |
 | 手动 `Le/ve/Me/$e` | app:1355-1768,4192-4345 | `manual.ts` + `manual/ManualPanel` |
 | 结果 `Be/Ie/Pe/Te/He/Re`（Be=未装载聚合，非 3D） | app:1825-1978 | `results/*` |
-| 3D `ht/Mt(重建)/拾取/HUD/浮层`（Mt 名此处指 3D 更新函数，理论容量另见 theory） | app:2000-3183,2097-2224 | `viewer/*` |
+| 3D `ht`（重建渲染）+ 拾取/HUD/浮层 | app:2000-3183,2097-2224 | `viewer/*` |
 | 旋转/删除已选箱 | app:2097-2172 | `resultEdit.ts` + viewer UI |
 | 模板/导入 | app:3832-3998 | `importers/*` + `goods/GoodsToolbar` |
 | Excel 导出 | app:4398-4529 | `exporters/excel.ts` |
@@ -163,7 +163,7 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 ### 6.3 AI 实验室（完善启用）
 
 - 客户端：`AiDocButton`（工具栏）→ pdf（pdfjs 3.11.174 提取前 20 页、≤24000 字符）；txt/csv/md 直读 ≤24000；png/jpg/webp → **客户端压缩（≤2048px，JPEG q0.85，单图 ≤2MB，1 图）** → dataURL；prompt 原样（app:4027），temperature 0.1/expected JSON 数组解析 `/\x5B[\s\S]*\]/`，≤50 行导入并**替换**清单，提示核对；AI 计算/解读 payload 与 prompt 原样（app:4134,4177），temperature 0.3/0.4。
-- 代理 `/api/ai/chat`：入参 `{messages, temperature?, maxTokens?(≤4000), timeoutMs?(≤240000)}`；**images 仅接受 `data:image/(png|jpeg|webp);base64,`，解码后单图 ≤2MB、总量 ≤8MB**；body `content-length` 预检 + 读取时字节上限（≤12MB，超限 413）；仅同源 Origin 允许（另可配 `AI_ALLOWED_ORIGINS`）；内存令牌桶限流（IP 10 次/分，可配）；模型仅取 env（`AI_MODEL`/图片用 `AI_VISION_MODEL`）；上游仅 env `AI_BASE_URL`；`export const maxDuration = 300`；超时/上游 5xx → 502/504 中文错误；不记录正文/密钥。
+- 代理 `/api/ai/chat`：入参 `{messages, temperature?, maxTokens?(≤4000), timeoutMs?(≤240000)}`；**images 仅接受 `data:image/(png|jpeg|webp);base64,`，每条消息 1 图、总共 ≤4 图，单图解 base64 后 ≤2MB、总 ≤8MB**；body `content-length` 预检 + 读取时字节上限（≤12MB，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；上游超时统一 **240s**（服务端 AbortSignal，route `maxDuration=300`）；仅同源 Origin 允许（另可配 `AI_ALLOWED_ORIGINS`）；内存令牌桶限流（IP 10 次/分，可配）；模型仅取 env（`AI_MODEL`/图片用 `AI_VISION_MODEL`）；上游仅 env `AI_BASE_URL`；`export const maxDuration = 300`；超时/上游 5xx → 502/504 中文错误；不记录正文/密钥。
 - `/api/ai/status`：`{configured, model}`（不含密钥）；未配置时 UI 明确提示「AI 服务未配置…」，按钮可用但点击提示。
 - 旧版「1 图、250 字符?」等细节以 app:4009-4099 与 4134/4177 为准；AI 输出中文（prompt 固定中文，不改）。
 
@@ -185,10 +185,10 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 | allowRotate 勾选 | doNotRoll=false |
 | noSideLay 勾选 | sideTopOnly=false |
 | sideTopOnly 勾选且 !thisWayUp | noSideLay=false |
-| 任一标记变更 | S() 归一 + 重渲染朝向过滤 + 立即重算理论容量 |
+| 任一标记变更 | S() 归一 + 整卡重渲染 + `St()`（350ms 防抖重算理论容量，app:428-433） |
 | isPallet 切换 | 重算 R/H（托盘预览）；**不重渲染朝向下拉（保真旧版残留）** |
-| 尺寸/重量/托盘字段 | 500ms 防抖重算托盘预览+朝向下拉 |
-| 其他字段 | 立即重算理论容量 |
+| 尺寸/重量/托盘字段 | 500ms 防抖后：托盘预览(R/H) + 朝向下拉 + 理论容量（app:459-480） |
+| 其他字段 | `St()`（350ms 防抖重算理论容量，app:481-483） |
 
 ### 6.6 有意差异清单（QA 基线）
 
@@ -200,7 +200,7 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 
 - harness：`tests/packing/`；oracle=`tests/legacy-worker/` 旧 Worker（自 baseline 复制，worker_threads 垫片已验证）；新引擎直接 import。
 - 场景：≥20 固定（柜型×4 顺序、混装、托盘、6 朝向、标记矩阵、maxLayers/maxTopWeight、zonePacking±overlap、sameSkuStackOnly、uniformOrientation、单柜、autoQty、超门、超重、不可装、`_plans` 触发/不触发）+ ≥60 种子 fuzz。
-- 口径：**`timeBudgetMs=20000`**（与线上一致；实测同场景 ~40-50ms，远低预算）；每个场景断言 `budgetExhausted===false`；深比较 `result`+`result.goods`；忽略白名单（若结构内存在）：`_tag` 等内部瞬态字段由 A1 核对后固定清单，不得扩大。
+- 口径：**`timeBudgetMs=20000`**（与线上一致；实测同场景 ~40-50ms，远低预算）。**结果场景**断言 `budgetExhausted===false` 且深比较 `result`+`result.goods`；**错误场景**（不可装/超门/超重等）比较 `error.message`/`error.code`。忽略白名单由 A1 核对后固定（旧 Worker finalize 已删除 hash/points/pointSet/supportLinks/_tag，预期无需白名单），不得扩大。
 - 单位单测：cm/mm 双输入、maxLoad kg→克、导出单重 3 位小数、自动数量唯一性、单件 12000 上限。
 
 ### 7.2 浏览器与导出（QA-1 取证口径）
@@ -228,19 +228,21 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 - E（AI）：`components/lab/*`、`lib/ai/*`、`api/ai/*`、`i18n/modules/lab.ts`。
 - 共享库（validate/orientation/pallet/theory/colors/xlsx/format/goods/store/compute/viewerCapture）由 A1/主线交付，W2 只读 import；`GoodsToolbar` 由 B 预留 `<AiDocButton/>` 挂载点，E 的组件在 W3 由主线接线的办法改为：B 直接 import `@/components/lab/AiDocButton`（E 提供，W2 并行时该文件先行占位 stub，E 完成后自然生效——占位由主线在 W1 末提供）。
 
+**W1 退出条件（放行 W2 的门禁）**：A1 parity 全绿（固定+fuzz，错误场景比对 message/code）；A2 字典三模块交付 + i18n-scope.md；主线完成放行补丁（goods 归一化公式、types 可空、planIdx 归零、computing 禁用导出、README/metadata、AiDocButton stub、PalletPlanSvg/SectionCard 归属）后 B/C/D 开工；E 可在 stub 就绪后先行。
+
 ### W3（主线）
 
 组装 page/联调、PDF capture 接线、移动端、构建、浏览器烟雾。
 
 ### W4（并行 QA，隔离运行）
 
-- QA-1（功能等价）：只读产品代码（可在 `.scratch/qa1/` 写临时脚本/夹具）；旧版 `.qa-legacy/` 静态服务端口 8788；新版 `next dev -p 3101` 与 `next build && next start -p 3102`；浏览器双端取证；不跑 `next build`（由主线预构建或使用已构建产物，避免与 QA-2 冲突）。
-- QA-2（架构/质量）：独立 worktree `.qa-qa2/`（git worktree + 本机 node_modules 复用或 `npm ci`）；串行执行构建；静态检查+安全用例（§8.2）。
+- QA-1（功能等价）：只读产品代码（可在 `.scratch/qa1/` 写临时脚本/夹具）；旧版 `.qa-legacy/` 静态服务端口 8788；新版 `next dev -p 3101`（独立启动）与 `next start -p 3102` 使用 W3 预构建产物；**QA-1 不运行 next build**；浏览器双端取证落 `.qa-evidence/`。
+- QA-2（架构/质量）：独立 worktree `.qa-qa2/`（git worktree + 本机 node_modules 复用或 `npm ci`）；在自身 worktree 内独立构建（不与 QA-1 共享 `.next`）；静态检查+安全用例（§9.2）。
 - 证据目录 `.qa-evidence/`；报告 `docs/qa-functional-report.md`、`docs/qa-architecture-report.md`。
 
 ### W5（修复-复核）
 
-缺陷台账（ID/严重度/file:line/复现/证据/状态）；阻断/主要必修，次要由主线裁定；每修一个阻断必须新增 parity 或 QA 场景；复核=原缺陷步骤+触及模块直接回归+（引擎改动）全量 parity+lint/tsc/test/build；最大 3 轮；通过后记录结论、更新计划「决策变更」，方可宣告完成。
+缺陷台账 `docs/qa-defects.md`（ID/严重度/file:line/复现/证据/状态 open/fixed/verified/reopened）；阻断/主要必修，次要由主线裁定；每修一个阻断必须新增 parity 或 QA 场景；复核=原缺陷步骤+触及模块直接回归+（引擎改动）全量 parity+lint/tsc/test/build；最大 3 轮；通过后记录结论、更新计划「决策变更」，方可宣告完成。
 
 ## 9. QA 章程（可执行版）
 
@@ -249,11 +251,11 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 1. 默认 40HQ + 1000×800×600 qty 空：自动数量估算→汇总 8 项/明细重量分布/告警与旧版一致（golden JSON 预落盘于 tests/fixtures/golden/，由主线在 W3 生成并随仓库提交）。
 2. 混装三 SKU：orderComparison 4 行「采用」标记、柜页签、未装载 chip、双击/单击选中与浮层（**无 `_plans`**——断言不出现方案行）。
 3. 单规格同尺寸多 SKU（不同 name）：`_plans` ≤3、推荐/当前徽章、点击方案行→Worker 重算→`_planSel` 高亮；混装/托盘场景断言无方案行。
-4. 托盘全套参数：卡片预览 SVG/note/理论容量/3D 托盘；进叉方向 long/short 生效。
+4. 托盘全套参数：卡片预览 SVG/note/理论容量/3D 托盘；进叉方向 long/short 生效；**模板下载**（24 列表头三语、示例行、文件名）。
 5. 运输标志矩阵 + 联动 + 朝向过滤 + 禁翻滚锁定；`sideTopOnly` 仅顶层侧放标注。
-6. 手动：托盘拒绝/越界/重叠/支撑/层数/同类/禁散货/数量不一致/逐行错误/导入自动（跳过托盘+确认）/2000 上限/清空后导出禁用。
+6. 手动：托盘拒绝/越界/重叠/支撑/层数/同类/禁散货/数量不一致/逐行错误/导入自动（跳过托盘+确认）/2000 上限；**清空手动行后结果仍在、导出仍可用（保真）；存在行错误时导出禁用；清空货物清单不清结果、导出仍可用（保真）**。
 7. 3D：旋转成功与失败 alert、删除 confirm→未装载出现「手动从装载方案移除」、orderComparison 清空、相机回默认、HUD 折叠、墙体透明、标签裁剪、>2500 关闭阴影（构造 2600 箱）。
-8. 导出：Excel 三 sheet/列/单重 3 位/汇总/未装载/文件名（解析比较）；PDF 页数/逐页栅格/3D 截图存在/文件名/中文文案。
+8. 导出：Excel 三 sheet/列/单重 3 位/汇总/未装载/文件名（解析比较）；PDF 页数/逐页栅格/3D 截图存在/文件名/中文文案/**未装载清单与仓库作业说明版块存在**。
 9. 反馈：mock 上游 success/failure、空内容 alert、非法邮箱→空串断言（请求体）、4900 截断、成功清空、发送中禁用。
 10. AI：未配置提示；mock 网关：读单（txt/图片 dataURL 结构/pdf 文本提取）、计算、解读、50 上限、替换货物提示；`http(s)://` 图→400、5 图→400、>2MB 图→400、超大 body→413、匿名高频→429。
 11. i18n：en/ja/zh 全页截图；`?lang=xx`→zh；`<html lang>` 与 adv-toggle 文案；中文-only 豁免清单核对。
@@ -279,7 +281,7 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 5. 视觉：桌面/移动/深色/三语与旧版基线 diff 通过（§6.6 差异清单除外）；
 6. AI：mock 网关全流程 + 未配置降级；安全用例全过；
 7. 边界：200 货物/12000 件/2000 手动箱/50 AI 行/20 PDF 页/4 图/4900 反馈/12MB body；
-8. 仓库仅含新应用 + docs + .reference + baseline tag（legacy 工作树删除）。
+8. 仓库仅含新应用 + docs + .reference + baseline tag；**legacy 工作树与旧文件的删除仅在 W5 复核通过、确认不再需要双端对照后执行**（删除后仍可用 `git show baseline:` 取证）。
 
 ## 11. 风险与对策
 

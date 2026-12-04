@@ -1,0 +1,16 @@
+import type { PackOrder } from "./types";
+
+export const MIN_SUPPORT_RATIO = 0.8;
+export const PALLET_OVERHANG_PER_SIDE = 20;
+export const PACKING_EPS = 0.01;
+export const MAX_PACKING_ITEMS = 12000;
+export const MAX_AUTO_QUANTITY = 12000;
+export const PACK_ORDERS: PackOrder[] = ["bottom", "inside", "door", "side"];
+
+/** app 与 worker 共享的版本令牌，不匹配时提示强制刷新（沿用原版机制） */
+export const PACKING_WORKER_VERSION = "cl-next-1";
+
+/** Worker 结果看门狗（原版 30s） */
+export const WORKER_TIMEOUT_MS = 30000;
+/** 单次计算时间预算（原版 20s） */
+export const DEFAULT_TIME_BUDGET_MS = 20000;
