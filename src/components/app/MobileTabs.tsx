@@ -1,5 +1,6 @@
 "use client";
 
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore, type MobilePanel } from "@/lib/store";
 
@@ -15,21 +16,24 @@ export function MobileTabs() {
     preview: t("app.tabPreview"),
     result: t("app.tabResult"),
   };
+  const paneIds = { setup: "leftCol", preview: "midCol", result: "rightCol" };
   return (
-    <nav id="mTabs" className="m-tabs" role="tablist" aria-label={t("app.tabsAria")}>
-      {PANELS.map((p) => (
-        <button
-          key={p}
-          type="button"
-          className={`m-tab${panel === p ? " is-active" : ""}`}
-          data-panel={p}
-          role="tab"
-          aria-selected={panel === p}
-          onClick={() => setPanel(p)}
-        >
-          {labels[p]}
-        </button>
-      ))}
-    </nav>
+    <SegmentedControl
+      id="mTabs"
+      asNav
+      listClassName="m-tabs"
+      activeClassName="is-active"
+      ariaLabel={t("app.tabsAria")}
+      value={panel}
+      onValueChange={setPanel}
+      items={PANELS.map((value) => ({
+        value,
+        id: `mTab-${value}`,
+        dataPanel: value,
+        controls: paneIds[value],
+        label: labels[value],
+        className: "m-tab",
+      }))}
+    />
   );
 }

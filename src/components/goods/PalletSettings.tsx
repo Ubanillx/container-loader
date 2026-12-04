@@ -13,6 +13,7 @@ import type { Goods } from "@/lib/packing/types";
 import { dimLabel, dimToDisplay } from "@/lib/format";
 import { palletLevelLayoutUI, palletPlanText } from "@/lib/packing/pallet";
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
+import { SelectField } from "@/components/ui/SelectField";
 import {
   applyGoodsNumber,
   applyGoodsPalletFace,
@@ -20,6 +21,8 @@ import {
   scheduleTheoryRecompute,
   useNumberDraft,
 } from "@/lib/goodsReducer";
+
+const AUTO_PALLET_FACE = "__auto__";
 
 /** 编号输入（dim/kg 单位换算由调用方决定；draft 保留录入过程文本） */
 function NumberField({
@@ -164,19 +167,19 @@ export function PalletSettings({ good }: { good: Goods }) {
         <NumberField field="palletWeight" label={t("goods.palletWeight")} value={good.palletWeight} unit={unit} onCommit={handleNumber("palletWeight")} />
         <label className="flex flex-col gap-0.5">
           {t("goods.forkEntry")}
-          <select
-            data-f="palletFace"
-            value={good.palletFace ?? ""}
-            onChange={(e) => {
-              const value = e.target.value;
-              updateGoods(good.id, (g) => applyGoodsPalletFace(g, value));
+          <SelectField
+            dataF="palletFace"
+            value={good.palletFace || AUTO_PALLET_FACE}
+            onValueChange={(value) => {
+              updateGoods(good.id, (g) => applyGoodsPalletFace(g, value === AUTO_PALLET_FACE ? "" : value));
               scheduleTheoryRecompute();
             }}
-          >
-            <option value="">{t("goods.forkAuto")}</option>
-            <option value="long">{t("goods.forkLong")}</option>
-            <option value="short">{t("goods.forkShort")}</option>
-          </select>
+            options={[
+              { value: AUTO_PALLET_FACE, label: t("goods.forkAuto") },
+              { value: "long", label: t("goods.forkLong") },
+              { value: "short", label: t("goods.forkShort") },
+            ]}
+          />
         </label>
       </div>
 
@@ -189,16 +192,16 @@ export function PalletSettings({ good }: { good: Goods }) {
         ) : (
           <>
             <div className={`text-[11px] ${noteColor} mb-1`}>{note}</div>
-            <div className="text-[11px] text-slate-600 mb-1">
+            <div className="text-[11px] text-[var(--copy)] mb-1">
               <b>{t("goods.palletPlanTitle")}</b> · {palletPlanText(good)}
             </div>
-            <div className="bg-white border border-amber-200 p-2">
+            <div className="border border-[var(--border)] bg-[var(--surface)] p-2">
               <PalletPlanSvg layout={validLayout} palletL={good.palletL} palletW={good.palletW} size={220} />
             </div>
-            <div className="flex items-center gap-3 text-[10px] text-slate-500 mt-1">
+            <div className="flex items-center gap-3 text-[10px] text-[var(--muted)] mt-1">
               <span className="inline-flex items-center gap-1">
                 <span
-                  className="inline-block w-3 h-3 rounded"
+                  className="inline-block w-3 h-3 rounded-[2px]"
                   style={{ background: "#fef3c7", border: "1px solid #d97706" }}
                 />
                 {t("goods.palletLegendA", { dims: `${validLayout.oA[0]}×${validLayout.oA[1]}` })}
@@ -206,7 +209,7 @@ export function PalletSettings({ good }: { good: Goods }) {
               {validLayout.rB > 0 && validLayout.oB ? (
                 <span className="inline-flex items-center gap-1">
                   <span
-                    className="inline-block w-3 h-3 rounded"
+                    className="inline-block w-3 h-3 rounded-[2px]"
                     style={{ background: "#dbeafe", border: "1px solid #2563eb" }}
                   />
                   {t("goods.palletLegendB", { dims: `${validLayout.oB[0]}×${validLayout.oB[1]}` })}

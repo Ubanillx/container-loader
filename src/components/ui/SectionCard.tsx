@@ -21,7 +21,7 @@ export function SectionCard({
   className?: string;
 }) {
   return (
-    <section id={id} className={`tool-card${className ? ` ${className}` : ""}`}>
+    <section id={id} className={className ? `tool-card ${className}` : "tool-card"}>
       <div className="sec-head">
         {num !== undefined ? <span className="sec-num">{num}</span> : null}
         <h2>{title}</h2>

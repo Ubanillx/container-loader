@@ -1,3 +1,4 @@
+import { dict as workspaceDict } from "./modules/workspace";
 import type { Lang } from "@/lib/packing/types";
 import { dict as commonDict } from "./modules/common";
 import { dict as errorsDict } from "./modules/errors";
@@ -12,6 +13,7 @@ import { dict as viewerDict } from "./modules/viewer";
 export type DictEntry = Record<Lang, string>;
 
 const MODULES: Record<string, Record<string, DictEntry>> = {
+  workspace: workspaceDict,
   shell: shellDict,
   common: commonDict,
   errors: errorsDict,
@@ -30,6 +32,7 @@ const MODULES: Record<string, Record<string, DictEntry>> = {
  * 豁免清单见 docs/i18n-scope.md。
  */
 export const DICT: Record<string, DictEntry> = {
+  ...workspaceDict,
   ...shellDict,
   ...commonDict,
   ...errorsDict,

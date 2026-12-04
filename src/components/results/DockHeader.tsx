@@ -1,0 +1,80 @@
+"use client";
+
+import { ChevronDown, ChevronUp, Maximize2, Minimize2, PanelBottomClose, PanelBottomOpen, TriangleAlert } from "lucide-react";
+import { Collapsible, Tabs } from "radix-ui";
+import { Button } from "@/components/ui/Button";
+import { useT } from "@/lib/i18n/useT";
+import type { DockTab } from "@/lib/layoutStore";
+import { useAppStore } from "@/lib/store";
+import { ContainerTabs } from "./ContainerTabs";
+import { describeCg, type deriveResultMetrics } from "./resultMetrics";
+
+export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metrics, onToggle, onToggleMax }: {
+  tab: DockTab;
+  collapsed: boolean;
+  maximized: boolean;
+  canExpand: boolean;
+  counts: Record<DockTab, number>;
+  metrics: ReturnType<typeof deriveResultMetrics>;
+  onToggle: () => void;
+  onToggleMax: () => void;
+}) {
+  const { t, lang } = useT();
+  const result = useAppStore((s) => s.result);
+  const activeContainer = useAppStore((s) => s.activeContainer);
+  const detailCollapsed = useAppStore((s) => s.detailCollapsed);
+  const setDetailCollapsed = useAppStore((s) => s.setDetailCollapsed);
+  const active = result?.containers[activeContainer];
+  const balance = active?.weightBalance;
+  const note = active && balance && metrics.activeWeight && !metrics.resultWeightOutdated ? describeCg(balance, active.spec, lang)?.note : null;
+  const cgText = note ? t(note.key, note.params)
+    : metrics.resultWeightOutdated ? "—" : metrics.cgOffsetText ?? "—";
+  const total = balance ? balance.innerWeight + balance.doorWeight : 0;
+  const innerPercent = total && balance ? Math.round(balance.innerWeight / total * 100) : 0;
+  const toggleLabel = t(collapsed ? "results.dockExpand" : "results.dockCollapse");
+  const maxLabel = t(maximized ? "layout.dockRestore" : "layout.dockMaximize");
+  const ToggleIcon = collapsed ? PanelBottomOpen : PanelBottomClose;
+  const MaxIcon = maximized ? Minimize2 : Maximize2;
+  const tabLabels = { detail: "results.tabDetail", warnings: "results.tabWarnings", strategy: "results.tabStrategy" } as const;
+
+  return (
+    <div className="dock-head" onClick={(event) => {
+      if (collapsed && canExpand && !(event.target as Element).closest("button")) onToggle();
+    }}>
+      <ContainerTabs />
+      <Tabs.List className="dock-tablist" aria-label={t("results.evidenceTitle")}>
+        {(Object.keys(tabLabels) as DockTab[]).map((value) => {
+          const count = counts[value].toLocaleString(lang);
+          const [prefix, suffix] = t(tabLabels[value]).split("{n}");
+          const warning = value === "warnings" && counts.warnings > 0;
+          return <Tabs.Trigger className="dock-tab" key={value} value={value} aria-label={t(tabLabels[value], { n: count })}>
+            {warning && <TriangleAlert size={13} aria-hidden="true" />}
+            {prefix.trimEnd()}<span className={`dock-badge${warning ? " dock-badge-warn" : ""}`}>{count}</span>{suffix}
+          </Tabs.Trigger>;
+        })}
+      </Tabs.List>
+      <div className="dock-summary-bar" hidden={!collapsed}>
+        <span className={note ? "stat-warning" : undefined}>{note && <TriangleAlert size={12} aria-hidden="true" />}{t("results.barCg", { text: cgText })}</span>
+        <span>{t("results.barBalance", { a: total ? innerPercent : "—", b: total ? 100 - innerPercent : "—" })}</span>
+        <span className={counts.warnings ? "stat-warning" : undefined}>{counts.warnings > 0 && <TriangleAlert size={12} aria-hidden="true" />}{t("results.tabWarnings", { n: counts.warnings.toLocaleString(lang) })}</span>
+        <span>{t("results.barRows", { n: counts.detail.toLocaleString(lang) })}</span>
+        <span className={metrics.missingCount ? "stat-warning" : undefined}>{t("results.barMissingWeight", { n: metrics.missingCount.toLocaleString(lang) })}</span>
+      </div>
+      <div className="dock-tools" data-tab={tab}>
+        <Button id="btnDetailToggle" type="button" size="xs" variant="ghost" aria-expanded={!detailCollapsed}
+          aria-controls="detailArea" onClick={() => setDetailCollapsed(!detailCollapsed)}>
+          {detailCollapsed ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronUp size={12} aria-hidden="true" />}
+          {t(detailCollapsed ? "results.showPositions" : "results.groupPositions")}
+        </Button>
+        <Button variant="ghost" size="xs" className="workspace-icon dock-max" title={maxLabel} aria-label={maxLabel}
+          aria-pressed={maximized} onClick={onToggleMax}><MaxIcon size={15} aria-hidden="true" /></Button>
+        <Collapsible.Trigger asChild aria-controls="rightCol">
+          <Button variant="ghost" size="xs" className="workspace-icon dock-collapse" title={toggleLabel} aria-label={toggleLabel} aria-disabled={!canExpand || undefined}
+            {...(collapsed ? { "data-dock-expand": "" } : { "data-dock-collapse": "" })}>
+            <ToggleIcon size={16} aria-hidden="true" />
+          </Button>
+        </Collapsible.Trigger>
+      </div>
+    </div>
+  );
+}

@@ -10,7 +10,7 @@ import type { DictEntry } from "../dictionary";
  */
 export const dict: Record<string, DictEntry> = {
   // 启用版新卡片标题：旧版无对应译文，en/ja 暂保留中文（见 docs/i18n-scope.md 追加节）。
-  "lab.cardTitle": { "zh-CN": "🤖 AI 助手", en: "🤖 AI 助手", ja: "🤖 AI 助手" },
+  "lab.cardTitle": { "zh-CN": "🤖 AI 助手", en: "AI assistant", ja: "AI アシスタント" },
 
   // 读单按钮：旧版 i18n-static.js:132 真实三语。
   "lab.docBtn": { "zh-CN": "🤖 AI 读单", en: "🤖 AI Parse", ja: "🤖 AI 読取" },

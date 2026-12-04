@@ -7,7 +7,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { colorForGood, shadedColor } from "@/lib/colors";
 import { registerViewerCapture } from "@/lib/viewerCapture";
-import type { Lang, PackedItem, PackingResult } from "@/lib/packing/types";
+import type { ContainerSpec, Lang, PackedItem, PackingResult } from "@/lib/packing/types";
 import type { SelectionRef } from "@/lib/store";
 
 /**
@@ -20,7 +20,7 @@ import type { SelectionRef } from "@/lib/store";
  * - 托盘底座 RoundedBox、箱体 RoundedBox + 顶面名称 CanvasTexture 标签（仅未被遮挡的最高箱，≤2500）；
  * - 层排交替色由 shade 决定（旧版 re()），按 SKU 配色统一 colorForGood(id)；
  * - >2500 箱关闭阴影；
- * - 每次重建（含选中）相机回默认位（旧版 ht 内置行为）；
+ * - 相机预设按视口取景，选择货物及切换着色时保留当前视角；
  * - 严格 dispose：重建时释放临时资源，卸载时释放所有缓存/纹理/渲染器。
  */
 
@@ -40,13 +40,20 @@ export interface ViewerSceneController {
   build(options: ViewerBuildOptions, dark: boolean): void;
   clear(): void;
   resize(): void;
+  setViewPreset(preset: ViewPreset): void;
+  focusItem(item: PackedItem): void;
   capture(index: number): string | null;
 }
 
+export type ViewPreset = "iso" | "side" | "door";
+
+const VIEW_DIRECTIONS: Record<ViewPreset, [number, number, number]> = {
+  iso: [0.78, 0.82, 1],
+  side: [0, 0.002, 1],
+  door: [1, 0.002, 0],
+};
+
 interface ThemePalette {
-  floor: number;
-  grid: number;
-  wall: number;
   containerEdge: number;
   cargoEdge: number;
   hemiGround: number;
@@ -55,18 +62,12 @@ interface ThemePalette {
 function paletteFor(dark: boolean): ThemePalette {
   return dark
     ? {
-        floor: 1124676,
-        grid: 2770535,
-        wall: 1454159,
-        containerEdge: 8103641,
+        containerEdge: 0x94a3b8,
         cargoEdge: 14214904,
         hemiGround: 727596,
       }
     : {
-        floor: 15331061,
-        grid: 13884648,
-        wall: 14674422,
-        containerEdge: 6583435,
+        containerEdge: 0x475569,
         cargoEdge: 988970,
         hemiGround: 14673904,
       };
@@ -202,39 +203,69 @@ function createFloorTexture(
   return { map, bumpMap };
 }
 
-/** 地面接触阴影贴图（旧版 ht 内联） */
-function createBlobTexture(): THREE.CanvasTexture {
+function createStudioTexture(length: number, width: number, dark: boolean, kind: "grid" | "shadow"): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
-  canvas.height = 256;
+  canvas.height = 512;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.clearRect(0, 0, 1024, 256);
-    const layers = [
-      { alpha: 0.22, padX: 52, padY: 32, r: 36 },
-      { alpha: 0.35, padX: 36, padY: 22, r: 26 },
-      { alpha: 0.45, padX: 20, padY: 12, r: 16 },
-    ];
-    for (const layer of layers) {
-      ctx.fillStyle = "rgba(0, 0, 0, " + layer.alpha + ")";
-      const x = layer.padX;
-      const y = layer.padY;
-      const w = 1024 - layer.padX * 2;
-      const h = 256 - layer.padY * 2;
-      const r = layer.r;
+    const halfX = canvas.width / 2;
+    const halfY = canvas.height / 2;
+    if (kind === "grid") {
+      ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.11)" : "rgba(51, 65, 85, 0.09)";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + w - r, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-      ctx.lineTo(x + w, y + h - r);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-      ctx.lineTo(x + r, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
-      ctx.fill();
+      const stepX = canvas.width * 1000 / length;
+      const stepY = canvas.height * 1000 / width;
+      for (let x = halfX % stepX; x < canvas.width; x += stepX) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+      }
+      for (let y = halfY % stepY; y < canvas.height; y += stepY) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+      }
+      ctx.stroke();
+      ctx.globalCompositeOperation = "destination-in";
     }
+    ctx.translate(halfX, halfY);
+    ctx.scale(halfX, halfY);
+    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    if (kind === "grid") {
+      gradient.addColorStop(0, "#fff");
+      gradient.addColorStop(0.46, "rgba(255, 255, 255, 0.88)");
+      gradient.addColorStop(1, "rgba(255, 255, 255, 0)");
+    } else {
+      gradient.addColorStop(0, dark ? "rgba(0, 0, 0, 0.52)" : "rgba(15, 23, 42, 0.22)");
+      gradient.addColorStop(0.62, dark ? "rgba(0, 0, 0, 0.38)" : "rgba(15, 23, 42, 0.16)");
+      gradient.addColorStop(1, "rgba(15, 23, 42, 0)");
+    }
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-1, -1, 2, 2);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+function createDimensionTexture(value: number, dark: boolean, lang: Lang): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const label = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(value) + " mm";
+    ctx.font = '500 36px "Consolas", monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const halfWidth = Math.min(124, ctx.measureText(label).width / 2 + 12);
+    ctx.fillStyle = dark ? "rgba(15, 23, 42, 0.9)" : "rgba(248, 250, 252, 0.93)";
+    ctx.beginPath();
+    ctx.roundRect(128 - halfWidth, 7, 2 * halfWidth, 50, 8);
+    ctx.fill();
+    ctx.fillStyle = dark ? "#cbd5e1" : "#475569";
+    ctx.fillText(label, 128, 33, 228);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -300,7 +331,7 @@ function createDoorSignMaterial(lang: Lang): THREE.MeshBasicMaterial {
       lang === "en"
         ? "bold 64px system-ui, sans-serif"
         : 'bold 68px system-ui, "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = "rgba(244, 63, 94, 0.78)";
+    ctx.fillStyle = "#94a3b8";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(lang === "en" ? "DOOR" : lang === "ja" ? "ドア" : "柜门", 128, 66);
@@ -337,16 +368,21 @@ class ViewerScene implements ViewerSceneController {
   private walls: WallEntry[] = [];
   private current: ViewerBuildOptions | null = null;
   private dark = prefersDark();
+  private viewPreset: ViewPreset = "iso";
+  private framedPosition = new THREE.Vector3();
+  private framedTarget = new THREE.Vector3();
 
   private tempGeometries: THREE.BufferGeometry[] = [];
   private tempMaterials: THREE.Material[] = [];
+  private tempTextures: THREE.Texture[] = [];
+  private dimensionCallouts: { group: THREE.Group; label: THREE.Sprite; direction: THREE.Vector3 }[] = [];
+  private readonly viewDirection = new THREE.Vector3();
   private readonly geometryCache = new Map<string, THREE.BufferGeometry>();
   private readonly materialCache = new Map<string, THREE.Material>();
   private readonly surfaceTextureCache = new Map<string, { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }>();
   private readonly floorTextureCache = new Map<string, { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture }>();
   private readonly nameMaterialCache = new Map<string, THREE.MeshBasicMaterial>();
   private readonly doorMaterialCache = new Map<Lang, THREE.MeshBasicMaterial>();
-  private blobTexture: THREE.CanvasTexture | null = null;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -411,7 +447,7 @@ class ViewerScene implements ViewerSceneController {
     if (this.disposed) return;
     this.controls.update();
     this.updateWallOpacity();
-    this.renderer.render(this.scene, this.camera);
+    this.render();
   };
 
   private pushTemp<T extends THREE.BufferGeometry>(geometry: T): T {
@@ -422,6 +458,11 @@ class ViewerScene implements ViewerSceneController {
   private pushTempMaterial<T extends THREE.Material>(material: T): T {
     this.tempMaterials.push(material);
     return material;
+  }
+
+  private pushTempTexture<T extends THREE.Texture>(texture: T): T {
+    this.tempTextures.push(texture);
+    return texture;
   }
 
   private cachedGeometry<T extends THREE.BufferGeometry>(key: string, create: () => T): T {
@@ -507,22 +548,103 @@ class ViewerScene implements ViewerSceneController {
     return created;
   }
 
-  private syncSize(): void {
-    const width = this.canvas.clientWidth || 800;
-    const height = this.canvas.clientHeight || 440;
+  private syncSize(): boolean {
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    if (!width || !height) return false;
+    const changed = this.camera.aspect !== width / height;
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    return changed;
   }
 
   resize(): void {
     if (this.disposed) return;
-    this.syncSize();
-    this.renderer.render(this.scene, this.camera);
+    if (this.syncSize() && this.camera.position.distanceToSquared(this.framedPosition) < 1 &&
+        this.controls.target.distanceToSquared(this.framedTarget) < 1) {
+      this.frameView();
+    }
+    // setSize resets the drawing buffer. Paint before yielding to the browser.
+    this.render();
+  }
+
+  setViewPreset(preset: ViewPreset): void {
+    if (this.disposed) return;
+    this.viewPreset = preset;
+    this.frameView();
+    this.render();
+  }
+
+  focusItem(item: PackedItem): void {
+    const center = new THREE.Vector3(item.x + item.L / 2, item.z + item.H / 2, item.y + item.W / 2);
+    this.camera.position.add(center.clone().sub(this.controls.target));
+    this.controls.target.copy(center);
+    this.controls.update();
+    this.updateWallOpacity();
+    this.render();
+  }
+
+  private frameView(): void {
+    const spec = this.current?.result.containers[this.current.activeIndex]?.spec;
+    if (!spec) return;
+
+    const target = new THREE.Vector3(spec.l / 2, spec.h / 2, spec.w / 2);
+    const direction = new THREE.Vector3(...VIEW_DIRECTIONS[this.viewPreset]).normalize();
+    const right = new THREE.Vector3().crossVectors(this.camera.up, direction).normalize();
+    const up = new THREE.Vector3().crossVectors(direction, right);
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(0.45, this.camera.aspect));
+    const margin = this.dimensionOffset(spec);
+    const cameraRadius = Math.hypot(spec.l + margin, spec.h + 120, spec.w + margin) / 2;
+    const minFov = Math.min(vFov, hFov);
+    const sphereDistance = cameraRadius / Math.sin(minFov / 2);
+    const xSlope = Math.tan(vFov / 2) * this.camera.aspect;
+    const ySlope = Math.tan(vFov / 2);
+    const compact = this.canvas.clientWidth < 600;
+    // Fit the oriented container inside the unobstructed part of the viewport.
+    // Check each corner at its actual depth so side and door views remain legible.
+    let cornerDistance = 0;
+    for (const x of [-target.x - 60, target.x + margin + 160]) {
+      for (const y of [-target.y - 70, target.y + 100]) {
+        for (const z of [-target.z, target.z + margin + 160]) {
+          const corner = new THREE.Vector3(x, y, z);
+          cornerDistance = Math.max(cornerDistance, corner.dot(direction) + Math.max(
+            Math.abs(corner.dot(right)) / (xSlope * (compact ? 0.86 : 0.83)),
+            Math.abs(corner.dot(up)) / (ySlope * (compact ? 0.60 : 0.78)),
+          ));
+        }
+      }
+    }
+    const framing = this.camera.aspect >= 1.1 ? 0.96 : 1.08;
+    const distance = this.viewPreset === "iso" ? sphereDistance * framing : Math.max(cornerDistance, sphereDistance * 0.3);
+
+    // Discard any remaining drag inertia before applying a preset.
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(direction, distance);
+    this.camera.near = Math.max(1, Math.min(32, Math.max(spec.l, spec.w, spec.h) * 0.005));
+    this.camera.updateProjectionMatrix();
+    this.controls.minDistance = distance * 0.15;
+    this.controls.maxDistance = distance * 2.5;
+    this.controls.update();
+    this.controls.enableDamping = true;
+    this.framedPosition.copy(this.camera.position);
+    this.framedTarget.copy(this.controls.target);
+    this.updateWallOpacity();
   }
 
   render(): void {
     if (this.disposed) return;
+    if (this.dimensionCallouts.length) {
+      this.camera.getWorldDirection(this.viewDirection);
+      const scale = 18 * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / Math.max(1, this.canvas.clientHeight);
+      for (const { group, label, direction } of this.dimensionCallouts) {
+        group.visible = Math.abs(this.viewDirection.dot(direction)) < 0.92;
+        label.scale.set(4 * scale, scale, 1);
+      }
+    }
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -539,13 +661,16 @@ class ViewerScene implements ViewerSceneController {
     this.content = new THREE.Group();
     this.scene.add(this.content);
     this.walls = [];
+    this.dimensionCallouts = [];
   }
 
   private disposeTemp(): void {
     for (const geometry of this.tempGeometries) geometry.dispose();
     for (const material of this.tempMaterials) material.dispose();
+    for (const texture of this.tempTextures) texture.dispose();
     this.tempGeometries = [];
     this.tempMaterials = [];
+    this.tempTextures = [];
   }
 
   private updateWallOpacity(): void {
@@ -625,8 +750,83 @@ class ViewerScene implements ViewerSceneController {
     this.content.add(mesh);
   }
 
+  private addStudioGround(spec: ContainerSpec): void {
+    const gridLength = Math.max(spec.l * 2.2, 12000);
+    const gridWidth = Math.max(spec.w * 4, spec.l * 1.1, 9000);
+    const addPlane = (length: number, width: number, y: number, kind: "grid" | "shadow") => {
+      const map = this.pushTempTexture(createStudioTexture(length, width, this.dark, kind));
+      const plane = new THREE.Mesh(
+        this.pushTemp(new THREE.PlaneGeometry(length, width)),
+        this.pushTempMaterial(new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false })),
+      );
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(spec.l / 2, y, spec.w / 2);
+      plane.raycast = () => {};
+      this.content.add(plane);
+    };
+    addPlane(gridLength, gridWidth, -58, "grid");
+    addPlane(spec.l * 1.23, spec.w * 1.58, -54, "shadow");
+
+    const plinth = new THREE.Mesh(
+      this.pushTemp(new THREE.BoxGeometry(spec.l + 48, 30, spec.w + 48)),
+      this.pushTempMaterial(new THREE.MeshStandardMaterial({
+        color: this.dark ? 0x243349 : 0x8b9bb0,
+        roughness: 0.55,
+        metalness: 0.34,
+        envMapIntensity: this.dark ? 0.65 : 0.3,
+      })),
+    );
+    plinth.position.set(spec.l / 2, -18, spec.w / 2);
+    plinth.receiveShadow = true;
+    plinth.raycast = () => {};
+    this.content.add(plinth);
+  }
+
+  private dimensionOffset(spec: ContainerSpec): number {
+    return THREE.MathUtils.clamp(Math.min(spec.w, spec.h) * 0.22, 180, 580);
+  }
+
+  private addDimensions(spec: ContainerSpec, lang: Lang): void {
+    const { l, w, h } = spec;
+    const offset = this.dimensionOffset(spec);
+    const lineMaterial = this.pushTempMaterial(new THREE.LineBasicMaterial({
+      color: this.dark ? 0x94a3b8 : 0x64748b, transparent: true, opacity: 0.8, depthWrite: false,
+    }));
+    const addAxis = (start: THREE.Vector3, end: THREE.Vector3, outward: THREE.Vector3, value: number) => {
+      const direction = end.clone().sub(start).normalize();
+      const a = start.clone().addScaledVector(outward, offset);
+      const b = end.clone().addScaledVector(outward, offset);
+      const points = [a, b];
+      const tick = offset * 0.13;
+      for (const [edge, point] of [[start, a], [end, b]]) {
+        points.push(edge.clone().addScaledVector(outward, tick), point.clone().addScaledVector(outward, tick * 0.7));
+        const slash = outward.clone().add(direction).multiplyScalar(tick * 0.48);
+        points.push(point.clone().sub(slash), point.clone().add(slash));
+      }
+
+      const group = new THREE.Group();
+      const lines = new THREE.LineSegments(this.pushTemp(new THREE.BufferGeometry().setFromPoints(points)), lineMaterial);
+      lines.raycast = () => {};
+      group.add(lines);
+      const map = this.pushTempTexture(createDimensionTexture(value, this.dark, lang));
+      const label = new THREE.Sprite(this.pushTempMaterial(new THREE.SpriteMaterial({
+        map, sizeAttenuation: false, depthWrite: false, transparent: true,
+      })));
+      label.position.copy(a).lerp(b, 0.5);
+      label.renderOrder = 2;
+      label.raycast = () => {};
+      group.add(label);
+      this.content.add(group);
+      this.dimensionCallouts.push({ group, label, direction });
+    };
+    addAxis(new THREE.Vector3(0, -34, w), new THREE.Vector3(l, -34, w), new THREE.Vector3(0, 0, 1), l);
+    addAxis(new THREE.Vector3(l, -34, 0), new THREE.Vector3(l, -34, w), new THREE.Vector3(1, 0, 0), w);
+    addAxis(new THREE.Vector3(l, 0, w), new THREE.Vector3(l, h, w), new THREE.Vector3(0, 0, 1), h);
+  }
+
   build(options: ViewerBuildOptions, dark: boolean): void {
     if (this.disposed) return;
+    const previous = this.current;
     this.current = options;
     this.dark = dark;
     const palette = paletteFor(dark);
@@ -635,7 +835,7 @@ class ViewerScene implements ViewerSceneController {
 
     this.disposeTemp();
     this.replaceContent();
-    this.syncSize();
+    const resized = this.syncSize();
 
     const result = options.result;
     const container = result.containers[options.activeIndex];
@@ -643,7 +843,7 @@ class ViewerScene implements ViewerSceneController {
       this.renderer.render(this.scene, this.camera);
       return;
     }
-    const spec = result.spec;
+    const spec = container.spec;
     const items = container.items;
     const smallScene = items.length <= 2500;
 
@@ -665,47 +865,7 @@ class ViewerScene implements ViewerSceneController {
     shadowCamera.far = radius * 6;
     shadowCamera.updateProjectionMatrix();
 
-    const gridSize = Math.max(spec.l * 3.2, 32000);
-    const grid = new THREE.GridHelper(
-      gridSize,
-      64,
-      dark ? 3890050 : 9741240,
-      dark ? 1451322 : 14870768
-    );
-    grid.position.set(spec.l / 2, -54.6, spec.w / 2);
-    const gridMaterial = grid.material as THREE.Material;
-    gridMaterial.transparent = true;
-    gridMaterial.opacity = dark ? 0.32 : 0.42;
-    gridMaterial.depthWrite = false;
-    grid.raycast = () => {};
-    this.content.add(grid);
-
-    const shadowPlane = new THREE.Mesh(
-      this.pushTemp(new THREE.PlaneGeometry(gridSize, gridSize)),
-      this.pushTempMaterial(new THREE.ShadowMaterial({ opacity: dark ? 0.38 : 0.22 }))
-    );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.set(spec.l / 2, -55, spec.w / 2);
-    shadowPlane.receiveShadow = true;
-    shadowPlane.raycast = () => {};
-    this.content.add(shadowPlane);
-
-    this.blobTexture ??= createBlobTexture();
-    const blob = new THREE.Mesh(
-      this.pushTemp(new THREE.PlaneGeometry(spec.l * 1.06, spec.w * 1.2)),
-      this.pushTempMaterial(
-        new THREE.MeshBasicMaterial({
-          map: this.blobTexture,
-          transparent: true,
-          opacity: dark ? 0.85 : 0.62,
-          depthWrite: false,
-        })
-      )
-    );
-    blob.rotation.x = -Math.PI / 2;
-    blob.position.set(spec.l / 2, -54.2, spec.w / 2);
-    blob.raycast = () => {};
-    this.content.add(blob);
+    this.addStudioGround(spec);
 
     const floor = this.floorTexture(spec.l, spec.w);
     const floorMesh = new THREE.Mesh(
@@ -725,38 +885,6 @@ class ViewerScene implements ViewerSceneController {
     floorMesh.receiveShadow = true;
     floorMesh.raycast = () => {};
     this.content.add(floorMesh);
-
-    const base = new THREE.Mesh(
-      this.pushTemp(new THREE.BoxGeometry(spec.l, 45, spec.w)),
-      this.pushTempMaterial(
-        new THREE.MeshStandardMaterial({
-          color: dark ? 1976635 : 3359061,
-          roughness: 0.7,
-          metalness: 0.3,
-        })
-      )
-    );
-    base.position.set(spec.l / 2, -22.5, spec.w / 2);
-    base.receiveShadow = true;
-    base.castShadow = true;
-    base.raycast = () => {};
-    this.content.add(base);
-
-    // 1m 网格线
-    const linePositions: number[] = [];
-    for (let x = 1000; x < spec.l - 0.5; x += 1000) linePositions.push(x, 0, 0, x, 0, spec.w);
-    for (let z = 1000; z < spec.w - 0.5; z += 1000) linePositions.push(0, 0, z, spec.l, 0, z);
-    const lineGeometry = new THREE.BufferGeometry();
-    lineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
-    const gridLines = new THREE.LineSegments(
-      this.pushTemp(lineGeometry),
-      this.pushTempMaterial(
-        new THREE.LineBasicMaterial({ color: palette.grid, transparent: true, opacity: 0.65 })
-      )
-    );
-    gridLines.position.y = 0.6;
-    gridLines.raycast = () => {};
-    this.content.add(gridLines);
 
     // 四周墙 / 柜门（半透明，随视角自适应）
     const addWall = (
@@ -800,16 +928,16 @@ class ViewerScene implements ViewerSceneController {
       });
     };
 
-    addWall(spec.w, spec.h, new THREE.Vector3(0, spec.h / 2, spec.w / 2), Math.PI / 2, 0, new THREE.Vector3(-1, 0, 0), "wall", 0.08);
-    addWall(spec.l, spec.h, new THREE.Vector3(spec.l / 2, spec.h / 2, 0), 0, 0, new THREE.Vector3(0, 0, -1), "wall", 0.08);
-    addWall(spec.l, spec.h, new THREE.Vector3(spec.l / 2, spec.h / 2, spec.w), Math.PI, 0, new THREE.Vector3(0, 0, 1), "wall", 0.08);
-    addWall(spec.l, spec.w, new THREE.Vector3(spec.l / 2, spec.h, spec.w / 2), 0, Math.PI / 2, new THREE.Vector3(0, 1, 0), "wall", 0.05);
+    addWall(spec.w, spec.h, new THREE.Vector3(0, spec.h / 2, spec.w / 2), Math.PI / 2, 0, new THREE.Vector3(-1, 0, 0), "wall", 0.04);
+    addWall(spec.l, spec.h, new THREE.Vector3(spec.l / 2, spec.h / 2, 0), 0, 0, new THREE.Vector3(0, 0, -1), "wall", 0.04);
+    addWall(spec.l, spec.h, new THREE.Vector3(spec.l / 2, spec.h / 2, spec.w), Math.PI, 0, new THREE.Vector3(0, 0, 1), "wall", 0.04);
+    addWall(spec.l, spec.w, new THREE.Vector3(spec.l / 2, spec.h, spec.w / 2), 0, Math.PI / 2, new THREE.Vector3(0, 1, 0), "wall", 0.025);
 
     // 柜门框 + 锁杆
-    const postWidth = Math.max(68, Math.min(100, spec.w * 0.038));
-    const railHeight = Math.max(50, Math.min(78, spec.w * 0.028));
+    const postWidth = Math.max(16, Math.min(25, spec.w * 0.012));
+    const railHeight = Math.max(14, Math.min(22, spec.w * 0.01));
     const frameMaterial = this.pushTempMaterial(
-      new THREE.MeshStandardMaterial({ color: dark ? 4674921 : 6583435, roughness: 0.45, metalness: 0.65 })
+      new THREE.MeshBasicMaterial({ color: palette.containerEdge })
     );
     const darkFrameMaterial = this.pushTempMaterial(
       new THREE.MeshStandardMaterial({ color: dark ? 3359061 : 4674921, roughness: 0.5, metalness: 0.75 })
@@ -858,24 +986,29 @@ class ViewerScene implements ViewerSceneController {
       addFrame(crossGeometry, darkFrameMaterial, i * crossSpacing, -railHeight / 2, spec.w / 2);
     }
 
-    const doorX = spec.l + 2;
+    const doorX = spec.l + postWidth;
+    const bracket = Math.min(190, spec.w * 0.12, spec.h * 0.12);
     const doorLinePositions = [
+      doorX, bracket, 0,
       doorX, 0, 0,
-      doorX, spec.h, 0,
-      doorX, spec.h, 0,
-      doorX, spec.h, spec.w,
-      doorX, spec.h, spec.w,
+      doorX, 0, 0,
       doorX, 0, spec.w,
       doorX, 0, spec.w,
-      doorX, 0, 0,
-      doorX, 0, spec.w / 2,
-      doorX, spec.h, spec.w / 2,
+      doorX, bracket, spec.w,
+      doorX, spec.h, bracket,
+      doorX, spec.h, 0,
+      doorX, spec.h, 0,
+      doorX, spec.h - bracket, 0,
+      doorX, spec.h, spec.w - bracket,
+      doorX, spec.h, spec.w,
+      doorX, spec.h, spec.w,
+      doorX, spec.h - bracket, spec.w,
     ];
     const doorLineGeometry = new THREE.BufferGeometry();
     doorLineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(doorLinePositions, 3));
     const doorLines = new THREE.LineSegments(
       this.pushTemp(doorLineGeometry),
-      this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 16478597, transparent: true, opacity: 0.85 }))
+      this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 0xe11d48 }))
     );
     doorLines.renderOrder = 2;
     doorLines.raycast = () => {};
@@ -914,103 +1047,84 @@ class ViewerScene implements ViewerSceneController {
     const containerWire = new THREE.LineSegments(
       this.edgeGeometry(spec.l, spec.h, spec.w),
       this.pushTempMaterial(
-        new THREE.LineBasicMaterial({ color: palette.containerEdge, transparent: true, opacity: 0.35 })
+        new THREE.LineBasicMaterial({ color: palette.containerEdge, transparent: true, opacity: 0.62 })
       )
     );
     containerWire.position.set(spec.l / 2, spec.h / 2, spec.w / 2);
     containerWire.raycast = () => {};
     this.content.add(containerWire);
+    this.addDimensions(spec, options.lang);
 
     // 托盘 / 箱体 + 名称标签
-    const cargoEdgeMaterial = this.pushTempMaterial(
-      new THREE.LineBasicMaterial({ color: palette.cargoEdge, transparent: true, opacity: 0.25 })
-    );
-    const addEdges = (length: number, height: number, width: number, position: THREE.Vector3, item: PackedItem, index: number, part: string): void => {
-      if (!(height > 0)) return;
-      const edges = new THREE.LineSegments(this.edgeGeometry(length, height, width), cargoEdgeMaterial);
-      edges.position.copy(position);
-      edges.userData = Object.assign({}, item, { boxIdx: index, part });
-      edges.raycast = () => {};
-      this.content.add(edges);
+    const selectedIndex = options.selection?.containerIdx === options.activeIndex ? options.selection.itemIdx : -1;
+    const selectedItem = items[selectedIndex];
+    const fadedMaterials = new Map<string, THREE.Material>();
+    const materialAtOpacity = (material: THREE.Material, opacity: number) => {
+      if (opacity === 1) return material;
+      const key = `${material.id}:${opacity}`;
+      const cached = fadedMaterials.get(key);
+      if (cached) return cached;
+      const faded = this.pushTempMaterial(material.clone());
+      faded.transparent = true;
+      faded.opacity *= opacity;
+      faded.depthWrite = false;
+      fadedMaterials.set(key, faded);
+      return faded;
     };
-
+    const cargoEdgeMaterial = this.pushTempMaterial(
+      new THREE.LineBasicMaterial({ color: palette.cargoEdge, transparent: true, opacity: 0.25, depthWrite: false })
+    );
     const labelIndexes = this.visibleLabelIndexes(items);
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
       const color = colorForGood(Number(item.refId ?? item.colorKey ?? 0));
       const baseColor = options.shade ? shadedColor(color, item) : color;
+      const opacity = !selectedItem || index === selectedIndex ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22;
+      const addCargoPart = (height: number, bottom: number, material: THREE.Material, part: string, radius?: number) => {
+        if (!(height > 0)) return;
+        const mesh = new THREE.Mesh(this.roundedBox(item.L, height, item.W, radius), materialAtOpacity(material, opacity));
+        mesh.position.set(item.x + item.L / 2, bottom + height / 2, item.y + item.W / 2);
+        mesh.castShadow = smallScene && opacity === 1;
+        mesh.receiveShadow = smallScene;
+        mesh.userData = Object.assign({}, item, { boxIdx: index, part });
+        this.content.add(mesh);
+
+        const edges = new THREE.LineSegments(this.edgeGeometry(item.L, height, item.W), materialAtOpacity(cargoEdgeMaterial, opacity));
+        edges.position.copy(mesh.position);
+        edges.raycast = () => {};
+        this.content.add(edges);
+      };
 
       if (item.isPallet) {
         const palletHeight = Number(item.palletH) || 0;
-        if (palletHeight > 0) {
-          const geometry = this.roundedBox(item.L, palletHeight, item.W, 3);
-          const mesh = new THREE.Mesh(geometry, this.boxMaterial(9133620, 0.75, 0.08));
-          mesh.position.set(item.x + item.L / 2, item.z + palletHeight / 2, item.y + item.W / 2);
-          mesh.castShadow = smallScene;
-          mesh.receiveShadow = smallScene;
-          mesh.userData = Object.assign({}, item, { boxIdx: index, part: "pallet" });
-          this.content.add(mesh);
-          addEdges(item.L, palletHeight, item.W, mesh.position, item, index, "palletEdge");
-        }
+        addCargoPart(palletHeight, item.z, this.boxMaterial(9133620, 0.75, 0.08), "pallet", 3);
         const goodsHeight = Number(item.goodsH) || 0;
-        if (goodsHeight > 0) {
-          const geometry = this.roundedBox(item.L, goodsHeight, item.W);
-          const mesh = new THREE.Mesh(geometry, this.boxMaterial(baseColor));
-          mesh.position.set(
-            item.x + item.L / 2,
-            item.z + palletHeight + goodsHeight / 2,
-            item.y + item.W / 2
-          );
-          mesh.castShadow = smallScene;
-          mesh.receiveShadow = smallScene;
-          mesh.userData = Object.assign({}, item, { boxIdx: index, part: "goods" });
-          this.content.add(mesh);
-          addEdges(item.L, goodsHeight, item.W, mesh.position, item, index, "goodsEdge");
-        }
+        addCargoPart(goodsHeight, item.z + palletHeight, this.boxMaterial(baseColor), "goods");
       } else {
-        const geometry = this.roundedBox(item.L, item.H, item.W);
-        const mesh = new THREE.Mesh(geometry, this.boxMaterial(baseColor));
-        mesh.position.set(item.x + item.L / 2, item.z + item.H / 2, item.y + item.W / 2);
-        mesh.castShadow = smallScene;
-        mesh.receiveShadow = smallScene;
-        mesh.userData = Object.assign({}, item, { boxIdx: index, part: "carton" });
-        this.content.add(mesh);
-        addEdges(item.L, item.H, item.W, mesh.position, item, index, "cartonEdge");
+        addCargoPart(item.H, item.z, this.boxMaterial(baseColor), "carton");
       }
 
-      if (labelIndexes.has(index)) this.addNameLabel(item, index);
+      if (opacity === 1 && labelIndexes.has(index)) this.addNameLabel(item, index);
     }
 
     // 选中框
-    const selection = options.selection;
-    if (selection && selection.containerIdx === options.activeIndex && items[selection.itemIdx]) {
-      const item = items[selection.itemIdx];
+    if (selectedItem) {
+      const item = selectedItem;
       const selectionBox = new THREE.LineSegments(
-        this.pushTemp(new THREE.EdgesGeometry(this.pushTemp(new THREE.BoxGeometry(item.L, item.H, item.W)))),
-        this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 16498468, linewidth: 3 }))
+        this.edgeGeometry(item.L, item.H, item.W),
+        this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, depthWrite: false }))
       );
       selectionBox.position.set(item.x + item.L / 2, item.z + item.H / 2, item.y + item.W / 2);
-      selectionBox.userData = { boxIdx: selection.itemIdx, part: "sel" };
+      selectionBox.scale.setScalar(1.003);
+      selectionBox.renderOrder = 4;
       selectionBox.raycast = () => {};
       this.content.add(selectionBox);
     }
 
-    // 相机每次重建回默认位（旧版保真）
-    const center = new THREE.Vector3(spec.l / 2, spec.h / 2, spec.w / 2);
-    const cameraRadius =
-      Math.sqrt((spec.l + 520) * (spec.l + 520) + (spec.h + 80) * (spec.h + 80) + spec.w * spec.w) / 2;
-    const fov = (this.camera.fov * Math.PI) / 180;
-    const distance = (cameraRadius / Math.sin(fov / 2)) * 1.12;
-    const direction = new THREE.Vector3(1, 0.82, 1).normalize();
-    this.camera.position.copy(center.clone().add(direction.multiplyScalar(distance)));
-    this.camera.lookAt(center);
-    this.controls.target.copy(center);
-    this.controls.minDistance = distance * 0.15;
-    this.controls.maxDistance = distance * 2.5;
-    this.controls.update();
+    if (resized || previous?.result !== result || previous.activeIndex !== options.activeIndex) this.frameView();
 
     this.updateWallOpacity();
-    this.renderer.render(this.scene, this.camera);
+    this.render();
   }
 
   /** PDF 截图：临时渲染指定柜 → render → toDataURL → 恢复当前柜 */
@@ -1019,15 +1133,31 @@ class ViewerScene implements ViewerSceneController {
     const current = this.current;
     if (!current.result.containers[index]) return null;
 
-    this.build({ ...current, activeIndex: index, selection: null }, this.dark);
-    let dataUrl: string | null = null;
+    const position = this.camera.position.clone();
+    const target = this.controls.target.clone();
+    const framedPosition = this.framedPosition.clone();
+    const framedTarget = this.framedTarget.clone();
+    const preset = this.viewPreset;
+    const { minDistance, maxDistance } = this.controls;
     try {
-      dataUrl = this.renderer.domElement.toDataURL("image/png");
+      this.build({ ...current, activeIndex: index, selection: null }, this.dark);
+      this.setViewPreset("iso");
+      return this.renderer.domElement.toDataURL("image/png");
     } catch {
-      dataUrl = null;
+      return null;
+    } finally {
+      this.viewPreset = preset;
+      this.build(current, this.dark);
+      this.camera.position.copy(position);
+      this.controls.target.copy(target);
+      this.controls.minDistance = minDistance;
+      this.controls.maxDistance = maxDistance;
+      this.controls.update();
+      this.framedPosition.copy(framedPosition);
+      this.framedTarget.copy(framedTarget);
+      this.updateWallOpacity();
+      this.render();
     }
-    this.build(current, this.dark);
-    return dataUrl;
   }
 
   dispose(): void {
@@ -1066,8 +1196,7 @@ class ViewerScene implements ViewerSceneController {
     }
     this.doorMaterialCache.clear();
 
-    this.blobTexture?.dispose();
-    this.blobTexture = null;
+    this.sun.shadow.dispose();
     this.envTarget.dispose();
     this.scene.environment = null;
     this.renderer.dispose();
@@ -1129,14 +1258,22 @@ export function useViewerScene({
     registerViewerCapture({
       captureContainer: (index) => scene?.capture(index) ?? null,
     });
-    const observer = new ResizeObserver(() => scene?.resize());
+    let resizeFrame = 0;
+    const queueResize = () => {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        scene?.resize();
+      });
+    };
+    const observer = new ResizeObserver(queueResize);
     observer.observe(canvas);
-    const onWindowResize = () => scene?.resize();
-    window.addEventListener("resize", onWindowResize);
+    window.addEventListener("resize", queueResize);
 
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", onWindowResize);
+      window.removeEventListener("resize", queueResize);
+      cancelAnimationFrame(resizeFrame);
       registerViewerCapture(null);
       controllerRef.current = null;
       scene?.dispose();

@@ -7,20 +7,25 @@
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import { CONTAINER_TYPES } from "@/lib/goods";
-import { SectionCard } from "@/components/ui/SectionCard";
+import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
+import { Collapsible, Popover } from "radix-ui";
+import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
+import { Switch } from "@/components/ui/Switch";
 import { scheduleContainerSetupSync, scheduleTheoryRecompute } from "@/lib/goodsReducer";
 import { AdvancedOptions } from "./AdvancedOptions";
-import { TheoryCapacityBox } from "./TheoryCapacityBox";
+import { TheoryCapacityBox, useTheoryCapacityState } from "./TheoryCapacityBox";
 
-type NumericContainerField = "cl" | "cw" | "ch" | "cm" | "cdw" | "cdh" | "cgap";
+type NumericContainerField = "cl" | "cw" | "ch" | "cm" | "cgap";
 
-export function ContainerSetupCard() {
+export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
   const { t } = useT();
   const container = useAppStore((s) => s.container);
   const patchContainer = useAppStore((s) => s.patchContainer);
+  const theory = useTheoryCapacityState();
 
   const updateNumber = (field: NumericContainerField, raw: string) => {
-    patchContainer({ [field]: Number(raw) || 0 } as Partial<typeof container>);
+    patchContainer({ [field]: Number(raw) || 0 });
   };
 
   const handleType = (value: string) => {
@@ -41,31 +46,19 @@ export function ContainerSetupCard() {
     scheduleContainerSetupSync();
   };
 
-  return (
-    <SectionCard num={1} title={t("setup.title")} hint={t("setup.hint")}>
+  const typeLabel = container.ctype === "CUSTOM" ? t("common.custom") : container.ctype;
+  const dims = [container.cl, container.cw, container.ch].map((value) => value.toLocaleString()).join(" × ");
+  const typeSelector = (
+    <SelectField id="ctype" ariaLabel={t("setup.type")} value={container.ctype} onValueChange={handleType}
+      variant={mobile ? "default" : "header"} options={[
+        ...["20GP", "40GP", "40HQ", "45HQ"].map((value) => ({ value, label: value })),
+        { value: "CUSTOM", label: t("common.custom") },
+      ]} />
+  );
+  const fields = (
+    <div className="setup-fields tool-card">
       <div className="grid grid-cols-2 gap-3">
-        <label className="fld">
-          {t("setup.type")}
-          <select id="ctype" value={container.ctype} onChange={(e) => handleType(e.target.value)}>
-            <option value="20GP">20GP</option>
-            <option value="40GP">40GP</option>
-            <option value="40HQ">40HQ</option>
-            <option value="45HQ">45HQ</option>
-            <option value="CUSTOM">{t("common.custom")}</option>
-          </select>
-        </label>
-        <label className="fld" title={t("setup.gapTitle")}>
-          {t("setup.gap")}
-          <input
-            id="cgap"
-            type="number"
-            value={container.cgap}
-            onChange={(e) => {
-              updateNumber("cgap", e.target.value);
-              scheduleTheoryRecompute();
-            }}
-          />
-        </label>
+        {mobile ? <label className="fld">{t("setup.type")}{typeSelector}</label> : null}
         <label className="fld">
           {t("setup.innerLength")}
           <input
@@ -106,10 +99,69 @@ export function ContainerSetupCard() {
           {t("setup.payload")}
           <input id="cm" type="number" value={container.cm} onChange={(e) => updateNumber("cm", e.target.value)} />
         </label>
+        <label className="fld" title={t("setup.gapTitle")}>
+          {t("setup.gap")}
+          <input id="cgap" type="number" value={container.cgap} onChange={(e) => {
+            updateNumber("cgap", e.target.value);
+            scheduleTheoryRecompute();
+          }} />
+        </label>
+        <label className="single-container-option">
+          <Switch id="singleContainer" checked={container.singleContainer}
+            onCheckedChange={(singleContainer) => patchContainer({ singleContainer })} />
+          <span>{t("goods.singleContainer")}</span>
+        </label>
       </div>
 
       <AdvancedOptions />
-      <TheoryCapacityBox />
-    </SectionCard>
+      <TheoryCapacityBox state={theory} />
+    </div>
+  );
+
+  if (mobile) {
+    return (
+      <Collapsible.Root className="mobile-setup">
+        <Collapsible.Trigger className="setup-disclosure">
+          <SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />
+          <strong>{typeLabel}</strong>
+          <span>{dims} mm</span>
+          <span className="setup-theory-label">{t("setup.theoryShort")}</span>
+          <ChevronDown className="disclosure-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
+        </Collapsible.Trigger>
+        <Collapsible.Content forceMount className="setup-disclosure-content">{fields}</Collapsible.Content>
+      </Collapsible.Root>
+    );
+  }
+
+  const load = container.cm.toLocaleString();
+  const spec = t("setup.compactSpec", { dims, load });
+  return (
+    <div className="desktop-setup">
+      {typeSelector}
+      <span className="container-spec" title={spec}>
+        {t("setup.compactSpec").split(/(\{dims\}|\{load\})/).map((part) => {
+          if (part === "{dims}") return <span key={part} className="spec-value">{dims}</span>;
+          if (part === "{load}") return <span key={part} className="spec-value">{load}</span>;
+          return part;
+        })}
+      </span>
+      <Popover.Root>
+        <Popover.Trigger asChild>
+          <Button size="xs" variant="ghost" className="setup-trigger" aria-label={t("setup.parameters")} title={t("setup.parameters")}>
+            <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>{t("setup.parameters")}</span>
+          </Button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content className="setup-popover" aria-label={t("setup.popoverTitle")} align="start" sideOffset={8} collisionPadding={8} onCloseAutoFocus={(event) => event.preventDefault()}>
+            <header className="workspace-dialog-head">
+              <h2>{t("setup.popoverTitle")}</h2>
+              <Popover.Close asChild><Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("app.closeDialog")}><X size={15} aria-hidden="true" /></Button></Popover.Close>
+            </header>
+            {fields}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
   );
 }

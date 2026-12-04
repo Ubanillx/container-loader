@@ -1,23 +1,29 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { PanelLeftClose } from "lucide-react";
+import { Tabs } from "radix-ui";
 import { translate, useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import { cancelAutoCompute } from "@/lib/compute";
 import type { Lang } from "@/lib/packing/types";
-import { MobileTabs } from "./MobileTabs";
+import { WorkspaceHeader } from "./WorkspaceHeader";
 import { MobileActionDock } from "./MobileActionDock";
 import { ActionBar } from "./ActionBar";
+import { ComputingOverlay } from "./ComputingOverlay";
 import { EmptyHint } from "./EmptyHint";
+import { LeftRail } from "./LeftRail";
+import { useWorkbenchLayout } from "./useWorkbenchLayout";
 import { ContainerSetupCard } from "@/components/setup/ContainerSetupCard";
 import { GoodsPanel } from "@/components/goods/GoodsPanel";
 import { ManualPanel } from "@/components/manual/ManualPanel";
-import { AiLabPanel } from "@/components/lab/AiLabPanel";
 import { Viewer3D } from "@/components/viewer/Viewer3D";
-import { FeedbackCard } from "@/components/feedback/FeedbackCard";
-import { SummaryArea } from "@/components/results/SummaryArea";
-import { DetailArea } from "@/components/results/DetailArea";
+import { ResultsDock } from "@/components/results/ResultsDock";
+import { Button } from "@/components/ui/Button";
+import { Splitter } from "@/components/ui/Splitter";
+import { DOCK_SNAP, LEFT_SNAP } from "@/lib/layoutStore";
+import { useWorkspacePersistence } from "@/lib/persistence";
 
 function parseLang(raw: string | null): Lang {
   const v = (raw || "zh-CN").toLowerCase();
@@ -25,13 +31,20 @@ function parseLang(raw: string | null): Lang {
 }
 
 export function ContainerLoaderApp() {
-  const { lang } = useT();
+  const { t, lang } = useT();
   const setLang = useAppStore((s) => s.setLang);
   const isMobile = useAppStore((s) => s.isMobile);
   const setIsMobile = useAppStore((s) => s.setIsMobile);
   const mobilePanel = useAppStore((s) => s.mobilePanel);
   const mode = useAppStore((s) => s.mode);
   const result = useAppStore((s) => s.result);
+  const calcState = useAppStore((s) => s.calcState);
+  const computing = useAppStore((s) => s.computing);
+  const [manualTab, setManualTab] = useState<"goods" | "manual">("manual");
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useWorkspacePersistence();
+  const layout = useWorkbenchLayout({ workspaceRef, manual: mode === "manual", isMobile, hasResult: Boolean(result) });
+  const [weightFocus, setWeightFocus] = useState<{ id: number } | null>(null);
   const urlLang = parseLang(useSearchParams().get("lang"));
 
   useEffect(() => {
@@ -68,39 +81,87 @@ export function ContainerLoaderApp() {
     return () => window.removeEventListener("pagehide", onPageHide);
   }, []);
 
+  useEffect(() => {
+    if (!weightFocus) return;
+    let focusFrame = 0;
+    const frame = requestAnimationFrame(() => {
+      focusFrame = requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLInputElement>(`#leftCol [data-id="${weightFocus.id}"] input[data-f="weight"]`);
+        input?.focus({ preventScroll: true });
+        input?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
+    });
+    return () => { cancelAnimationFrame(frame); cancelAnimationFrame(focusFrame); };
+  }, [weightFocus]);
+
+  const selectGood = (id: number) => {
+    useAppStore.getState().setSelectedGoodId(id);
+    setManualTab("goods");
+  };
+
+  const editWeight = (id: number) => {
+    selectGood(id);
+    layout.setLeftCollapsed(false);
+    if (isMobile) useAppStore.getState().setMobilePanel("setup");
+    setWeightFocus({ id });
+  };
+
+  const collapseLeft = () => layout.setLeftCollapsed(true);
+
   return (
-    <div className="tool-shell w-full p-2 lg:px-3 lg:py-4">
-      <MobileTabs />
-      <div className="workspace flex flex-col lg:flex-row gap-4 lg:gap-5 items-start">
-        <div
+    <div className="tool-shell">
+      <WorkspaceHeader
+        setup={isMobile ? null : <ContainerSetupCard mobile={false} />}
+        actions={isMobile ? null : <ActionBar />}
+        onEditWeight={editWeight}
+      />
+      <div className="workspace" ref={workspaceRef} data-left={layout.leftCollapsed ? "collapsed" : "open"}
+        data-dock={layout.dockCollapsed ? "collapsed" : layout.dockMax ? "max" : "open"}>
+        <aside
           id="leftCol"
-          className="nice-scroll w-full lg:w-[360px] xl:w-[380px] lg:shrink-0 lg:self-start lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto space-y-3.5 lg:pr-1"
+          role={isMobile ? "tabpanel" : undefined}
+          aria-labelledby={isMobile ? "mTab-setup" : undefined}
         >
-          <ContainerSetupCard />
-          <GoodsPanel />
-          {mode === "manual" ? <ManualPanel /> : null}
-          <AiLabPanel />
-          {!isMobile ? <ActionBar /> : null}
-        </div>
+          {isMobile ? <ContainerSetupCard mobile /> : null}
+          {layout.leftCollapsed ? <LeftRail onExpand={() => layout.setLeftCollapsed(false)}
+            onSelectGood={(id) => { selectGood(id); layout.setLeftCollapsed(false); }} onEditWeight={editWeight} /> : null}
+          <Tabs.Root className="rail-tabs" value={mode === "manual" ? manualTab : "goods"} onValueChange={(value) => setManualTab(value === "goods" ? "goods" : "manual")}>
+            {mode === "manual" ? (
+              <div className="rail-mode-head" data-cargo-active={manualTab === "goods"}>
+                <Tabs.List className="segmented-control rail-tab-list" aria-label={t("action.modesAria")}>
+                  <Tabs.Trigger className="segmented-item" value="goods">{t("goods.title")}</Tabs.Trigger>
+                  <Tabs.Trigger className="segmented-item" value="manual">{t("action.manual")}</Tabs.Trigger>
+                </Tabs.List>
+                {!isMobile && manualTab === "manual" ? <Button variant="ghost" size="xs" className="workspace-icon" data-left-collapse=""
+                  title={t("layout.leftCollapse")} aria-label={t("layout.leftCollapse")} aria-controls="leftCol" aria-expanded
+                  onClick={collapseLeft}><PanelLeftClose size={16} aria-hidden="true" /></Button> : null}
+              </div>
+            ) : null}
+            <Tabs.Content value="goods" forceMount className="rail-goods" role={mode === "auto" ? "presentation" : undefined}>
+              <GoodsPanel onCollapse={collapseLeft} />
+            </Tabs.Content>
+            {mode === "manual" ? <Tabs.Content value="manual" forceMount className="rail-manual"><ManualPanel /></Tabs.Content> : null}
+          </Tabs.Root>
+        </aside>
 
-        <div id="midCol" className="flex w-full flex-col gap-4 lg:flex-1 lg:min-w-0">
-          {!result ? <EmptyHint /> : null}
-          {result && result.containers.length > 0 ? <Viewer3D /> : null}
-        </div>
+        <Splitter className="splitter-left" orientation="vertical" targetRef={workspaceRef} cssVar="--left-w"
+          value={layout.leftWidth} {...layout.left} collapsed={layout.leftCollapsed} collapseBelow={LEFT_SNAP}
+          onCommit={layout.resizeLeft} onCollapse={() => layout.setLeftCollapsed(!layout.leftCollapsed)}
+          ariaControls="leftCol" ariaLabel={t("layout.leftResize")} />
 
-        <div
-          id="rightCol"
-          className="nice-scroll w-full lg:w-[320px] lg:shrink-0 lg:self-start lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto space-y-4 lg:pl-1"
-        >
-          <FeedbackCard />
-          {result ? (
-            <>
-              <SummaryArea />
-              <DetailArea />
-            </>
-          ) : null}
+        <div className="stage-column">
+          <div id="midCol" role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-preview" : undefined}>
+            {result && result.containers.length > 0 ? <Viewer3D /> : <EmptyHint noPlacement={!!result} />}
+            <ComputingOverlay />
+          </div>
+          {result ? <Splitter className="splitter-dock" orientation="horizontal" reverse targetRef={workspaceRef} cssVar="--dock-h"
+            value={layout.dockHeight} {...layout.dock} collapsed={layout.dockCollapsed} collapseBelow={DOCK_SNAP} disabled={!layout.dock.fits}
+            onCommit={layout.resizeDock} onCollapse={layout.toggleDock} ariaControls="evidenceDock" ariaLabel={t("layout.dockResize")} /> : null}
+          <ResultsDock collapsed={layout.dockCollapsed} maximized={layout.dockMax} canExpand={layout.dock.fits} onToggle={layout.toggleDock}
+            onToggleMax={layout.toggleDockMax} onSelectGood={selectGood} />
         </div>
       </div>
+      <p id="calcState" className={(computing && isMobile) || (!computing && calcState && !calcState.startsWith(t("calc.complete"))) ? "workspace-status" : "sr-only"} role="status">{calcState}</p>
       {isMobile ? <MobileActionDock /> : null}
     </div>
   );

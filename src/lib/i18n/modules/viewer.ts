@@ -21,10 +21,10 @@ export const dict: Record<string, DictEntry> = {
   },
   "viewer.legendShadeTitle": {
     "zh-CN": "同一货物按层/排交替深浅，便于分辨码放结构；取消勾选恢复整色",
-    en: "同一货物按层/排交替深浅，便于分辨码放结构；取消勾选恢复整色",
-    ja: "同一货物按层/排交替深浅，便于分辨码放结构；取消勾选恢复整色",
+    en: "Alternate shades by layer and row to distinguish stacking patterns",
+    ja: "層と列の明暗を交互に切り替えて積み方を見分けます",
   },
-  "viewer.legendGrid": { "zh-CN": "网格 1m", en: "Grid 1m", ja: "グリッド 1m" },
+  "viewer.legendGrid": { "zh-CN": "1m 网格", en: "Grid 1m", ja: "グリッド 1m" },
   "viewer.legendDoor": { "zh-CN": "柜门端", en: "Door Side", ja: "ドア側" },
   "viewer.hintDesktop": {
     "zh-CN": "💡 左键旋转 · 右键平移 · 滚轮缩放",
@@ -56,7 +56,7 @@ export const dict: Record<string, DictEntry> = {
     en: "Click to expand",
     ja: "クリックして展開",
   },
-  "viewer.hudNoItems": { "zh-CN": "无货物", en: "No items", ja: "无货物" },
+  "viewer.hudNoItems": { "zh-CN": "无货物", en: "No items", ja: "貨物なし" },
   "viewer.hudCustom": { "zh-CN": "自定义", en: "Custom", ja: "カスタム" },
   // 旧版 HUD 的兜底名称（app.deobf.js:3048：l ? "Cargo" : "货物"）
   "viewer.hudFallbackCargo": { "zh-CN": "货物", en: "Cargo", ja: "货物" },

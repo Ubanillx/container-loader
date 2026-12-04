@@ -1,0 +1,65 @@
+"use client";
+
+import { Collapsible, Tabs } from "radix-ui";
+import { useT } from "@/lib/i18n/useT";
+import { type DockTab, useLayoutStore } from "@/lib/layoutStore";
+import { useAppStore } from "@/lib/store";
+import { DetailArea } from "./DetailArea";
+import { countDetailRows } from "./DetailTable";
+import { DockHeader } from "./DockHeader";
+import { deriveResultMetrics } from "./resultMetrics";
+import { StrategyBox } from "./StrategyBox";
+import { SummaryArea } from "./SummaryArea";
+import { collectWarnings, WarningsBox } from "./WarningsBox";
+
+export function ResultsDock({ collapsed, maximized, canExpand, onToggle, onToggleMax, onSelectGood }: {
+  collapsed: boolean;
+  maximized: boolean;
+  canExpand: boolean;
+  onToggle: () => void;
+  onToggleMax: () => void;
+  onSelectGood: (id: number) => void;
+}) {
+  const { t, lang } = useT();
+  const tab = useLayoutStore((s) => s.dockTab);
+  const isMobile = useAppStore((s) => s.isMobile);
+  const result = useAppStore((s) => s.result);
+  const goods = useAppStore((s) => s.goods);
+  const activeContainer = useAppStore((s) => s.activeContainer);
+  const detailCollapsed = useAppStore((s) => s.detailCollapsed);
+  const metrics = deriveResultMetrics(result, goods, activeContainer);
+  const warnings = collectWarnings(result, t);
+  const weightNotice = metrics.resultWeightOutdated ? t("results.weightRecalculate") : metrics.missingCount > 0
+    ? t("results.missingWeightStatus", { n: metrics.missingCount.toLocaleString(lang) }) : null;
+  const counts = {
+    detail: countDetailRows(result, result?.containers[activeContainer], detailCollapsed || isMobile),
+    warnings: warnings.length,
+    strategy: result?.orderComparison?.length || result?._plans?.length || 0,
+  };
+
+  return (
+    <Collapsible.Root id="evidenceDock" open={!collapsed} onOpenChange={onToggle} hidden={!result && !isMobile}>
+      <Tabs.Root className="dock-tabs" value={tab} onValueChange={(next) => useLayoutStore.setState({ dockTab: next as DockTab })}>
+        <DockHeader tab={tab} collapsed={collapsed} maximized={maximized} canExpand={canExpand} counts={counts} metrics={metrics}
+          onToggle={onToggle} onToggleMax={onToggleMax} />
+        <Collapsible.Content id="rightCol" className="evidence-content" forceMount hidden={collapsed}
+          role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-result" : undefined}>
+          {result ? null : <p className="empty-result">{t("empty.title")}</p>}
+          <SummaryArea metrics={metrics} />
+          <Tabs.Content className="dock-pane dock-pane-detail" value="detail" forceMount
+            role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.detailTitle") : undefined}>
+            <DetailArea onSelectGood={onSelectGood} />
+          </Tabs.Content>
+          <Tabs.Content className="dock-pane dock-pane-warnings" value="warnings" forceMount
+            role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.tabWarnings", { n: counts.warnings }) : undefined}>
+            <WarningsBox key={String(isMobile)} warnings={warnings} weightNotice={weightNotice} defaultOpen={!isMobile} />
+          </Tabs.Content>
+          <Tabs.Content className="dock-pane dock-pane-strategy" value="strategy" forceMount
+            role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.tabStrategy", { n: counts.strategy }) : undefined}>
+            <StrategyBox orderTieSummary={metrics.orderTieSummary} />
+          </Tabs.Content>
+        </Collapsible.Content>
+      </Tabs.Root>
+    </Collapsible.Root>
+  );
+}

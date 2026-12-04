@@ -1,5 +1,9 @@
 "use client";
 
+import { CircleCheck, Eraser, FileDown, ListOrdered, Plus, Trash2, CircleAlert } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { SelectField } from "@/components/ui/SelectField";
+
 import { useEffect, useSyncExternalStore } from "react";
 import { useT } from "@/lib/i18n/useT";
 import {
@@ -160,28 +164,33 @@ export function ManualPanel() {
         {t("manual.coordHint")}
       </p>
       <div className="manual-toolbar flex items-center gap-1.5 mb-2">
-        <button id="btnMAdd" type="button" className="btn btn-primary btn-xs" onClick={handleAdd}>
-          {t("manual.addBox")}
-        </button>
-        <button id="btnMGen" type="button" className="btn btn-soft btn-xs" onClick={handleGenerate}>
+        <Button id="btnMAdd" type="button" variant="primary" size="xs" onClick={handleAdd}>
+          <Plus strokeWidth={1.75} size={13} aria-hidden="true" />
+          {t("manual.addBox").replace(/^＋\s*/, "")}
+        </Button>
+        <Button id="btnMGen" type="button" size="xs" onClick={handleGenerate}>
+          <ListOrdered strokeWidth={1.75} size={13} aria-hidden="true" />
           {t("manual.genByQty")}
-        </button>
-        <button
+        </Button>
+        <Button
           id="btnMImport"
           type="button"
-          className="btn btn-soft btn-xs"
+          size="xs"
           onClick={handleImport}
         >
+          <FileDown strokeWidth={1.75} size={13} aria-hidden="true" />
           {t("manual.importAuto")}
-        </button>
-        <button
+        </Button>
+        <Button
           id="btnMClear"
           type="button"
-          className="btn btn-soft btn-xs btn-clear"
+          size="xs"
+          className="btn-clear"
           onClick={handleClear}
         >
+          <Eraser strokeWidth={1.75} size={13} aria-hidden="true" />
           {t("common.clear")}
-        </button>
+        </Button>
         <span id="manualCount" className="manual-count">
           {t("manual.count", { n: manual.length })}
         </span>
@@ -212,12 +221,13 @@ export function ManualPanel() {
                   >
                     <td className="m-idx">{idx + 1}</td>
                     <td>
-                      <select
-                        data-f="goodId"
-                        aria-label={t("manual.colCargo")}
-                        value={row.goodId}
-                        onChange={(e) => {
-                          const goodId = Number(e.target.value);
+                      <SelectField
+                        dataF="goodId"
+                        ariaLabel={t("manual.colCargo")}
+                        variant="compact"
+                        value={String(row.goodId)}
+                        onValueChange={(value) => {
+                          const goodId = Number(value);
                           const nextGood = goods.find((g) => g.id === goodId);
                           patchRow(row.key, {
                             goodId,
@@ -225,22 +235,16 @@ export function ManualPanel() {
                           });
                           scheduleManualCompute();
                         }}
-                      >
-                        {goods
+                        options={goods
                           .filter((g) => !g.isPallet)
                           .map((g) => {
                             const dims =
                               +g.l > 0 && +g.w > 0 && +g.h > 0
                                 ? ` ${g.l}×${g.w}×${g.h}`
                                 : "";
-                            return (
-                              <option key={g.id} value={g.id}>
-                                {g.name}
-                                {dims}
-                              </option>
-                            );
+                            return { value: String(g.id), label: `${g.name}${dims}` };
                           })}
-                      </select>
+                      />
                     </td>
                     {(["x", "y", "z"] as const).map((field) => (
                       <td key={field}>
@@ -259,26 +263,25 @@ export function ManualPanel() {
                       </td>
                     ))}
                     <td>
-                      <select
-                        data-f="orient"
-                        aria-label={t("manual.orientation")}
+                      <SelectField
+                        dataF="orient"
+                        ariaLabel={t("manual.orientation")}
+                        variant="compact"
                         value={row.orient}
-                        onChange={(e) => {
-                          patchRow(row.key, { orient: e.target.value });
+                        onValueChange={(orient) => {
+                          patchRow(row.key, { orient });
                           scheduleManualCompute();
                         }}
-                      >
-                        {options.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={options}
+                      />
                     </td>
                     <td>
-                      <button
+                      <Button
                         type="button"
                         className="m-del"
+                        variant="ghost"
+                        size="xs"
+                        aria-label={t("common.delete")}
                         data-del={row.key}
                         title={t("common.delete")}
                         onClick={() => {
@@ -286,8 +289,8 @@ export function ManualPanel() {
                           scheduleManualCompute();
                         }}
                       >
-                        ×
-                      </button>
+                        <Trash2 strokeWidth={1.75} size={12} aria-hidden="true" />
+                      </Button>
                     </td>
                   </tr>
                 );
@@ -310,11 +313,19 @@ export function ManualPanel() {
           ? validation.errors.length
             ? validation.errors.map((error, idx) => (
                 <div key={idx} className="err-item">
-                  <b>{t("manual.row", { row: error.row })}</b>
-                  {error.name ? ` · ${error.name}` : ""}：{error.message}
+                  <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" />
+                  <span>
+                    <b>{t("manual.row", { row: error.row })}</b>
+                    {error.name ? ` · ${error.name}` : ""}：{error.message}
+                  </span>
                 </div>
               ))
-            : <div className="ok-item">{t("manual.validationOk", { n: validation.okCount })}</div>
+            : (
+                <div className="ok-item">
+                  <CircleCheck strokeWidth={1.75} size={13} aria-hidden="true" />
+                  <span>{t("manual.validationOk", { n: validation.okCount })}</span>
+                </div>
+              )
           : null}
       </div>
     </section>

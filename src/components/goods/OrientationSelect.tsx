@@ -7,6 +7,7 @@
  * - 其余为 auto + buildOrientationOptions 的唯一朝向列表。
  */
 import { useT } from "@/lib/i18n/useT";
+import { SelectField } from "@/components/ui/SelectField";
 import { useAppStore } from "@/lib/store";
 import { dimToDisplay } from "@/lib/format";
 import type { Goods } from "@/lib/packing/types";
@@ -26,9 +27,8 @@ export function OrientationSelect({ good }: { good: Goods }) {
     return (
       <label className="flex items-center gap-1" data-role="orientation-wrap" title={wrapTitle}>
         {t("goods.orientation")}
-        <select data-f="orientation" disabled value="auto">
-          <option value="auto">{t("goods.orientationLocked")}</option>
-        </select>
+        <SelectField dataF="orientation" variant="compact" disabled value="auto" onValueChange={() => {}}
+          options={[{ value: "auto", label: t("goods.orientationLocked") }]} />
       </label>
     );
   }
@@ -48,22 +48,19 @@ export function OrientationSelect({ good }: { good: Goods }) {
   return (
     <label className="flex items-center gap-1" data-role="orientation-wrap" title={wrapTitle}>
       {t("goods.orientation")}
-      <select
-        data-f="orientation"
+      <SelectField
+        dataF="orientation"
         value={selected}
-        onChange={(e) => {
-          const value = e.target.value;
+        variant="compact"
+        onValueChange={(value) => {
           updateGoods(good.id, (g) => applyGoodsOrientation(g, value));
           scheduleTheoryRecompute();
         }}
-      >
-        <option value="auto">{t("goods.orientationAuto")}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {formatLabel(option.label, option.dims)}
-          </option>
-        ))}
-      </select>
+        options={[
+          { value: "auto", label: t("goods.orientationAuto") },
+          ...options.map((option) => ({ value: option.value, label: formatLabel(option.label, option.dims) })),
+        ]}
+      />
     </label>
   );
 }

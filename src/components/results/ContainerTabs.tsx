@@ -9,31 +9,34 @@ export function ContainerTabs() {
   const result = useAppStore((s) => s.result);
   const activeContainer = useAppStore((s) => s.activeContainer);
   const setActiveContainer = useAppStore((s) => s.setActiveContainer);
-  if (!result) return null;
-
-  const unplacedCount = (result.unplaced ?? []).reduce(
+  const containers = result?.containers ?? [];
+  const unplacedCount = (result?.unplaced ?? []).reduce(
     (sum, item) => sum + (Number(item.count) || 1),
     0
   );
 
   return (
-    <div id="tabs" className="flex flex-wrap gap-2 mt-3">
-      {result.containers.map((container, idx) => (
+    <div id="tabs" className="dock-scope">
+      {containers.length === 1 && <span className="dock-scope-single">
+        {t("results.scopeSingle", { name: containers[0].spec.name || t("viewer.hudCustom"), i: 1, n: 1 })}
+      </span>}
+      {containers.length > 1 && containers.map((container, idx) => (
         <button
           key={idx}
           type="button"
-          className={`rounded px-3 py-1 text-sm border${idx === activeContainer ? " tab-active" : " bg-white"}`}
+          aria-pressed={idx === activeContainer}
+          className={idx === activeContainer ? "tab-active" : undefined}
           onClick={() => setActiveContainer(idx)}
         >
           {t("results.tab", {
-            index: idx + 1,
-            rate: (container.loadRate * 100).toFixed(0),
+            index: (idx + 1).toLocaleString(),
+            rate: (container.loadRate * 100).toFixed(1),
           })}
         </button>
       ))}
       {unplacedCount ? (
-        <span className="rounded px-3 py-1 text-sm border border-rose-200 bg-rose-50 text-rose-700">
-          {t("results.tabUnplaced", { n: unplacedCount })}
+        <span className="unplaced-chip rounded-[3px]">
+          {t("results.tabUnplaced", { n: unplacedCount.toLocaleString() })}
         </span>
       ) : null}
     </div>

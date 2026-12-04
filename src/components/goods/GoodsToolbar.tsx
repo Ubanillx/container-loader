@@ -1,5 +1,8 @@
 "use client";
 
+import { Eraser, FileDown, Plus, Upload } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+
 /**
  * 货物工具栏（body.html:176-183）：添加 / 导入 Excel·CSV / 模板 / 清空 / AI 读单。
  *
@@ -32,6 +35,7 @@ export function GoodsToolbar() {
     const good = createGoods(id);
     good.name = t("goods.defaultName", { id });
     withInternalWrite(() => store.addGoods(good));
+    store.setSelectedGoodId(id);
     recomputeTheoryNow();
   };
 
@@ -66,27 +70,31 @@ export function GoodsToolbar() {
 
   return (
     <div className="goods-toolbar flex flex-wrap items-center gap-1.5 mb-3">
-      <button id="btnAdd" type="button" className="btn btn-primary btn-xs shadow-sm flex-1" onClick={handleAdd}>
-        {t("common.add")}
-      </button>
-      <label className="btn btn-soft btn-xs cursor-pointer shrink-0" title={t("goods.importTitle")}>
-        {t("goods.import")}
-        <input
-          id="fileIn"
-          ref={fileInputRef}
-          type="file"
-          accept=".xlsx,.xls,.csv"
-          className="hidden"
-          onChange={handleImport}
-        />
-      </label>
-      <button id="btnTpl" type="button" className="btn btn-soft btn-xs shrink-0" title={t("goods.templateTitle")} onClick={handleTemplate}>
-        {t("common.template")}
-      </button>
-      <button id="btnClear" type="button" className="btn btn-soft btn-xs btn-clear shrink-0" title={t("goods.clearTitle")} onClick={handleClear}>
-        {t("common.clear")}
-      </button>
+      <Button id="btnAdd" type="button" size="xs" className="btn-add-soft" onClick={handleAdd}>
+        <Plus strokeWidth={1.9} size={13} aria-hidden="true" />
+        {t("common.add").replace(/^＋\s*/, "")}
+      </Button>
       <AiDocButton />
+      <Button size="xs" variant="ghost" className="shrink-0" title={t("goods.importTitle")} onClick={() => fileInputRef.current?.click()}>
+        <Upload strokeWidth={1.75} size={13} aria-hidden="true" />
+        {t("goods.import")}
+      </Button>
+      <input
+        id="fileIn"
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        className="hidden"
+        onChange={handleImport}
+      />
+      <Button id="btnTpl" type="button" variant="ghost" size="xs" className="shrink-0" title={t("goods.templateTitle")} onClick={handleTemplate}>
+        <FileDown strokeWidth={1.75} size={13} aria-hidden="true" />
+        {t("common.template")}
+      </Button>
+      <Button id="btnClear" type="button" variant="ghost" size="xs" className="btn-clear ml-auto shrink-0" title={t("goods.clearTitle")} onClick={handleClear}>
+        <Eraser strokeWidth={1.75} size={13} aria-hidden="true" />
+        {t("common.clear")}
+      </Button>
     </div>
   );
 }

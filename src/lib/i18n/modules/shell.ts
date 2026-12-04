@@ -2,8 +2,7 @@ import type { DictEntry } from "../dictionary";
 
 /**
  * 应用外壳（app./action./calc./empty./alert.）—— 主线组件在用键，语义保持原样。
- * 来源：原 dictionary.ts（已由旧版 i18n-static.js / app.deobf.js 三元组校准），
- * 另补 app.feedback*（i18n-static.js Feedback 段）。
+ * 来源：原 dictionary.ts（已由旧版 i18n-static.js / app.deobf.js 三元组校准）。
  */
 export const dict: Record<string, DictEntry> = {
   "app.title": {
@@ -103,18 +102,4 @@ export const dict: Record<string, DictEntry> = {
     en: "This browser does not support background calculation. Please use an up-to-date browser.",
     ja: "バックグラウンド計算には最新のブラウザーが必要です",
   },
-
-  "app.feedbackTitle": { "zh-CN": "需求反馈", en: "Feedback", ja: "ご意見・ご要望" },
-  "app.feedbackHint": { "zh-CN": "直达站长", en: "Direct to Dev", ja: "開発者に送信" },
-  "app.feedbackPlaceholder": {
-    "zh-CN": "想加什么功能？遇到什么问题？写在这里，提交后站长会尽快处理…",
-    en: "Need new features or found a bug? Let us know...",
-    ja: "追加したい機能や問題点など、お気軽にお知らせください…",
-  },
-  "app.feedbackContact": {
-    "zh-CN": "联系方式（选填，便于回复你）",
-    en: "Contact (Email / SNS, optional)",
-    ja: "ご連絡先（任意・返信希望の場合）",
-  },
-  "app.feedbackSubmit": { "zh-CN": "提交反馈", en: "Submit Feedback", ja: "フィードバックを送信" },
 };

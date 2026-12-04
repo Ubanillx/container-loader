@@ -79,6 +79,7 @@ interface AppState {
   mobilePanel: MobilePanel;
   isMobile: boolean;
   selection: SelectionRef | null;
+  selectedGoodId: number | null;
   focus: FocusRequest | null;
   aiConfigured: boolean | null;
   aiModel: string | null;
@@ -108,6 +109,7 @@ interface AppState {
   setMobilePanel: (panel: MobilePanel) => void;
   setIsMobile: (mobile: boolean) => void;
   setSelection: (sel: SelectionRef | null) => void;
+  setSelectedGoodId: (id: number | null) => void;
   requestFocus: (sel: SelectionRef) => void;
   clearFocus: () => void;
   resetAfterResult: (result: PackingResult | null) => void;
@@ -138,6 +140,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   mobilePanel: "setup",
   isMobile: false,
   selection: null,
+  selectedGoodId: null,
   focus: null,
   aiConfigured: null,
   aiModel: null,
@@ -179,6 +182,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setMobilePanel: (panel) => set({ mobilePanel: panel }),
   setIsMobile: (mobile) => set({ isMobile: mobile }),
   setSelection: (sel) => set({ selection: sel }),
+  setSelectedGoodId: (id) => set({ selectedGoodId: id }),
   requestFocus: (sel) => set((s) => ({ focus: { ...sel, seq: (s.focus?.seq ?? 0) + 1 } })),
   clearFocus: () => set({ focus: null }),
   setAiStatus: (configured, model) => set({ aiConfigured: configured, aiModel: model }),

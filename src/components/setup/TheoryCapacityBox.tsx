@@ -1,5 +1,9 @@
 "use client";
 
+import { Collapsible } from "radix-ui";
+
+import { Box } from "lucide-react";
+
 /**
  * 理论最大容量框（旧版 Mt，app.deobf.js:3414-3699）。
  *
@@ -45,8 +49,7 @@ type TheoryState =
       singlePerLayer: number;
     };
 
-export function TheoryCapacityBox() {
-  const { t } = useT();
+export function useTheoryCapacityState() {
   const mode = useAppStore((s) => s.mode);
   const [state, setState] = useState<TheoryState>({ kind: "placeholder" });
 
@@ -154,27 +157,17 @@ export function TheoryCapacityBox() {
     if (mode === "auto") recomputeTheoryNow();
   }, [mode]);
 
-  if (mode === "manual") return null;
+  return mode === "manual" ? null : state;
+}
+
+export function TheoryCapacityBox({ state }: { state: TheoryState | null }) {
+  const { t } = useT();
+  if (!state) return null;
 
   return (
     <div className="theory-box mt-3" id="theoryBox">
       <span className="theory-ico">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="m7.5 4.27 9 5.15" />
-          <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-          <path d="m3.3 7 8.7 5 8.7-5" />
-          <path d="M12 22V12" />
-        </svg>
+        <Box strokeWidth={1.75} size={16} aria-hidden="true" />
       </span>
       <div>
         <div className="theory-label">{t("setup.theory")}</div>
@@ -188,25 +181,11 @@ export function TheoryCapacityBox() {
           <div className="theory-val">{state.message}</div>
         ) : state.kind === "pallet" ? (
           <div className="theory-val">
-            {t("setup.theoryApproxPallets", {
-              total: state.total,
-              perLayer: state.perLayer,
-              layers: state.layers,
-              boxEquiv: state.boxEquiv,
-            })}
-            <br />
-            <span className="text-slate-500">
-              {t("setup.theoryPalletDetail", {
-                name: state.name,
-                perPallet: state.perPallet,
-                perLayer0: state.perLayer0,
-                singlePerLayer: state.singlePerLayer,
-                boxLayers: state.boxLayers,
-                palletH: state.palletH,
-                boxH: state.boxH,
-                totalH: state.totalH,
-              })}
-            </span>
+            {t("setup.capacityPallets", { n: state.total.toLocaleString(), boxes: state.boxEquiv.toLocaleString() })}
+            <Collapsible.Root className="theory-details">
+              <Collapsible.Trigger>{t("setup.capacityDetails")}</Collapsible.Trigger>
+              <Collapsible.Content className="theory-breakdown" forceMount>{t("setup.capacityBreakdown", { perLayer: state.perLayer.toLocaleString(), layers: state.layers.toLocaleString(), perPallet: state.perPallet.toLocaleString() })}</Collapsible.Content>
+            </Collapsible.Root>
           </div>
         ) : (
           <div className="theory-val">

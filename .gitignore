@@ -49,3 +49,6 @@ next-env.d.ts
 
 # tooling artifacts
 tsconfig.tsbuildinfo
+
+# runtime sqlite database
+/data/

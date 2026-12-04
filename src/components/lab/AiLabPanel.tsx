@@ -1,5 +1,9 @@
 "use client";
 
+import { Calculator, MessageSquare, Clock, Sparkles, CircleAlert } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { stripLeadingEmoji } from "@/components/ui/uiText";
+
 /**
  * AI 实验室卡（启用态）：AI 智能计算 / AI 方案解读。
  * 旧版逻辑见 app.deobf.js:4099-4190；卡片常态可见，无 labToggle / badge / 维护公告。
@@ -7,7 +11,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { SectionCard } from "@/components/ui/SectionCard";
+import { WorkspaceDialog } from "@/components/app/WorkspaceDialog";
 import { useT } from "@/lib/i18n/useT";
 import { count, gramsToKg, num } from "@/lib/format";
 import { isValidGoodSize } from "@/lib/goods";
@@ -95,7 +99,7 @@ export function AiLabPanel() {
     const before = useAppStore.getState();
     const hasGoods = before.goods.some((g) => isValidGoodSize(g));
     if (!hasGoods) {
-      alert("请先录入有效货物");
+      alert(t("lab.enterCargoFirst"));
       return;
     }
 
@@ -146,7 +150,7 @@ export function AiLabPanel() {
       setCalcResult(text);
       setCalcStatus(null);
     } catch (error) {
-      setCalcStatus({ tone: "error", text: `❌ ${errorMessage(error)}（不影响手动计算）` });
+      setCalcStatus({ tone: "error", text: errorMessage(error) });
     } finally {
       setCalcBusy(false);
     }
@@ -204,17 +208,20 @@ export function AiLabPanel() {
   };
 
   return (
-    <SectionCard title={t("lab.cardTitle")}>
-      <button
+    <WorkspaceDialog icon={Sparkles} title={stripLeadingEmoji(t("lab.cardTitle"))}>
+      <section className="tool-card">
+      <Button
         type="button"
         id="btnAiCalc"
-        className="btn btn-soft btn-xs w-full"
+        size="xs"
+        className="w-full"
         aria-busy={calcBusy}
         disabled={calcBusy}
         onClick={handleCalc}
       >
-        {t("lab.calcBtn")}
-      </button>
+        <Calculator strokeWidth={1.75} size={13} aria-hidden="true" />
+        {stripLeadingEmoji(t("lab.calcBtn"))}
+      </Button>
       {calcStatus ? (
         <div
           id="aiCalcStatus"
@@ -223,7 +230,8 @@ export function AiLabPanel() {
           className={`ai-status${calcStatus.tone === "error" ? " err" : ""}`}
         >
           {calcStatus.tone === "loading" ? <span className="ai-spin" /> : null}
-          {calcStatus.text}
+          {calcStatus.tone === "error" ? <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" /> : null}
+          {stripLeadingEmoji(calcStatus.text)}
         </div>
       ) : null}
       {calcResult ? (
@@ -234,16 +242,18 @@ export function AiLabPanel() {
 
       <div className="h-2"></div>
 
-      <button
+      <Button
         type="button"
         id="btnAiAdvice"
-        className="btn btn-soft btn-xs w-full"
+        size="xs"
+        className="w-full"
         aria-busy={adviceBusy}
         disabled={adviceBusy}
         onClick={handleAdvice}
       >
-        {t("lab.adviceBtn")}
-      </button>
+        <MessageSquare strokeWidth={1.75} size={13} aria-hidden="true" />
+        {stripLeadingEmoji(t("lab.adviceBtn"))}
+      </Button>
       {adviceStatus ? (
         <div
           id="aiAdviceStatus"
@@ -252,7 +262,8 @@ export function AiLabPanel() {
           className={`ai-status${adviceStatus.tone === "error" ? " err" : ""}`}
         >
           {adviceStatus.tone === "loading" ? <span className="ai-spin" /> : null}
-          {adviceStatus.text}
+          {adviceStatus.tone === "error" ? <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" /> : null}
+          {stripLeadingEmoji(adviceStatus.text)}
         </div>
       ) : null}
       {adviceResult ? (
@@ -261,7 +272,8 @@ export function AiLabPanel() {
         </div>
       ) : null}
 
-      <div className="ai-hint">{t("lab.hint")}</div>
-    </SectionCard>
+      <div className="ai-hint"><Clock strokeWidth={1.75} size={13} aria-hidden="true" /> <span>{stripLeadingEmoji(t("lab.hint"))}</span></div>
+      </section>
+    </WorkspaceDialog>
   );
 }

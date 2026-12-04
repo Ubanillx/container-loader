@@ -1,9 +1,12 @@
 "use client";
 
+import { Check, ChevronDown } from "lucide-react";
+import { Collapsible } from "radix-ui";
 import { runAutoCompute } from "@/lib/compute";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import type { PackOrder } from "@/lib/packing/types";
+import { deriveResultMetrics, percent } from "./resultMetrics";
 
 const ORDER_LABEL_KEYS: Record<PackOrder, string> = {
   bottom: "results.orderBottom",
@@ -12,91 +15,68 @@ const ORDER_LABEL_KEYS: Record<PackOrder, string> = {
   side: "results.orderSide",
 };
 
-/** 顺序对比 + 同规格网格排布方案（原 Ie，app.deobf.js:1843-1881） */
-export function StrategyBox() {
+const signed = (n: number, digits = 0) => n.toLocaleString(undefined, {
+  signDisplay: "exceptZero", minimumFractionDigits: digits, maximumFractionDigits: digits,
+});
+
+export function StrategyBox({ orderTieSummary }: {
+  orderTieSummary: ReturnType<typeof deriveResultMetrics>["orderTieSummary"];
+}) {
   const { t } = useT();
   const result = useAppStore((s) => s.result);
+  const computing = useAppStore((s) => s.computing);
+  const mode = useAppStore((s) => s.mode);
   const setPlanIdx = useAppStore((s) => s.setPlanIdx);
-
-  if (!result) return null;
-  const comparison = result.orderComparison ?? [];
-  const plans = result._plans ?? [];
-  const hasComparison = comparison.length >= 2;
-  const hasPlans = plans.length > 1;
-  if (!hasComparison && !hasPlans) return null;
+  const plans = result?._plans ?? [];
+  const orders = result?.orderComparison ?? [];
+  const baseline = plans[0];
+  const hasPlans = plans.length > 1 && baseline !== undefined;
+  const adopted = orders.find((row) => row.order === result?.wonOrder);
+  const ranked = adopted ? [adopted, ...orders.filter((row) => row !== adopted)] : [];
+  const tie = orderTieSummary;
 
   return (
-    <div id="strategyBox" className="mb-3">
-      {hasComparison ? (
-        <>
-          <div className="strategy-title">
-            {t("results.strategyTitle", { n: comparison.length })}
-          </div>
-          {comparison.map((row) => {
-            const won = row.order === result.wonOrder;
-            return (
-              <div key={row.order} className={`strategy-row${won ? " strategy-win" : ""}`}>
-                <span className="strategy-name">
-                  {t(ORDER_LABEL_KEYS[row.order])}
-                  {won ? <span className="strategy-badge">{t("results.strategyAdopted")}</span> : null}
-                </span>
-                <span className="strategy-meta">
-                  {t("results.strategyMeta", {
-                    containers: row.containers,
-                    rate: (row.loadRate * 100).toFixed(0),
-                  })}
-                  {row.balance
-                    ? t("results.strategyHeaviest", { pct: (row.balance * 100).toFixed(0) })
-                    : ""}
-                  {row.unplaced ? t("results.strategyUnplaced", { count: row.unplaced }) : ""}
-                </span>
-              </div>
-            );
-          })}
-        </>
-      ) : null}
+    <div id="strategyBox">
       {hasPlans ? (
-        <>
-          <div className="strategy-title" style={{ marginTop: 8 }}>
-            {t("results.planTitle")}
-          </div>
+        <div className="strategy-grid">
           {plans.map((plan, idx) => {
-            const active = idx === (Number(result._planSel) | 0);
+            const active = idx === (result?._planSel ?? 0);
+            const change = plan.total - baseline.total;
             return (
-              <div
-                key={idx}
-                className={`strategy-row plan-row${active ? " strategy-win" : ""}`}
-                style={{ cursor: "pointer" }}
-                onClick={() => {
-                  // 旧版：window.__clPlanIdx = idx; ye()（方案索引 + 重算）
-                  setPlanIdx(idx);
-                  runAutoCompute();
-                }}
-              >
-                <div className="plan-row-main">
-                  <div className="plan-row-head">
-                    <span className="strategy-name font-semibold">
-                      {t("results.planName", { index: idx + 1 })}
-                      {idx === 0 ? (
-                        <span className="strategy-badge">{t("results.planRecommended")}</span>
-                      ) : null}
-                      {active ? (
-                        <span className="strategy-badge">{t("results.planActive")}</span>
-                      ) : null}
-                    </span>
-                    <span className="strategy-meta font-bold text-blue-600 dark:text-blue-400">
-                      {t("results.planLoadRate", { rate: (plan.loadRate * 100).toFixed(1) })}
-                    </span>
-                  </div>
-                  <div className="plan-row-desc">
-                    <b>{plan.total}</b>
-                    {t("results.planUnit")} · {plan.desc}
-                  </div>
-                </div>
-              </div>
+              <button key={idx} type="button" className="plan-card" aria-pressed={active} disabled={mode !== "auto" || computing}
+                title={plan.desc} onClick={() => { setPlanIdx(idx); runAutoCompute(); }}>
+                <span className="plan-card-line">
+                  <strong>{t("results.planName", { index: (idx + 1).toLocaleString() })}{idx === 0 ? ` · ${t("results.planRecommended")}` : ""}</strong>
+                  <strong>{percent(plan.loadRate)}</strong>
+                </span>
+                <span className="plan-card-meta">
+                  <span>{plan.total.toLocaleString()}{t("results.planUnit")}</span>
+                  <span>{idx === 0 ? t("results.planBaseline") : t("results.planDelta", {
+                    count: signed(change), rate: signed((plan.loadRate - baseline.loadRate) * 100, 1),
+                  })}</span>
+                </span>
+                <span className="plan-description">{plan.desc}</span>
+              </button>
             );
           })}
-        </>
+        </div>
+      ) : null}
+      {tie ? (
+        <div className="order-summary">
+          <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+          <span>{tie.tied === tie.count && adopted ? t("results.ordersEqual", {
+            n: tie.count.toLocaleString(), rate: percent(adopted.loadRate), order: t(ORDER_LABEL_KEYS[tie.order]),
+          }) : t("results.adoptedOrder", { order: t(ORDER_LABEL_KEYS[tie.order]), n: tie.count.toLocaleString() })}</span>
+        </div>
+      ) : null}
+      {ranked.length > 1 ? (
+        <Collapsible.Root className="order-options">
+          <Collapsible.Trigger className="order-trigger"><ChevronDown className="disclosure-chevron" size={13} aria-hidden="true" />{t("results.compareOrders", { n: ranked.length.toLocaleString() })}</Collapsible.Trigger>
+          <Collapsible.Content className="order-comparison" forceMount>{ranked.map((row) => <div className="order-comparison-row" key={row.order}>
+            <span>{t(ORDER_LABEL_KEYS[row.order])}</span><span>{percent(row.loadRate)}</span>
+            <span>{t("results.orderCounts", { containers: row.containers.toLocaleString(), unplaced: row.unplaced.toLocaleString() })}</span>
+          </div>)}</Collapsible.Content>
+        </Collapsible.Root>
       ) : null}
     </div>
   );

@@ -1,5 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { FileText, FileSpreadsheet, Loader2, Play, Square } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+
 import { useT } from "@/lib/i18n/useT";
 import { selectExportEnabled, useAppStore } from "@/lib/store";
 import { cancelAutoCompute, runAutoCompute } from "@/lib/compute";
@@ -7,7 +12,15 @@ import { runManualCompute } from "@/lib/manual";
 import { exportExcel } from "@/lib/exporters/excel";
 import { exportPdf } from "@/lib/exporters/pdf";
 
-/** 操作栏：模式切换 + 计算/取消 + 导出（桌面位于左栏底部，移动端挂载在底部操作坞） */
+const CLICK_COOLDOWN_MS = 450;
+const CANCEL_GUARD_MS = 450;
+const EXPORT_COOLDOWN_MS = 600;
+
+let lastCalcClickAt = 0;
+let calcStartedAt = 0;
+let lastExportClickAt = 0;
+
+/** 桌面顶栏和移动底部共用的计算与导出操作。 */
 export function ActionBar() {
   const { t, lang } = useT();
   const mode = useAppStore((s) => s.mode);
@@ -17,84 +30,118 @@ export function ActionBar() {
   const setMode = useAppStore((s) => s.setMode);
   const setPlanIdx = useAppStore((s) => s.setPlanIdx);
   const setCalcState = useAppStore((s) => s.setCalcState);
+  const [cancellable, setCancellable] = useState(false);
+
+  useEffect(() => {
+    if (!computing) {
+      const frame = requestAnimationFrame(() => setCancellable(false));
+      return () => cancelAnimationFrame(frame);
+    }
+    const elapsed = performance.now() - calcStartedAt;
+    const wait = Math.max(0, CANCEL_GUARD_MS - elapsed);
+    const timer = window.setTimeout(() => setCancellable(true), wait);
+    return () => window.clearTimeout(timer);
+  }, [computing]);
 
   const switchMode = (next: "auto" | "manual") => {
+    if (computing) return;
     setMode(next);
     setCalcState(next === "manual" ? t("calc.manualIdle") : t("calc.idle"));
   };
 
+  const handleCalcClick = () => {
+    const now = performance.now();
+    if (computing) {
+      if (now - calcStartedAt < CANCEL_GUARD_MS) return;
+      lastCalcClickAt = now;
+      cancelAutoCompute();
+      return;
+    }
+    if (now - lastCalcClickAt < CLICK_COOLDOWN_MS) return;
+    lastCalcClickAt = now;
+    if (mode === "manual") {
+      runManualCompute();
+    } else {
+      calcStartedAt = now;
+      setPlanIdx(0);
+      runAutoCompute();
+    }
+  };
+
+  const handleExport = (kind: "xls" | "pdf") => {
+    if (!result || computing) return;
+    const now = performance.now();
+    if (now - lastExportClickAt < EXPORT_COOLDOWN_MS) return;
+    lastExportClickAt = now;
+    if (kind === "xls") exportExcel(lang, result);
+    else exportPdf(lang, result);
+  };
+
   const calcLabel = computing
-    ? t("action.cancel")
+    ? t(cancellable ? "action.cancel" : "action.calculating")
     : mode === "manual"
       ? t("action.validatePreview")
-      : t("action.calc");
+      : t(result ? "action.recalculate" : "action.calc");
 
   return (
     <section id="actionBar" className="action-bar">
-      <div className="mode-switch" id="modeSwitch" role="tablist" aria-label={t("action.modesAria")}>
-        <button
-          type="button"
-          id="modeAuto"
-          className={`mode-btn${mode === "auto" ? " mode-active" : ""}`}
-          role="tab"
-          aria-selected={mode === "auto"}
-          onClick={() => switchMode("auto")}
-        >
-          {t("action.auto")}
-        </button>
-        <button
-          type="button"
-          id="modeManual"
-          className={`mode-btn${mode === "manual" ? " mode-active" : ""}`}
-          role="tab"
-          aria-selected={mode === "manual"}
-          onClick={() => switchMode("manual")}
-        >
-          {t("action.manual")}
-        </button>
-      </div>
-      <button
+      <SegmentedControl
+        id="modeSwitch"
+        listClassName="mode-switch"
+        activeClassName="mode-active"
+        variant="subtle"
+        ariaLabel={t("action.modesAria")}
+        value={mode}
+        onValueChange={switchMode}
+        items={[
+          { value: "auto", id: "modeAuto", label: t("action.auto"), className: "mode-btn" },
+          { value: "manual", id: "modeManual", label: t("action.manual"), className: "mode-btn" },
+        ]}
+      />
+      <Button
         id="btnCalc"
         type="button"
-        className="btn btn-primary btn-lg"
-        onClick={() => {
-          if (mode === "manual") {
-            runManualCompute();
-            return;
-          }
-          if (computing) {
-            cancelAutoCompute();
-          } else {
-            setPlanIdx(0);
-            runAutoCompute();
-          }
-        }}
+        variant="primary"
+        size="xs"
+        data-computing={computing ? "true" : undefined}
+        aria-busy={computing || undefined}
+        onClick={handleCalcClick}
       >
-        {calcLabel}
-      </button>
-      <div className="flex-1"></div>
-      <button
+        {computing ? (
+          cancellable ? <Square strokeWidth={1.75} size={13} aria-hidden="true" /> : <Loader2 className="calc-btn-spin" strokeWidth={2} size={14} aria-hidden="true" />
+        ) : (
+          <Play strokeWidth={1.75} size={14} aria-hidden="true" />
+        )}
+        <span>{calcLabel}</span>
+      </Button>
+      <div className="export-group" role="group" aria-label={t("action.exportXls") + " / " + t("action.exportPdf")}>
+      <Button
         id="btnXls"
+        variant="ghost"
         type="button"
-        className="btn btn-xs btn-xls"
-        disabled={!exportEnabled}
-        onClick={() => {
-          if (result) exportExcel(lang, result);
-        }}
+        size="xs"
+        title={t("action.exportXls")}
+        aria-label={t("action.exportXls")}
+        disabled={!exportEnabled || computing}
+        onClick={() => handleExport("xls")}
       >
-        {t("action.exportXls")}
-      </button>
-      <button
+        <FileSpreadsheet strokeWidth={1.75} size={14} aria-hidden="true" />
+        <span>Excel</span>
+      </Button>
+      <Button
         id="btnPdf"
+        variant="ghost"
         type="button"
-        className="btn btn-xs btn-pdf"
-        disabled={!exportEnabled}
-        onClick={() => {
-          if (result) exportPdf(lang, result);
-        }}
+        size="xs"
+        title={t("action.exportPdf")}
+        aria-label={t("action.exportPdf")}
+        disabled={!exportEnabled || computing}
+        onClick={() => handleExport("pdf")}
       >
-        {t("action.exportPdf")}
-      </button>
+        <FileText strokeWidth={1.75} size={14} aria-hidden="true" />
+        <span>PDF</span>
+      </Button>
+      </div>
     </section>
   );
 }

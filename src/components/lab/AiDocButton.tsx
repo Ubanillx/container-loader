@@ -1,5 +1,9 @@
 "use client";
 
+import { Sparkles, CircleAlert } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { stripLeadingEmoji } from "@/components/ui/uiText";
+
 /**
  * AI 读单按钮（货物工具栏，常显）。
  * 旧版逻辑见 app.deobf.js:4009-4098；文件解析与压缩见 @/lib/ai/readDocument。
@@ -11,6 +15,7 @@ import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import { fetchAiStatus } from "@/lib/ai/client";
 import { readDocumentToGoods } from "@/lib/ai/readDocument";
+import { recomputeTheoryNow, syncAllPalletGoods, withInternalWrite } from "@/lib/goodsReducer";
 
 interface DocStatus {
   text: string;
@@ -60,11 +65,13 @@ export function AiDocButton() {
     setStatus({ text: t("lab.parseStatus"), error: false });
     try {
       const goods = await readDocumentToGoods(file, lang);
-      replaceGoodsList(goods);
-      setStatus({ text: t("lab.parseOk", { n: goods.length }), error: false });
+      withInternalWrite(() => replaceGoodsList(goods));
+      syncAllPalletGoods();
+      recomputeTheoryNow();
+      setStatus({ text: t("lab.parseOk", { n: goods.length.toLocaleString() }), error: false });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setStatus({ text: `❌ ${message}（不影响手动录入与计算）`, error: true });
+      setStatus({ text: message, error: true });
     } finally {
       setBusy(false);
     }
@@ -72,24 +79,26 @@ export function AiDocButton() {
 
   return (
     <>
-      <button
+      <Button
         type="button"
         id="btnAiDoc"
-        className="btn btn-soft btn-xs"
-        title={t("lab.docBtn")}
+        variant="ghost"
+        size="xs"
+        title={stripLeadingEmoji(t("lab.docBtn"))}
         aria-busy={busy}
         disabled={busy}
         onClick={handleClick}
       >
-        {t("lab.docBtn")}
-      </button>
+        <Sparkles strokeWidth={1.75} size={13} aria-hidden="true" />
+        {stripLeadingEmoji(t("lab.docBtn"))}
+      </Button>
       <input
         ref={inputRef}
         id="aiFileIn"
         type="file"
         accept={FILE_ACCEPT}
         className="hidden"
-        aria-label={t("lab.docBtn")}
+        aria-label={stripLeadingEmoji(t("lab.docBtn"))}
         onChange={handleFile}
       />
       {status ? (
@@ -101,14 +110,14 @@ export function AiDocButton() {
           style={{
             position: "fixed",
             left: "50%",
-            bottom: isMobile ? "calc(110px + env(safe-area-inset-bottom))" : 16,
+            bottom: isMobile ? "calc(var(--mobile-dock-height) + 8px + env(safe-area-inset-bottom))" : 16,
             transform: "translateX(-50%)",
             zIndex: 60,
             width: "max-content",
             maxWidth: "min(92vw, 560px)",
             marginTop: 0,
             padding: "8px 12px",
-            borderRadius: 10,
+            borderRadius: 6,
             border: "1px solid var(--border)",
             background: "var(--surface)",
             boxShadow: "0 10px 30px rgba(15, 23, 42, 0.18)",
@@ -116,7 +125,8 @@ export function AiDocButton() {
           }}
         >
           {busy ? <span className="ai-spin" /> : null}
-          {status.text}
+          {status.error ? <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" /> : null}
+          {stripLeadingEmoji(status.text)}
         </div>
       ) : null}
     </>

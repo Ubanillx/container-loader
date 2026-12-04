@@ -11,7 +11,11 @@
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import type { PackOrder } from "@/lib/packing/types";
+import { CollapsibleBlock } from "@/components/ui/CollapsibleBlock";
 import { HelpPop } from "@/components/ui/HelpPop";
+import { Checkbox } from "@/components/ui/Checkbox";
+import { RadioGroup, RadioItem } from "@/components/ui/RadioGroup";
+import { SelectField } from "@/components/ui/SelectField";
 import { scheduleContainerSetupSync, scheduleTheoryRecompute } from "@/lib/goodsReducer";
 
 function StackHelpSvg() {
@@ -145,196 +149,177 @@ export function AdvancedOptions() {
   const patchContainer = useAppStore((s) => s.patchContainer);
   const auto = mode === "auto";
 
-  const labelClass = "text-xs font-semibold text-slate-700 dark:text-slate-200";
+  const labelClass = "text-xs font-medium text-[var(--copy)]";
 
   return (
-    <div id="advBox" className={`adv-box mt-3${container.advOpen ? " is-open" : ""}`}>
-      <button type="button" id="advToggle" className="adv-toggle" onClick={() => patchContainer({ advOpen: !container.advOpen })}>
-        {t("setup.advToggle")}
-      </button>
-      <div className="adv-body grid grid-cols-2 gap-3">
-        <label className="fld" title={t("setup.doorTitle")}>
-          {t("setup.doorWidth")}
-          <input
-            id="cdw"
-            type="number"
-            value={container.cdw}
-            onChange={(e) => {
-              patchContainer({ cdw: Math.max(0, Number(e.target.value) || 0) });
-              scheduleContainerSetupSync();
-            }}
+    <CollapsibleBlock
+      id="advBox"
+      triggerId="advToggle"
+      label={t("setup.advToggle")}
+      open={container.advOpen}
+      onOpenChange={(advOpen) => patchContainer({ advOpen })}
+    >
+      <label className="fld" title={t("setup.doorTitle")}>
+        {t("setup.doorWidth")}
+        <input
+          id="cdw"
+          type="number"
+          value={container.cdw}
+          onChange={(e) => {
+            patchContainer({ cdw: Math.max(0, Number(e.target.value) || 0) });
+            scheduleContainerSetupSync();
+          }}
+        />
+      </label>
+      <label className="fld" title={t("setup.doorTitle")}>
+        {t("setup.doorHeight")}
+        <input
+          id="cdh"
+          type="number"
+          value={container.cdh}
+          onChange={(e) => {
+            patchContainer({ cdh: Math.max(0, Number(e.target.value) || 0) });
+            scheduleContainerSetupSync();
+          }}
+        />
+      </label>
+
+      {auto ? (
+        <label className="lab-row col-span-2" id="balanceWrap">
+          <Checkbox
+            id="balanceLength"
+            checked={container.balanceLength}
+            onCheckedChange={(balanceLength) => patchContainer({ balanceLength })}
+          />
+          <span>{t("setup.balance")}</span>
+        </label>
+      ) : null}
+
+      {auto ? (
+        <label className="fld col-span-2" id="packOrderWrap">
+          {t("setup.order")}
+          <SelectField
+            id="packOrder"
+            value={container.packOrder}
+            onValueChange={(value) => patchContainer({ packOrder: value as PackOrder })}
+            options={[
+              { value: "bottom", label: t("setup.orderBottom") },
+              { value: "inside", label: t("setup.orderInside") },
+              { value: "door", label: t("setup.orderDoor") },
+              { value: "side", label: t("setup.orderSide") },
+            ]}
           />
         </label>
-        <label className="fld" title={t("setup.doorTitle")}>
-          {t("setup.doorHeight")}
-          <input
-            id="cdh"
-            type="number"
-            value={container.cdh}
-            onChange={(e) => {
-              patchContainer({ cdh: Math.max(0, Number(e.target.value) || 0) });
-              scheduleContainerSetupSync();
-            }}
-          />
-        </label>
+      ) : null}
 
-        {auto ? (
-          <label className="lab-row col-span-2" id="balanceWrap">
-            <input
-              type="checkbox"
-              id="balanceLength"
-              checked={container.balanceLength}
-              onChange={(e) => patchContainer({ balanceLength: e.target.checked })}
-            />
-            <span>{t("setup.balance")}</span>
-          </label>
-        ) : null}
-
-        {auto ? (
-          <label className="fld col-span-2" id="packOrderWrap">
-            {t("setup.order")}
-            <select
-              id="packOrder"
-              value={container.packOrder}
-              onChange={(e) => patchContainer({ packOrder: e.target.value as PackOrder })}
-            >
-              <option value="bottom">{t("setup.orderBottom")}</option>
-              <option value="inside">{t("setup.orderInside")}</option>
-              <option value="door">{t("setup.orderDoor")}</option>
-              <option value="side">{t("setup.orderSide")}</option>
-            </select>
-          </label>
-        ) : null}
-
-        <label
-          className="fld col-span-2 flex flex-row items-center gap-2 cursor-pointer mt-1"
-          style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-          title={t("setup.sameSkuTitle")}
-        >
-          <input
-            type="checkbox"
+      <div className="adv-check col-span-2">
+        <label title={t("setup.sameSkuTitle")}>
+          <Checkbox
             id="sameSkuStackOnly"
             checked={container.sameSkuStackOnly}
-            onChange={(e) => patchContainer({ sameSkuStackOnly: e.target.checked })}
+            onCheckedChange={(sameSkuStackOnly) => patchContainer({ sameSkuStackOnly })}
           />
           <span className={labelClass}>{t("setup.sameSku")}</span>
-          <HelpPop ariaLabel="帮助">
-            <StackHelpSvg />
-            <p className="help-pop-title">{t("setup.helpStackTitle")}</p>
-            <p className="help-pop-desc">{t("setup.helpStackDesc")}</p>
-          </HelpPop>
         </label>
+        <HelpPop ariaLabel={t("setup.sameSkuTitle")}>
+          <StackHelpSvg />
+          <p className="help-pop-title">{t("setup.helpStackTitle")}</p>
+          <p className="help-pop-desc">{t("setup.helpStackDesc")}</p>
+        </HelpPop>
+      </div>
 
-        {auto ? (
-          <label
-            className="fld col-span-2 flex flex-row items-center gap-2 cursor-pointer mt-1"
-            id="uniformOrientationWrap"
-            style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-            title={t("setup.uniformTitle")}
-          >
-            <input
-              type="checkbox"
-              id="uniformOrientation"
-              checked={container.uniformOrientation}
-              onChange={(e) => {
-                patchContainer({ uniformOrientation: e.target.checked });
-                scheduleTheoryRecompute();
-              }}
-            />
-            <span className={labelClass}>{t("setup.uniform")}</span>
-          </label>
-        ) : null}
+      {auto ? (
+        <label
+          className="lab-row col-span-2"
+          id="uniformOrientationWrap"
+          title={t("setup.uniformTitle")}
+        >
+          <Checkbox
+            id="uniformOrientation"
+            checked={container.uniformOrientation}
+            onCheckedChange={(uniformOrientation) => {
+              patchContainer({ uniformOrientation });
+              scheduleTheoryRecompute();
+            }}
+          />
+          <span className={labelClass}>{t("setup.uniform")}</span>
+        </label>
+      ) : null}
 
-        {auto ? (
-          <label
-            className="fld col-span-2 flex flex-row items-center gap-2 cursor-pointer mt-1"
-            id="zonePackingWrap"
-            style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-            title={t("setup.zoneTitle")}
-          >
-            <input
-              type="checkbox"
+      {auto ? (
+        <div className="adv-check col-span-2">
+          <label id="zonePackingWrap" title={t("setup.zoneTitle")}>
+            <Checkbox
               id="zonePacking"
               checked={container.zonePacking}
-              onChange={(e) => patchContainer({ zonePacking: e.target.checked })}
+              onCheckedChange={(zonePacking) => patchContainer({ zonePacking })}
             />
             <span className={labelClass}>{t("setup.zone")}</span>
-            <HelpPop ariaLabel="帮助">
-              <ZoneHelpSvg />
-              <p className="help-pop-title">{t("setup.helpZoneTitle")}</p>
-              <p className="help-pop-desc">{t("setup.helpZoneDesc")}</p>
-            </HelpPop>
           </label>
-        ) : null}
+          <HelpPop ariaLabel={t("setup.zoneTitle")}>
+            <ZoneHelpSvg />
+            <p className="help-pop-title">{t("setup.helpZoneTitle")}</p>
+            <p className="help-pop-desc">{t("setup.helpZoneDesc")}</p>
+          </HelpPop>
+        </div>
+      ) : null}
 
-        {auto && container.zonePacking ? (
-          <div className="fld col-span-2" id="zoneOverlapWrap">
-            <div className="flex flex-row items-center gap-2">
-              <span className={labelClass}>{t("setup.zoneOverlap")}</span>
-              <HelpPop ariaLabel="帮助">
-                <OverlapHelpSvg />
-                <p className="help-pop-title">{t("setup.helpOverlapTitle")}</p>
-                <p className="help-pop-desc">{t("setup.helpOverlapDesc")}</p>
-              </HelpPop>
-            </div>
-            <div className="flex flex-row items-center gap-3 mt-1 flex-wrap">
-              <label className="flex items-center gap-1 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
-                <input
-                  type="radio"
-                  id="zoneOverlapAuto"
-                  name="zoneOverlapMode"
-                  value="auto"
-                  checked={container.zoneOverlapMode === "auto"}
-                  onChange={() => patchContainer({ zoneOverlapMode: "auto" })}
-                />
+      {auto && container.zonePacking ? (
+        <div className="fld col-span-2" id="zoneOverlapWrap">
+          <div className="flex flex-row items-center gap-2">
+            <span className={labelClass}>{t("setup.zoneOverlap")}</span>
+            <HelpPop ariaLabel={t("setup.helpOverlapTitle")}>
+              <OverlapHelpSvg />
+              <p className="help-pop-title">{t("setup.helpOverlapTitle")}</p>
+              <p className="help-pop-desc">{t("setup.helpOverlapDesc")}</p>
+            </HelpPop>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-xs text-[var(--copy)]">
+            <RadioGroup className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label={t("setup.zoneOverlap")}
+              name="zoneOverlapMode" value={container.zoneOverlapMode}
+              onValueChange={(value) => patchContainer({ zoneOverlapMode: value === "custom" ? "custom" : "auto" })}>
+              <label className="flex items-center gap-1 cursor-pointer" htmlFor="zoneOverlapAuto">
+                <RadioItem id="zoneOverlapAuto" value="auto" />
                 <span>{t("setup.zoneOverlapAuto")}</span>
               </label>
-              <label className="flex items-center gap-1 cursor-pointer text-xs text-slate-700 dark:text-slate-200">
-                <input
-                  type="radio"
-                  id="zoneOverlapCustom"
-                  name="zoneOverlapMode"
-                  value="custom"
-                  checked={container.zoneOverlapMode === "custom"}
-                  onChange={() => patchContainer({ zoneOverlapMode: "custom" })}
-                />
+              <label className="flex items-center gap-1 cursor-pointer" htmlFor="zoneOverlapCustom">
+                <RadioItem id="zoneOverlapCustom" value="custom" />
                 <span>{t("setup.zoneOverlapCustom")}</span>
-                <input
-                  id="zoneOverlapLen"
-                  type="number"
-                  min={0}
-                  value={container.zoneOverlapLen}
-                  className="w-20"
-                  onChange={(e) => patchContainer({ zoneOverlapLen: Math.max(0, Number(e.target.value) || 0) })}
-                />
-                mm
               </label>
+            </RadioGroup>
+            <div className="flex items-center gap-1">
+              <input
+                id="zoneOverlapLen"
+                type="number"
+                aria-label={`${t("setup.zoneOverlap")} (mm)`}
+                min={0}
+                value={container.zoneOverlapLen}
+                className="w-20"
+                onChange={(e) => patchContainer({ zoneOverlapLen: Math.max(0, Number(e.target.value) || 0) })}
+              />
+              mm
             </div>
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {auto ? (
-          <label
-            className="fld col-span-2 flex flex-row items-center gap-2 cursor-pointer mt-1"
-            id="noLooseOnPalletWrap"
-            style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
-            title={t("setup.noLooseTitle")}
-          >
-            <input
-              type="checkbox"
+      {auto ? (
+        <div className="adv-check col-span-2">
+          <label id="noLooseOnPalletWrap" title={t("setup.noLooseTitle")}>
+            <Checkbox
               id="noLooseOnPallet"
               checked={container.noLooseOnPallet}
-              onChange={(e) => patchContainer({ noLooseOnPallet: e.target.checked })}
+              onCheckedChange={(noLooseOnPallet) => patchContainer({ noLooseOnPallet })}
             />
             <span className={labelClass}>{t("setup.noLoose")}</span>
-            <HelpPop ariaLabel="帮助">
-              <NoLooseHelpSvg />
-              <p className="help-pop-title">{t("setup.helpPalletTitle")}</p>
-              <p className="help-pop-desc">{t("setup.helpPalletDesc")}</p>
-            </HelpPop>
           </label>
-        ) : null}
-      </div>
-    </div>
+          <HelpPop ariaLabel={t("setup.noLooseTitle")}>
+            <NoLooseHelpSvg />
+            <p className="help-pop-title">{t("setup.helpPalletTitle")}</p>
+            <p className="help-pop-desc">{t("setup.helpPalletDesc")}</p>
+          </HelpPop>
+        </div>
+      ) : null}
+    </CollapsibleBlock>
   );
 }
