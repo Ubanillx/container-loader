@@ -8,7 +8,7 @@ export const MAX_AUTO_QUANTITY = 12000;
 export const PACK_ORDERS: PackOrder[] = ["bottom", "inside", "door", "side"];
 
 /** app 与 worker 共享的版本令牌，不匹配时提示强制刷新（沿用原版机制） */
-export const PACKING_WORKER_VERSION = "cl-next-1";
+export const PACKING_WORKER_VERSION = "cl-next-2";
 
 /** Worker 结果看门狗（原版 30s） */
 export const WORKER_TIMEOUT_MS = 30000;

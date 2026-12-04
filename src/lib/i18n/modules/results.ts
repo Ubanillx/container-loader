@@ -7,6 +7,8 @@ import type { DictEntry } from "../dictionary";
  * PDF（app.deobf.js:4531-4733）旧版中文-only，不在此收录。
  */
 export const dict: Record<string, DictEntry> = {
+  "results.fleetNoLoad": { "zh-CN": "本次未开柜，请查看未装载清单。", en: "No containers used. See the unplaced cargo list.", ja: "使用したコンテナはありません。未積載の明細を確認してください。" },
+  "results.fleetSummary": { "zh-CN": "{plan} · 共 {count} 柜 · 平均装载率 {rate}%", en: "{plan} · {count} containers · Average load {rate}%", ja: "{plan} · 合計 {count} 本 · 平均積載率 {rate}%" },
   "results.title": { "zh-CN": "结果汇总", en: "Loading Summary", ja: "積載結果サマリー" },
   "results.detailTitle": { "zh-CN": "货物明细", en: "Cargo Breakdown", ja: "積載明細" },
 

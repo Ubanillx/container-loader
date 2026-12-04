@@ -174,11 +174,11 @@ export function AiLabPanel() {
     }
 
     const payload = {
-      柜型: result.spec.name,
-      内尺寸mm: [result.spec.l, result.spec.w, result.spec.h],
-      限重kg: Math.round(result.spec.maxLoad / 1000),
       柜列表: result.containers.map((container) => ({
         柜号: container.index + 1,
+        柜型: container.spec.name,
+        内尺寸mm: [container.spec.l, container.spec.w, container.spec.h],
+        限重kg: gramsToKg(container.spec.maxLoad),
         件数: container.items.length,
         体积装载率: (container.loadRate * 100).toFixed(1) + "%",
         已用载重kg: Math.round(gramsToKg(container.usedWeight)),

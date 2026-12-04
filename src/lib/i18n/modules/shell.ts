@@ -64,9 +64,9 @@ export const dict: Record<string, DictEntry> = {
     ja: "計算に失敗しました。前のプランを保持します",
   },
   "calc.inputChanged": {
-    "zh-CN": "货物输入已改变，请重新计算；新输入未被覆盖",
-    en: "Cargo input changed; please recalculate. Your new input was not overwritten.",
-    ja: "貨物入力が変更されました。再計算してください（新しい入力は上書きされていません）。",
+    "zh-CN": "计算设置或货物已更改，请重新计算。",
+    en: "The settings or cargo changed. Recalculate to use the latest inputs.",
+    ja: "設定または貨物が変更されました。再計算してください。",
   },
   "calc.timeout": {
     "zh-CN": "计算超时，已停止；请减少数量或改用托盘模式",

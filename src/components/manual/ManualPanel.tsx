@@ -16,6 +16,8 @@ import {
 import { buildOrientationOptions, defaultOrientation } from "@/lib/packing/orientation";
 import type { ManualBox } from "@/lib/packing/types";
 import { useAppStore } from "@/lib/store";
+import { CONTAINER_TYPES } from "@/lib/goods";
+import { gramsToKg } from "@/lib/format";
 
 /** 手动摆放面板（原 Le/ve + 工具条事件，app.deobf.js:1355-1390,4192-4345） */
 export function ManualPanel() {
@@ -136,6 +138,14 @@ export function ManualPanel() {
       } else {
         skipped += item.count || 1;
       }
+    }
+    if (lastAuto?.fleetPlan) {
+      const { spec } = source;
+      useAppStore.getState().patchContainer({
+        ctype: Object.hasOwn(CONTAINER_TYPES, spec.name) ? spec.name : "CUSTOM",
+        cl: spec.l, cw: spec.w, ch: spec.h, cm: gramsToKg(spec.maxLoad),
+        cdw: spec.doorW, cdh: spec.doorH, cgap: source.gap ?? lastAuto.gap ?? 0,
+      });
     }
     setManual(rows);
     scheduleManualCompute();

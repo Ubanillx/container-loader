@@ -95,7 +95,19 @@ export interface ContainerSpec {
   balanceLength?: boolean;
 }
 
+export interface FleetOption {
+  type: string;
+  spec: ContainerSpec;
+  maxCount: number;
+  cost?: number;
+}
+
+export interface FleetPlanEntry { type: string; count: number }
+
 export interface PackingJob {
+  fleet?: FleetOption[];
+  /** 柜队总数上限；省略时只受各柜型库存与计算预算约束 */
+  fleetMaxTotal?: number;
   /** 深拷贝快照；结果返回后需与主线程当前值比较，不一致则丢弃结果 */
   goods: Goods[];
   spec: ContainerSpec;
@@ -219,6 +231,9 @@ export interface PlanOption {
 }
 
 export interface PackingResult {
+  fleetPlan?: FleetPlanEntry[];
+  fleetCost?: number;
+  fleetBudgetExhausted?: boolean;
   containers: ContainerResult[];
   unplaced: UnplacedItem[];
   warnings: string[];

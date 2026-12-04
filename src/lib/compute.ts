@@ -7,9 +7,16 @@ import { translate } from "./i18n/useT";
 import { DEFAULT_TIME_BUDGET_MS } from "./packing/constants";
 import { runPackingJob, type PackingHandle } from "./packing/client";
 import type { PackingJob, PackingResult } from "./packing/types";
+import { getFleetDimensions, validateFleetConfig } from "./fleetConfig";
 
 let activeHandle: PackingHandle | null = null;
 
+function inputSignature(state: ReturnType<typeof useAppStore.getState>): string {
+  return JSON.stringify([
+    state.goods, { ...state.container, advOpen: undefined }, state.fleetEnabled ? state.fleet : null,
+    state.fleetEnabled ? state.fleetMaxTotal : null, state.planIdx, state.mode, state.lang,
+  ]);
+}
 
 /** 取消计算（保留此前的装载方案） */
 export function cancelAutoCompute(): void {
@@ -37,7 +44,7 @@ export function runAutoCompute(): void {
   }
 
   const c = store.container;
-  const spec = {
+  let spec = {
     name: c.ctype,
     l: num(c.cl),
     w: num(c.cw),
@@ -55,14 +62,50 @@ export function runAutoCompute(): void {
   };
   const gap = num(c.cgap);
   const order = c.packOrder;
+  if (store.fleetEnabled) {
+    if (store.fleet.length === 0) {
+      alert(t("setup.fleetEmpty"));
+      return;
+    }
+    if (!validateFleetConfig(store.fleet, store.fleetMaxTotal, gap)) {
+      alert(t("setup.fleetInvalid"));
+      return;
+    }
+  } else {
+    const values = [spec.l, spec.w, spec.h, spec.maxLoad, spec.doorW, spec.doorH, gap];
+    if (
+      !values.every(Number.isFinite) ||
+      Math.min(spec.l, spec.w, spec.h, spec.maxLoad, spec.doorW, spec.doorH) <= 0 ||
+      gap * 2 >= Math.min(spec.l, spec.w)
+    ) {
+      alert(t("alert.containerInvalid"));
+      return;
+    }
+  }
 
-  const values = [spec.l, spec.w, spec.h, spec.maxLoad, spec.doorW, spec.doorH, gap];
-  if (
-    !values.every(Number.isFinite) ||
-    Math.min(spec.l, spec.w, spec.h, spec.maxLoad, spec.doorW, spec.doorH) <= 0 ||
-    gap * 2 >= Math.min(spec.l, spec.w)
-  ) {
-    alert(t("alert.containerInvalid"));
+  const fleet = store.fleetEnabled
+    ? store.fleet.map((option) => {
+        const dimensions = getFleetDimensions(option)!;
+        return {
+          ...option,
+          spec: {
+            ...spec,
+            name: option.name?.trim() || option.type,
+            l: dimensions.l,
+            w: dimensions.w,
+            h: dimensions.h,
+            maxLoad: kgToGrams(dimensions.maxLoad),
+            doorW: dimensions.doorW,
+            doorH: dimensions.doorH,
+            singleContainer: true,
+          },
+        };
+      })
+    : undefined;
+  if (fleet) spec = fleet[0].spec;
+
+  if (store.goods.length === 0) {
+    alert(t("empty.stepCargo"));
     return;
   }
 
@@ -88,6 +131,8 @@ export function runAutoCompute(): void {
     lang,
     planIndex: store.planIdx,
     timeBudgetMs: DEFAULT_TIME_BUDGET_MS,
+    fleet,
+    fleetMaxTotal: store.fleetEnabled ? store.fleetMaxTotal ?? undefined : undefined,
   };
 
   if (store.isMobile) {
@@ -96,7 +141,7 @@ export function runAutoCompute(): void {
 
   store.setComputing(true, t("calc.preparing"));
 
-  const submittedGoodsJson = JSON.stringify(job.goods);
+  const submittedInputs = inputSignature(store);
 
   activeHandle = runPackingJob(job, {
     onProgress: (progress) => {
@@ -113,7 +158,7 @@ export function runAutoCompute(): void {
       const cur = useAppStore.getState();
       cur.setComputing(false);
       cur.setProgress(null);
-      if (JSON.stringify(cur.goods) !== submittedGoodsJson) {
+      if (inputSignature(cur) !== submittedInputs) {
         cur.setCalcState(t("calc.inputChanged"));
         return;
       }
@@ -150,7 +195,7 @@ function applyResult(
   store.setDetailCollapsed(maxRows > 20);
   let stateText = t("calc.complete");
   if (result.autoFilled) stateText += t("calc.autoQty", { qty: result.autoFilled.qty });
-  if (result.budgetExhausted) stateText += t("calc.budgetLimited");
+  if (result.budgetExhausted || result.fleetBudgetExhausted) stateText += t("calc.budgetLimited");
   store.setCalcState(stateText);
   if (store.isMobile) {
     store.setMobilePanel(result.containers.length > 0 ? "preview" : "result");

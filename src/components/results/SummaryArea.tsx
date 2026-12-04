@@ -44,7 +44,8 @@ export function SummaryArea({ metrics }: { metrics: ReturnType<typeof deriveResu
   const active = result?.containers[activeContainer];
   const balance = active?.weightBalance;
   const cg = active && balance && metrics.activeWeight > 0 ? describeCg(balance, active.spec, lang) : null;
-  const maxWeight = active?.maxLoad ?? (active ? result?.maxLoad ?? 0 : 0);
+  // 柜队方案里各柜型不同，限重必须取当前柜自己的 spec，不能用结果顶层的基准柜型
+  const maxWeight = active ? active.maxLoad ?? active.spec.maxLoad : 0;
   const pending = stale ? t("results.weightRecalculate") : t("results.weightPending", { n: metrics.missingCount.toLocaleString() });
   const tiles = [
     {
@@ -62,6 +63,11 @@ export function SummaryArea({ metrics }: { metrics: ReturnType<typeof deriveResu
 
   return (
     <section id="summaryArea" className="tool-card">
+      {result?.fleetPlan && <p className="fleet-summary">{result.containers.length ? t("results.fleetSummary", {
+        plan: result.fleetPlan.map((entry) => `${entry.count}×${entry.type}`).join(" + "),
+        count: result.containers.length,
+        rate: (result.containers.reduce((sum, container) => sum + container.loadRate, 0) / result.containers.length * 100).toFixed(1),
+      }) : t("results.fleetNoLoad")}</p>}
       <div id="summary">
         {tiles.map((tile) => (
           <div className="stat-tile" key={tile.label}>

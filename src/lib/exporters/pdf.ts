@@ -230,7 +230,8 @@ export async function exportPdf(lang: Lang, result: PackingResult): Promise<void
   const currentContext = (): CanvasRenderingContext2D | null => ctx;
   const capture = getViewerCapture();
   for (let i = 0; i < result.containers.length; i++) {
-    drawText("柜" + (i + 1) + " · 3D 装柜示意图", 11, true);
+    const type = result.fleetPlan ? ` · ${result.containers[i].spec.name}` : "";
+    drawText(`柜${i + 1}${type} · 3D 装柜示意图`, 11, true);
     ensure(100 * 6);
     let dataUrl: string | null = null;
     try {

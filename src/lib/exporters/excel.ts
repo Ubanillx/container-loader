@@ -87,9 +87,9 @@ export function exportExcel(lang: Lang, result: PackingResult): void {
     if (isEn || isJa) {
       return {
         [t("results.xlsColContainer")]: cntrLabel,
-        [t("results.xlsSumType")]: result.spec.name,
+        [t("results.xlsSumType")]: spec.name,
         [t("results.xlsSumDims")]:
-          result.spec.l + "×" + result.spec.w + "×" + result.spec.h,
+          spec.l + "×" + spec.w + "×" + spec.h,
         [t("results.xlsSumUnits")]: common.units,
         [t("results.xlsSumWeight")]: common.weightKg,
         [t("results.xlsSumRemaining")]: common.remainingKg,
@@ -100,8 +100,8 @@ export function exportExcel(lang: Lang, result: PackingResult): void {
     }
     return {
       [t("results.xlsColContainer")]: cntrLabel,
-      [t("results.xlsSumType")]: result.spec.name,
-      [t("results.xlsSumDims")]: result.spec.l + "×" + result.spec.w + "×" + result.spec.h,
+      [t("results.xlsSumType")]: spec.name,
+      [t("results.xlsSumDims")]: spec.l + "×" + spec.w + "×" + spec.h,
       [t("results.xlsSumUnits")]: common.units,
       [t("results.xlsSumWeight")]: common.weightKg,
       [t("results.xlsSumRemaining")]: common.remainingKg,

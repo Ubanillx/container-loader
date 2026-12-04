@@ -55,9 +55,9 @@ export function deriveResultMetrics(result: PackingResult | null, goods: Goods[]
 
   for (const container of result?.containers ?? []) {
     knownWeight += container.usedWeight;
-    maxWeight += container.maxLoad ?? result?.maxLoad ?? 0;
+    maxWeight += container.maxLoad ?? container.spec.maxLoad;
     usedVolume += container.usedVol;
-    capacity += container.interiorVol ?? result?.interiorVol ?? 0;
+    capacity += container.interiorVol ?? container.spec.l * container.spec.w * container.spec.h;
     loadedUnits += container.items.length;
     for (const item of container.items) {
       loadedBoxes += item.count;

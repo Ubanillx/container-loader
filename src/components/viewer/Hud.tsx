@@ -38,7 +38,7 @@ export function Hud({ result, activeContainer }: { result: PackingResult; active
   return (
     <Collapsible.Root id="canvasHud" className="canvas-hud" open={collapsed} onOpenChange={setHudCollapsed}>
       <Collapsible.Trigger className="hud-header" aria-label={toggleLabel} title={toggleLabel}>
-        <strong>{isMobile ? t("viewer.overviewShort") : t("viewer.overview", { name: result.spec.name || t("viewer.hudCustom") })}</strong>
+        <strong>{isMobile ? t("viewer.overviewShort") : t("viewer.overview", { name: container.spec.name || t("viewer.hudCustom") })}</strong>
         {result._plans?.length ? <span className="hud-plan-tag">{t("viewer.hudPlan", { index: (1 + (result._planSel ?? 0)).toLocaleString() })}</span> : null}
         <ChevronDown size={13} strokeWidth={1.75} className="disclosure-chevron" aria-hidden="true" />
       </Collapsible.Trigger>

@@ -146,8 +146,10 @@ export function AdvancedOptions() {
   const { t } = useT();
   const container = useAppStore((s) => s.container);
   const mode = useAppStore((s) => s.mode);
+  const fleetEnabled = useAppStore((s) => s.fleetEnabled);
   const patchContainer = useAppStore((s) => s.patchContainer);
   const auto = mode === "auto";
+  const fleetActive = auto && fleetEnabled;
 
   const labelClass = "text-xs font-medium text-[var(--copy)]";
 
@@ -155,11 +157,11 @@ export function AdvancedOptions() {
     <CollapsibleBlock
       id="advBox"
       triggerId="advToggle"
-      label={t("setup.advToggle")}
+      label={t(fleetActive ? "setup.advToggleFleet" : "setup.advToggle")}
       open={container.advOpen}
       onOpenChange={(advOpen) => patchContainer({ advOpen })}
     >
-      <label className="fld" title={t("setup.doorTitle")}>
+      {!fleetActive && <label className="fld" title={t("setup.doorTitle")}>
         {t("setup.doorWidth")}
         <input
           id="cdw"
@@ -170,8 +172,8 @@ export function AdvancedOptions() {
             scheduleContainerSetupSync();
           }}
         />
-      </label>
-      <label className="fld" title={t("setup.doorTitle")}>
+      </label>}
+      {!fleetActive && <label className="fld" title={t("setup.doorTitle")}>
         {t("setup.doorHeight")}
         <input
           id="cdh"
@@ -182,7 +184,7 @@ export function AdvancedOptions() {
             scheduleContainerSetupSync();
           }}
         />
-      </label>
+      </label>}
 
       {auto ? (
         <label className="lab-row col-span-2" id="balanceWrap">

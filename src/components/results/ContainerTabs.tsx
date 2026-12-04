@@ -28,7 +28,7 @@ export function ContainerTabs() {
           className={idx === activeContainer ? "tab-active" : undefined}
           onClick={() => setActiveContainer(idx)}
         >
-          {t("results.tab", {
+          {result?.fleetPlan ? `${container.spec.name} · ` : ""}{t("results.tab", {
             index: (idx + 1).toLocaleString(),
             rate: (container.loadRate * 100).toFixed(1),
           })}

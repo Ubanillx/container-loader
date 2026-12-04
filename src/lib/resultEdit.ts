@@ -57,7 +57,9 @@ function applyRevalidated(container: ContainerResult, result: PackingResult, val
   container.usedVol = validation.usedVol;
   container.warnings = [];
   try {
-    recomputeContainer(container, result.spec, result.gap ?? 0, result.interiorVol, result.maxLoad);
+    const { spec } = container;
+    recomputeContainer(container, spec, container.gap ?? result.gap ?? 0,
+      container.interiorVol ?? spec.l * spec.w * spec.h, container.maxLoad ?? spec.maxLoad);
   } catch (err) {
     fail(errorsOf(err));
   }
@@ -81,7 +83,7 @@ export function rotateItem(result: PackingResult, cIdx: number, iIdx: number): P
     ...container,
     items: container.items.map((it, idx) => (idx === iIdx ? { ...it, L: it.W, W: it.L } : it)),
   };
-  const validation = revalidateContainer(candidate, next.spec, next.gap ?? 0);
+  const validation = revalidateContainer(candidate, container.spec, container.gap ?? next.gap ?? 0);
   if (!validation.ok) fail(validation.errors);
 
   applyRevalidated(container, next, validation);
@@ -100,7 +102,7 @@ export function deleteItem(result: PackingResult, cIdx: number, iIdx: number): P
     ...container,
     items: container.items.filter((_, idx) => idx !== iIdx),
   };
-  const validation = revalidateContainer(candidate, next.spec, next.gap ?? 0);
+  const validation = revalidateContainer(candidate, container.spec, container.gap ?? next.gap ?? 0);
   if (!validation.ok) fail(validation.errors);
 
   applyRevalidated(container, next, validation);

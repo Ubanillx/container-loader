@@ -14,6 +14,7 @@ import { SelectField } from "@/components/ui/SelectField";
 import { Switch } from "@/components/ui/Switch";
 import { scheduleContainerSetupSync, scheduleTheoryRecompute } from "@/lib/goodsReducer";
 import { AdvancedOptions } from "./AdvancedOptions";
+import { FleetSettings } from "./FleetSettings";
 import { TheoryCapacityBox, useTheoryCapacityState } from "./TheoryCapacityBox";
 
 type NumericContainerField = "cl" | "cw" | "ch" | "cm" | "cgap";
@@ -21,6 +22,10 @@ type NumericContainerField = "cl" | "cw" | "ch" | "cm" | "cgap";
 export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
   const { t } = useT();
   const container = useAppStore((s) => s.container);
+  const fleetEnabled = useAppStore((s) => s.fleetEnabled);
+  const fleet = useAppStore((s) => s.fleet);
+  const mode = useAppStore((s) => s.mode);
+  const fleetActive = fleetEnabled && mode === "auto";
   const patchContainer = useAppStore((s) => s.patchContainer);
   const theory = useTheoryCapacityState();
 
@@ -57,6 +62,8 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
   );
   const fields = (
     <div className="setup-fields tool-card">
+      {mode === "auto" && <FleetSettings />}
+      {!fleetActive ? (
       <div className="grid grid-cols-2 gap-3">
         {mobile ? <label className="fld">{t("setup.type")}{typeSelector}</label> : null}
         <label className="fld">
@@ -112,9 +119,17 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
           <span>{t("goods.singleContainer")}</span>
         </label>
       </div>
-
+      ) : (
+        <label className="fld fleet-shared-gap" title={t("setup.gapTitle")}>
+          {t("setup.gap")}
+          <input id="cgap" type="number" value={container.cgap} onChange={(e) => {
+            updateNumber("cgap", e.target.value);
+            scheduleTheoryRecompute();
+          }} />
+        </label>
+      )}
       <AdvancedOptions />
-      <TheoryCapacityBox state={theory} />
+      {!fleetActive && <TheoryCapacityBox state={theory} />}
     </div>
   );
 
@@ -123,9 +138,9 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
       <Collapsible.Root className="mobile-setup">
         <Collapsible.Trigger className="setup-disclosure">
           <SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />
-          <strong>{typeLabel}</strong>
-          <span>{dims} mm</span>
-          <span className="setup-theory-label">{t("setup.theoryShort")}</span>
+          <strong>{fleetActive ? t("setup.fleetTitle") : typeLabel}</strong>
+          <span>{fleetActive ? t("setup.fleetSelected", { count: fleet.length }) : `${dims} mm`}</span>
+          {!fleetActive && mode === "auto" && <span className="setup-theory-label">{t("setup.theoryShort")}</span>}
           <ChevronDown className="disclosure-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
         </Collapsible.Trigger>
         <Collapsible.Content forceMount className="setup-disclosure-content">{fields}</Collapsible.Content>
@@ -137,14 +152,14 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
   const spec = t("setup.compactSpec", { dims, load });
   return (
     <div className="desktop-setup">
-      {typeSelector}
-      <span className="container-spec" title={spec}>
+      {fleetActive ? <strong className="fleet-header-label">{t("setup.fleetTitle")}</strong> : typeSelector}
+      {fleetActive ? <span className="container-spec">{t("setup.fleetSelected", { count: fleet.length })}</span> : <span className="container-spec" title={spec}>
         {t("setup.compactSpec").split(/(\{dims\}|\{load\})/).map((part) => {
           if (part === "{dims}") return <span key={part} className="spec-value">{dims}</span>;
           if (part === "{load}") return <span key={part} className="spec-value">{load}</span>;
           return part;
         })}
-      </span>
+      </span>}
       <Popover.Root>
         <Popover.Trigger asChild>
           <Button size="xs" variant="ghost" className="setup-trigger" aria-label={t("setup.parameters")} title={t("setup.parameters")}>

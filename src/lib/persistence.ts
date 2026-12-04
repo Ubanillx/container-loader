@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect } from "react";
 import type { HistorySummary } from "@/lib/server/historyDb";
-import { useAppStore, type ContainerFormState } from "./store";
+import { useAppStore, type ContainerFormState, type FleetConfig } from "./store";
 import { useHistoryStore } from "./historyStore";
 import { recomputeTheoryNow, withInternalWrite } from "./goodsReducer";
 import type { Goods, ManualBox, PackingResult, Unit } from "./packing/types";
@@ -20,6 +20,9 @@ export interface WorkspaceDraft {
   updatedAt: number;
   unit: Unit;
   container: ContainerFormState;
+  fleetEnabled?: boolean;
+  fleet?: FleetConfig[];
+  fleetMaxTotal?: number | null;
   goods: Goods[];
   goodsSeq: number;
   mode: "auto" | "manual";
@@ -249,6 +252,9 @@ export function buildWorkspaceDraft(updatedAt = Date.now()): WorkspaceDraft {
     updatedAt,
     unit: s.unit,
     container: structuredClone(s.container),
+    fleetEnabled: s.fleetEnabled,
+    fleet: structuredClone(s.fleet),
+    fleetMaxTotal: s.fleetMaxTotal,
     goods: structuredClone(s.goods),
     goodsSeq: s.goodsSeq,
     mode: s.mode,
@@ -309,6 +315,9 @@ function applySnapshotToStore(snapshot: Partial<WorkspaceSnapshot>, includeResul
       useAppStore.setState({
         unit: snapshot.unit === "cm" ? "cm" : "mm",
         container: snapshot.container ? { ...current.container, ...structuredClone(snapshot.container) } : current.container,
+        fleetEnabled: snapshot.fleetEnabled ?? false,
+        fleet: Array.isArray(snapshot.fleet) ? structuredClone(snapshot.fleet) : [],
+        fleetMaxTotal: snapshot.fleetMaxTotal ?? null,
         goods,
         goodsSeq: Number.isFinite(snapshot.goodsSeq) ? Math.max(snapshot.goodsSeq!, ...goods.map((g) => g.id), 0) : Math.max(...goods.map((g) => g.id), 0),
         mode: snapshot.mode === "manual" ? "manual" : "auto",
@@ -342,7 +351,9 @@ function applySnapshotToStore(snapshot: Partial<WorkspaceSnapshot>, includeResul
 
 function summarizeSnapshot(snapshot: WorkspaceSnapshot, customTitle?: string): Omit<HistorySummary, "id" | "pinned" | "createdAt" | "updatedAt"> {
   const result = snapshot.result;
-  const containerName = result?.spec?.name || snapshot.container.ctype || "40HQ";
+  const containerName = result?.fleetPlan?.length
+    ? result.fleetPlan.map(({ type, count }) => `${count}×${type}`).join(" + ")
+    : result?.spec.name || snapshot.container.ctype || "40HQ";
   const skuCount = snapshot.goods.length;
   const containers = result?.containers ?? [];
   const containerCount = containers.length;
@@ -752,6 +763,9 @@ export function useWorkspacePersistence(): void {
       const draftChanged =
         state.unit !== prev.unit ||
         state.container !== prev.container ||
+        state.fleetEnabled !== prev.fleetEnabled ||
+        state.fleet !== prev.fleet ||
+        state.fleetMaxTotal !== prev.fleetMaxTotal ||
         state.goods !== prev.goods ||
         state.mode !== prev.mode ||
         state.manual !== prev.manual ||
@@ -788,8 +802,9 @@ export function useWorkspacePersistence(): void {
       if (state.result && state.result !== prev.result && !state.computing) {
         const sig = `${state.mode}|${state.container.ctype}|${state.goods.length}|${state.result.containers.length}|${state.result.containers.reduce((acc, c) => acc + c.items.length, 0)}|${state.planIdx}`;
         const now = Date.now();
-        if (sig !== lastAutoHistorySig || now - lastAutoHistoryAt > 3000) {
-          lastAutoHistorySig = sig;
+        // Two fleet runs can place the same number of items using entirely different stock.
+        if (state.result.fleetPlan || sig !== lastAutoHistorySig || now - lastAutoHistoryAt > 3000) {
+          lastAutoHistorySig = state.result.fleetPlan ? "" : sig;
           lastAutoHistoryAt = now;
           queueMicrotask(() => {
             void flushWorkspaceNow(false);

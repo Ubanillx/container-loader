@@ -24,6 +24,23 @@ export interface ContainerFormState {
   singleContainer: boolean;
 }
 
+export interface FleetDimensions {
+  l: number;
+  w: number;
+  h: number;
+  maxLoad: number;
+  doorW: number;
+  doorH: number;
+}
+
+export interface FleetConfig {
+  type: string;
+  name?: string;
+  maxCount: number;
+  cost?: number;
+  dimensions?: FleetDimensions;
+}
+
 export interface SelectionRef {
   containerIdx: number;
   itemIdx: number;
@@ -60,6 +77,9 @@ interface AppState {
   lang: Lang;
   unit: Unit;
   container: ContainerFormState;
+  fleetEnabled: boolean;
+  fleet: FleetConfig[];
+  fleetMaxTotal: number | null;
   goods: Goods[];
   goodsSeq: number;
   mode: "auto" | "manual";
@@ -88,6 +108,9 @@ interface AppState {
   setLang: (lang: Lang) => void;
   setUnit: (unit: Unit) => void;
   patchContainer: (patch: Partial<ContainerFormState>) => void;
+  setFleetEnabled: (enabled: boolean) => void;
+  setFleet: (fleet: FleetConfig[]) => void;
+  setFleetMaxTotal: (maxTotal: number | null) => void;
   setGoods: (goods: Goods[]) => void;
   addGoods: (g: Goods) => void;
   removeGoods: (id: number) => void;
@@ -121,6 +144,9 @@ interface AppState {
 export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   unit: "mm",
   container: { ...defaultContainer },
+  fleetEnabled: false,
+  fleet: [],
+  fleetMaxTotal: null,
   goods: [],
   goodsSeq: 0,
   mode: "auto",
@@ -148,6 +174,9 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setLang: (lang) => set({ lang }),
   setUnit: (unit) => set({ unit }),
   patchContainer: (patch) => set((s) => ({ container: { ...s.container, ...patch } })),
+  setFleetEnabled: (fleetEnabled) => set({ fleetEnabled }),
+  setFleet: (fleet) => set({ fleet }),
+  setFleetMaxTotal: (fleetMaxTotal) => set({ fleetMaxTotal }),
   setGoods: (goods) => set({ goods }),
   addGoods: (g) => set((s) => ({ goods: [...s.goods, g], goodsSeq: Math.max(s.goodsSeq, g.id) })),
   removeGoods: (id) => set((s) => ({ goods: s.goods.filter((g) => g.id !== id) })),

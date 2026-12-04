@@ -8,6 +8,47 @@ import type { DictEntry } from "../dictionary";
  * 由 <html lang> 激活，不在字典内。
  */
 export const dict: Record<string, DictEntry> = {
+  "setup.fleetEnabled": { "zh-CN": "启用多柜型计算", en: "Use multiple container types", ja: "複数のコンテナタイプを使用" },
+  "setup.fleetTitle": { "zh-CN": "可用柜队", en: "Available fleet", ja: "利用可能なコンテナ" },
+  "setup.fleetSelected": { "zh-CN": "已选 {count} 种柜型", en: "{count} types selected", ja: "{count} 種類を選択" },
+  "setup.fleetAvailable": { "zh-CN": "可用柜型与规格", en: "Available types and dimensions", ja: "利用可能な種類と寸法" },
+  "setup.fleetTotal": { "zh-CN": "全队最多开柜数（选填）", en: "Fleet-wide container limit (optional)", ja: "全体のコンテナ数上限（任意）" },
+  "setup.fleetUnlimited": { "zh-CN": "留空则不另设总上限", en: "No fleet-wide limit", ja: "空欄で全体上限なし" },
+  "setup.fleetMax": { "zh-CN": "此型可用柜数", en: "Available units", ja: "このタイプの利用可能数" },
+  "setup.fleetCost": { "zh-CN": "单柜成本（选填）", en: "Cost per container", ja: "1本あたりの費用" },
+  "setup.fleetCostShort": { "zh-CN": "成本（选填）", en: "Cost", ja: "費用" },
+  "setup.fleetEditSpec": { "zh-CN": "调整此型尺寸与限重", en: "Edit dimensions and payload", ja: "寸法と積載重量を編集" },
+  "setup.fleetAddCustom": { "zh-CN": "＋ 添加自定义柜型", en: "+ Add custom type", ja: "＋ カスタムタイプを追加" },
+  "setup.fleetCustomName": { "zh-CN": "自定义柜{index}", en: "Custom type {index}", ja: "カスタムコンテナ{index}" },
+  "setup.fleetName": { "zh-CN": "柜型名称", en: "Type name", ja: "タイプ名" },
+  "setup.fleetRemove": { "zh-CN": "移除", en: "Remove", ja: "削除" },
+  "setup.fleetDoorLimit": {
+    "zh-CN": "柜门宽/高不能超过内宽/内高。",
+    en: "Door width and height must not exceed interior width and height.",
+    ja: "ドア幅・高さは内幅・内高以下にしてください。",
+  },
+  "setup.fleetInvalid": {
+    "zh-CN": "请核对柜型名称、内尺寸、柜门、限重、可用柜数和全队上限。",
+    en: "Check type names, dimensions, doors, payload, available units, and the fleet-wide limit.",
+    ja: "タイプ名、内寸、ドア、積載重量、利用可能数、全体上限を確認してください。",
+  },
+  "setup.fleetHint": {
+    "zh-CN": "选择可用柜型、填写各型柜数，必要时调整单柜尺寸和限重。计算时自动分配货物。",
+    en: "Select available types and units. Adjust dimensions and payload when needed; cargo is allocated automatically.",
+    ja: "利用可能な種類と本数を選び、必要なら寸法と積載重量を調整してください。貨物は自動的に割り当てられます。",
+  },
+  "setup.fleetCapacity": { "zh-CN": "{vol} m³ · {load} t", en: "{vol} m³ · {load} t", ja: "{vol} m³ · {load} t" },
+  "setup.fleetCostPlaceholder": { "zh-CN": "按 1 计", en: "Defaults to 1", ja: "既定値 1" },
+  "setup.fleetNote": {
+    "zh-CN": "成本留空按每柜 1 计；填写后按各柜成本之和择优。",
+    en: "A blank cost counts as 1 per container. The lowest total cost is preferred.",
+    ja: "費用が空欄なら1本あたり1として計算し、合計費用が最小の案を優先します。",
+  },
+  "setup.fleetEmpty": {
+    "zh-CN": "请至少选一种可用柜型。",
+    en: "Select at least one available container type.",
+    ja: "利用可能なコンテナタイプを1つ以上選択してください。",
+  },
   "setup.title": { "zh-CN": "集装箱配置", en: "Container Setup", ja: "コンテナ設定" },
   "setup.hint": {
     "zh-CN": "标准柜型 · 可自定义",
@@ -38,6 +79,11 @@ export const dict: Record<string, DictEntry> = {
     "zh-CN": "柜门尺寸与装柜顺序",
     en: "Door Dimensions & Loading Sequence",
     ja: "ドア寸法と積載順序",
+  },
+  "setup.advToggleFleet": {
+    "zh-CN": "装柜顺序与摆放限制",
+    en: "Loading sequence and restrictions",
+    ja: "積載順序と配置制限",
   },
   "setup.doorWidth": { "zh-CN": "柜门宽(mm)", en: "Door Width (mm)", ja: "ドア幅(mm)" },
   "setup.doorHeight": { "zh-CN": "柜门高(mm)", en: "Door Height (mm)", ja: "ドア高(mm)" },
