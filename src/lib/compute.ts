@@ -10,9 +10,6 @@ import type { PackingJob, PackingResult } from "./packing/types";
 
 let activeHandle: PackingHandle | null = null;
 
-export function isComputing(): boolean {
-  return useAppStore.getState().computing;
-}
 
 /** 取消计算（保留此前的装载方案） */
 export function cancelAutoCompute(): void {

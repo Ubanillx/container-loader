@@ -63,5 +63,4 @@ export const dict: Record<string, DictEntry> = {
   // HUD 折叠按钮 title/aria（app.deobf.js:3061-3062）
   "viewer.hudCollapse": { "zh-CN": "收起", en: "Collapse", ja: "折りたたむ" },
   "viewer.hudExpand": { "zh-CN": "展开", en: "Expand", ja: "展開" },
-  "viewer.doorLabel": { "zh-CN": "柜门", en: "DOOR", ja: "ドア" },
 };

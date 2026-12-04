@@ -18,7 +18,7 @@ interface LoadedImage {
 }
 
 /** dataURL 实际解码后的字节数（与服务端的 base64 估算口径一致）。 */
-export function dataUrlByteLength(dataUrl: string): number {
+function dataUrlByteLength(dataUrl: string): number {
   const comma = dataUrl.indexOf(",");
   const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;

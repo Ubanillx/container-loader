@@ -50,14 +50,4 @@ export const dict: Record<string, DictEntry> = {
     en: "Validation passed: {n} boxes. Bounds, overlap, stacking load and CG checks all clear.",
     ja: "検証合格：{n} 箱。境界・重なり・積載荷重・重心チェックはすべてクリア。",
   },
-  "manual.orientationOption": {
-    "zh-CN": "{first}沿柜长、{up}朝上",
-    en: "{first} along length, {up} up",
-    ja: "{first}を長方向・{up}を上",
-  },
-  "manual.sideLayTop": {
-    "zh-CN": "·侧放，仅顶层",
-    en: "; side lay, top layer only",
-    ja: "・横積み（最上段のみ）",
-  },
 };

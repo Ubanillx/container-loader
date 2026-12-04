@@ -2,7 +2,7 @@
 
 > v2 修订：并入两份独立计划 QA 报告（`docs/qa-plan-report-architecture.md` 7 阻断/36 主要/13 次要；`docs/qa-plan-report-feasibility.md` 技术验证结论）。
 > 基线：git tag `baseline`；参考材料：`.reference/`（将随仓库提交作为迁移证据）。
-> 状态：第二轮复核通过（docs/qa-plan-rereview.md：7/7 阻断闭环，放行 W2，放行补丁已全部落实）。
+> 状态：W1/W2/W3 完成；主线 ego lite 实机验收通过（默认场景新旧逐字段一致、3D 交互、手动模式、三语/移动端/深色、AI 降级、双导出）；W4 独立 QA 进行中。
 
 ## 1. 背景与目标
 
@@ -34,7 +34,7 @@
 3. **高级选项**：平衡端部货重（默认勾选）、摆放顺序（默认 inside）、仅同类堆叠、统一朝向、分段装载+重叠长度（重叠输入仅「自动模式+勾选分段」时显示，`We`，app:1809-1815）、禁止散货上托；手动模式下隐藏以上 5 项+理论框；帮助弹层 4 处（同类堆叠/分段装载/重叠长度/禁散货上托，body.html:52-156；hover/focus/click 三态、点外关闭，app.css:121-127）。
 4. **货物录入**：多规格卡片（name/l/w/h/qty(空或0=自动，仅允许一个)/weight/maxTopWeight/maxLayers/priority/group/朝向锁定）；单位 mm/cm 仅影响尺寸显示与录入（输入即换算回 mm，app:56-70,439-455）；托盘参数组（palletL/W/H、每层数量(会 clamp 回写)、每托层数、每托总数(可改=perPalletManual 反算层数)、托盘承重/自重、进叉方向）；托盘规划预览（`T/R/H/bt/Lt/vt`，app:211-371,3185-3413：note 文本与颜色、俯视 SVG、A/B 朝向图例、末层、占用/超托）；运输标志 7 项（向上/禁堆叠/禁翻滚/禁侧放/禁竖放/顶层可侧放/允许旋转）与**联动规则表**（app:387-485，见 §6.5）；标记变更立即重算理论容量；尺寸/重量/托盘字段 500ms 防抖后重算托盘预览与朝向下拉；单元格朝向选项按运输标志过滤（`xe/be`，app:1299-1353）；删除货物无确认（保真）；添加不自动滚动（保真）。
 5. **导入/模板/清空**：模板 xlsx 24 列（含 SideLayTopOnly）三语表头+示例行（app:3832-3839）；导入 xlsx/csv 多别名映射（app:3842-3998，**整体替换**货物清单、无成功提示、CSV 仅导入）；清空只清货物不清结果/不禁导出（保真，F-15）。
-6. **自动装载**（`ye`，app:1144-1297）：前置校验（柜型参数 alert 三语 / `Z` 货物校验中文 / Worker 支持检测）；进度（auto→估算 / packing x/y / done）；取消=terminate+「已取消保留此前方案」；30s 看门狗（仅状态文案）；结果到达后**快照比对**（货物已改则「货物输入已改变，请重新计算；新输入未被覆盖」）；计算期间禁用左栏与导出（`ge`）；版本令牌同时用于 Worker URL `?v=` 与 ready 校验，不匹配 alert+强制刷新提示；4 种顺序比较、单一自动项、自动数量（单柜估算）、移动端结果后自动切页。
+6. **自动装载**（`ye`，app:1144-1297）：前置校验（柜型参数 alert 三语 / `Z` 货物校验中文 / Worker 支持检测）；进度（auto→估算 / packing x/y / done）；取消=terminate+「已取消保留此前方案」；30s 看门狗（仅状态文案）；结果到达后**快照比对**（货物已改则「货物输入已改变，请重新计算；新输入未被覆盖」）；计算期间禁用左栏与导出（`ge`）；版本令牌用于 ready 握手校验，不匹配 alert+强制刷新提示（打包产物按内容 hash 命名，无需 URL `?v=` 参数）；4 种顺序比较、单一自动项、自动数量（单柜估算）、移动端结果后自动切页。
 7. **结果区**：汇总 8 个 stat tile（柜数/已装单元(含共N箱 note)/总重/综合装载率/剩余载重/重量利用率/货类判断/未装载）+ `sameSkuStackOnly` 提示行 + 每柜告警「柜N: 」前缀 + 空告警文案（app:1883-1911）；顺序对比行（采用徽章/柜数/装载率/最重半柜/未装）+ `_plans` 方案行（推荐/当前徽章、点击重算）（app:1843-1881）；柜页签（含 0 位装载率）+「未装载 · N 件」红 chip（app:1912-1935）；明细表（列：名称/规格(尺寸+坐标+侧放)/数量/分组/托盘——**无重量列**；首行重量分布（里端/门端/左/右/最重半柜/纵向重心偏移，>60% 染红）；未装载清单行；>20 行自动折叠+折叠摘要文案+aria-expanded；双击行为见 3D）（app:1936-1978）。
 8. **3D 预览**（app:2000-3183）：柜体线框+1m 网格+柜门端标牌、木地板纹理/凹凸、墙板半透明（视角自适应）、RoomEnvironment+PMREM、阴影（>2500 箱关闭）、托盘底座、按 SKU 配色+层排交替色（shadeToggle）、顶面名称标签（仅未被遮挡最高箱，≤2500）、HUD（柜型/第x/y柜/装载率/方案 tag/SKU 色点与数量列表/折叠态）、拾取（拖动>10px 不选中、悬停 pointer、50ms 节流；浮层含名称/尺寸/坐标/数量/分组/托盘打托小图/旋转/删除/关闭；桌面浮层跟随、移动 fixed）、选中框、旋转（`allowRotate===false||faceLock` 时 alert；成功后整柜重校验、清空 orderComparison/删除 _plans、重算汇总）、删除（confirm；推入 unplaced 原因「手动从装载方案移除」；回写 usedWeight/usedVol）、相机在每次重建时回默认位（保真）、`preserveDrawingBuffer:true`（PDF 截图依赖）、OrbitControls 交互与触屏手势。
 9. **手动摆放**（`Le/ve/Me/$e`，app:1355-1768,4192-4345）：逐箱表格（货物/XYZ/朝向/删除）；添加（取第一个有效散货）；按数量生成（≤2000）；从自动结果导入（仅 `lastAuto` 且非 manual；替换确认；跳过托盘 alert）；清空；500ms 防抖自动校验；校验项（托盘不支持「手动模式暂只支持散货」/越界/重叠/支撑≥0.8+中心支撑/顶承重/层数/同类堆叠/禁散货上托/数量不一致告警）；逐行错误列表与行高亮；错误时禁用导出；结果为 `manual:true` 并渲染 3D；校验通过提示「校验通过：共 N 件…」。
@@ -68,7 +68,7 @@ src/
     page.tsx          # Suspense + <ContainerLoaderApp/>
     globals.css       # 旧 CSS 全量 + tailwind 入口 + standalone 背景
     api/ai/chat/route.ts     # OpenAI 兼容代理（限流/校验/maxDuration）
-    api/ai/status/route.ts   # {configured, model}
+    api/ai/status/route.ts   # {configured, model, visionModel}
     api/feedback/route.ts    # 反馈代理（限流/Origin/截断）
   components/
     app/              # ContainerLoaderApp / MobileTabs / MobileActionDock / ActionBar / EmptyHint
@@ -113,7 +113,7 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 
 **单位契约（写入类型注释 + 单测）**：store 尺寸恒 mm；`Goods.weight/palletWeight/palletMaxLoad/maxTopWeight` kg；`ContainerSpec.maxLoad`、`PackedItem.weight/maxTopWeight`、`usedWeight/innerWeight/...` 为克；`usedVol` mm³；`loadRate` 0..1。主线程构造 job 时仅 `maxLoad` 做 kg→克。
 
-**Worker 协议**：`ready{version}`（同时用于 URL `?v=` 缓存参数）→ job → `progress{phase: auto|packing|done}` ×N → `result{goods,result}`（goods 必须回写 store）或 `error{message,code}`。`planIndex`：点击「开始计算」归零；点击方案行改为目标索引后重算。快照语义：`PackingJob.goods` 为深拷贝，结果返回后与当前 goods JSON 比较，不一致丢弃结果并提示。
+**Worker 协议**：`ready{version}`（仅握手校验；缓存失效由打包内容 hash 承担）→ job → `progress{phase: auto|packing|done}` ×N → `result{goods,result}`（goods 必须回写 store）或 `error{message,code}`。`planIndex`：点击「开始计算」归零；点击方案行改为目标索引后重算。快照语义：`PackingJob.goods` 为深拷贝，结果返回后与当前 goods JSON 比较，不一致丢弃结果并提示。
 
 ### 4.4 状态模型（zustand，`src/lib/store.ts` 已冻结，仅主线可增）
 
@@ -149,7 +149,7 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 - `worker.beauty.js` 机械移植：逻辑零改动，加类型；函数名保留；**移除 `currentPalletSpec()` 对 document 的默认取值**（改为必传参数或抛错）；`window.__clPlanIdx` 改为 job.planIndex 显式传递（Worker 协议壳中注入；`packUniformGrid` 读同名字段）。
 - 主线程模块（validate/orientation/pallet/theory）与 Worker 共用同一实现；`validate.ts` 的 K/se 用于 3D 旋转/删除后重校验（旧版行为：旋转后重算该柜、可产生告警、清空方案对比）。
 - Worker 打包：`new Worker(new URL('./worker.ts', import.meta.url), {type:'module'})`（dev/prod 双模式已验证；保留 public 回退预案，仅框架失效时启用）。
-- 版本令牌：`PACKING_WORKER_VERSION（旧 cl-8e5896fa32 / 新 cl-next-1）` 同时用于 ready 校验与 Worker URL `?v=`。
+- 版本令牌：`PACKING_WORKER_VERSION（旧 cl-8e5896fa32 / 新 cl-next-1）` 用于 ready 握手校验（打包 hash 承担缓存失效，不使用 URL `?v=`）。
 
 ### 6.2 渲染与交互
 
@@ -163,8 +163,8 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 ### 6.3 AI 实验室（完善启用）
 
 - 客户端：`AiDocButton`（工具栏）→ pdf（pdfjs 3.11.174 提取前 20 页、≤24000 字符）；txt/csv/md 直读 ≤24000；png/jpg/webp → **客户端压缩（≤2048px，JPEG q0.85，单图 ≤2MB，1 图）** → dataURL；prompt 原样（app:4027），temperature 0.1/expected JSON 数组解析 `/\x5B[\s\S]*\]/`，≤50 行导入并**替换**清单，提示核对；AI 计算/解读 payload 与 prompt 原样（app:4134,4177），temperature 0.3/0.4。
-- 代理 `/api/ai/chat`：入参 `{messages, temperature?, maxTokens?(≤4000), timeoutMs?(≤240000)}`；**images 仅接受 `data:image/(png|jpeg|webp);base64,`，每条消息 1 图、总共 ≤4 图，单图解 base64 后 ≤2MB、总 ≤8MB**；body `content-length` 预检 + 读取时字节上限（≤12MB，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；上游超时统一 **240s**（服务端 AbortSignal，route `maxDuration=300`）；仅同源 Origin 允许（另可配 `AI_ALLOWED_ORIGINS`）；内存令牌桶限流（IP 10 次/分，可配）；模型仅取 env（`AI_MODEL`/图片用 `AI_VISION_MODEL`）；上游仅 env `AI_BASE_URL`；`export const maxDuration = 300`；超时/上游 5xx → 502/504 中文错误；不记录正文/密钥。
-- `/api/ai/status`：`{configured, model}`（不含密钥）；未配置时 UI 明确提示「AI 服务未配置…」，按钮可用但点击提示。
+- 代理 `/api/ai/chat`：入参 `{messages, temperature?, maxTokens?(≤4000), timeoutMs?(≤240000)}`；**images 仅接受 `data:image/(png|jpeg|webp);base64,`，每条消息 1 图、总共 ≤4 图，单图解 base64 后 ≤2MB、总 ≤8MB**；body `content-length` 预检 + 读取时字节上限（≤12MB，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；上游超时统一 **240s**（服务端 AbortSignal，route `maxDuration=300`）；同源校验基于请求 Host（含 X-Forwarded-Host/Proto；`next start` 下 `nextUrl.origin` 恒为 localhost 不可用）或 `AI_ALLOWED_ORIGINS` 白名单；进程内固定窗口限流（IP 10 次/分，`AI_RATE_LIMIT_PER_MIN` 可配）；模型仅取 env（`AI_MODEL`/图片用 `AI_VISION_MODEL`）；上游仅 env `AI_BASE_URL`；`export const maxDuration = 300`；超时/上游 5xx → 502/504 中文错误；不记录正文/密钥。
+- `/api/ai/status`：`{configured, model, visionModel}`（不含密钥）；未配置时 UI 明确提示「AI 服务未配置…」，按钮可用但点击提示。
 - 旧版「1 图、250 字符?」等细节以 app:4009-4099 与 4134/4177 为准；AI 输出中文（prompt 固定中文，不改）。
 
 ### 6.4 i18n 与语言覆盖矩阵

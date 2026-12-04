@@ -205,9 +205,6 @@ export function newGoodsId(): number {
   return useAppStore.getState().nextGoodsId();
 }
 
-export function newManualId(): number {
-  return useAppStore.getState().nextManualId();
-}
 
 /** 导出可用态：有结果、非计算中，且手动模式下无行错误（对应旧版 ge()/btnXls 门控） */
 export function selectExportEnabled(s: AppState): boolean {

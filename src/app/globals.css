@@ -25,8 +25,6 @@
     color: var(--copy);
   }
   .tool-shell { background: transparent; border: 0; border-radius: 0; box-shadow: none; }
-  /* 嵌入时强制透明，确保无外层卡片背景 */
-  html.embedded, html.embedded body { background: transparent !important; }
   input[type="checkbox"] { accent-color: var(--accent); }
 
   /* 卡片与分节 */

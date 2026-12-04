@@ -15,20 +15,21 @@
 
 ## 2. 三语覆盖清单（模块 → key 数）
 
-| 模块文件 | 命名空间 | key 数 | 三语完整 | 中文占位（待定） | 语言中性 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `modules/shell.ts` | `app./action./calc./empty./alert.` | 34 | 34 | 0 | 0 |
-| `modules/common.ts` | `common.` | 10 | 10 | 0 | 0 |
-| `modules/errors.ts` | `errors.` | 7 | 7 | 0 | 0 |
-| `modules/setup.ts` | `setup.` | 50 | 50 | 0 | 0 |
-| `modules/goods.ts` | `goods.` | 60 | 50 | 10 | 0 |
-| `modules/viewer.ts` | `viewer.` | 19 | 18 | 1 | 0 |
-| `modules/results.ts` | `results.` | 78 | 78 | 0 | 0 |
-| `modules/manual.ts` | `manual.` | 20 | 16 | 0 | 4 |
-| `modules/lab.ts` | `lab.` | 11 | 4 | 7 | 0 |
-| 合计 | — | **289** | **267** | **18** | **4** |
+| 模块文件 | 命名空间 | key 数 | 中文占位/同形（zh=en=ja） |
+| --- | --- | ---: | ---: |
+| `modules/shell.ts` | `app./action./calc./empty./alert.` | 34 | 0 |
+| `modules/common.ts` | `common.` | 8 | 0 |
+| `modules/errors.ts` | `errors.` | 7 | 0 |
+| `modules/setup.ts` | `setup.` | 50 | 0 |
+| `modules/goods.ts` | `goods.` | 61 | 15 |
+| `modules/viewer.ts` | `viewer.` | 22 | 1 |
+| `modules/results.ts` | `results.` | 82 | 0 |
+| `modules/manual.ts` | `manual.` | 18 | 4 |
+| `modules/lab.ts` | `lab.` | 10 | 9 |
+| 合计 | — | **292** | **29** |
 
-- 三语完整率：267/289（92.4%）；若把 4 个语言中性列头（`#/X/Y/Z`）计入可覆盖，则为 271/289（93.8%）。
+- 三语完整率：(292-29)/292 ≈ 90.1%；29 条同形条目 = 语言中性列头 4 条（`manual.col*`）+ lab 启用态中文-only 9 条（无旧版译文，见 §6）+ goods 托盘预览 5 条（`goods.palletPlanTitle/palletPlanText/palletLegendA/palletLegendB/palletOverhang`，旧版中文-only，见 §3.4 豁免）+ viewer 1 条（`viewer.legendShadeTitle` tooltip）。
+- 已删除 9 个未使用键（QA-2 A-08 清理：common.collapse/expand、goods.aiDoc/orientationOption/templateFile/templateSampleName、manual.orientationOption/sideLayTop、viewer.doorLabel）。
 - `i18n-extracted.json` 机抽 130 组三元组已 130/130 覆盖（模板示例“样品A”收录为 `goods.templateSampleName`）；另按原代码补齐了机抽未覆盖的拼接型文案。
 - 18 条「中文占位（待定）」：
   - goods 10 条：`goods.importTitle`、`goods.templateTitle`、`goods.clearTitle`、`goods.rotateTitle`、`goods.markThisWayUpTitle`、`goods.markDoNotStackTitle`、`goods.markDoNotRollTitle`、`goods.markNoSideLayTitle`、`goods.markNoStandTitle`、`goods.markSideTopTitle`。

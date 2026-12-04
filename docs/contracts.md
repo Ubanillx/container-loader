@@ -65,15 +65,15 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 ### POST /api/ai/chat（E）
 
 - 请求：`{messages:[{role:'user'|'system', content:string, images?:string[]}], temperature?:number, maxTokens?:number(≤4000), timeoutMs?:number(≤240000)}`
-- 校验：body content-length ≤12MB（无 content-length 则读取上限同值，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；images 仅 `^data:image/(png|jpeg|webp);base64,`，每消息 1 图、总共 ≤4 图、单图解 base64 后 ≤2MB、总 ≤8MB；role 白名单；同源 Origin（可配 `AI_ALLOWED_ORIGINS`）否则 403；内存令牌桶 10 次/分/IP（可配）否则 429。
+- 校验：body content-length ≤12MB（无 content-length 则读取上限同值，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；images 仅 `^data:image/(png|jpeg|webp);base64,`，每消息 1 图、总共 ≤4 图、单图解 base64 后 ≤2MB、总 ≤8MB；role 白名单；同源校验基于「Origin/Referer 与请求 Host（含 X-Forwarded-Host/Proto）推导源一致」或命中 `AI_ALLOWED_ORIGINS` 白名单，否则 403（`next start` 下 `nextUrl.origin` 恒为 localhost，不可用于同源判断——见 src/lib/server/requestOrigin.ts）；进程内固定窗口限流（60s）默认 10 次/分/IP（`AI_RATE_LIMIT_PER_MIN` 可配）否则 429。
 - 上游：`${AI_BASE_URL}/chat/completions`，`Authorization: Bearer ${AI_API_KEY}`；模型 `AI_VISION_MODEL`（有图）否则 `AI_MODEL`；`stream:false`；`max_tokens`；超时 AbortSignal 统一 **240s**（请求 timeoutMs 仅可缩短）；route `export const maxDuration = 300`；12MB body 上限仅自建 Node 生效（Vercel 平台约 4.5MB 由平台先拒）。
 - 响应：`{text}`；错误 `{error}` 中文：未配置 503、校验 400/413/403/429、上游 502、超时 504。
 - `export const maxDuration = 300`；GET → 405。
-- GET /api/ai/status → `{configured:boolean, model:string|null}`。
+- GET /api/ai/status → `{configured:boolean, model:string|null, visionModel:string|null}`。
 
 ### POST /api/feedback（D）
 
-- 请求 `{text, email?, page?}`（客户端只传原文与联系方式；来源页面/时间在客户端拼接后 `slice(0,4900)`，与原版一致）；服务端再校验 text ≤4900、Origin 同源、令牌桶 5 次/分/IP。
+- 请求 `{text, email?, page?}`（客户端只传原文与联系方式；来源页面/时间在客户端拼接后 `slice(0,4900)`，与原版一致）；服务端再校验 text ≤4900、同源 Origin（同上，含 `FEEDBACK_ALLOWED_ORIGINS` 白名单）、固定窗口限流默认 5 次/分/IP（`FEEDBACK_RATE_LIMIT_PER_MIN` 可配）。
 - 上游：`FEEDBACK_API_URL`（默认 `https://api.neutemu.com/store/contact`），头 `x-publishable-api-key: FEEDBACK_API_KEY`（默认内置原 publishable key），body `{name:'装柜计算器用户', email: 合法邮箱或'', company:'', topic:'装柜计算器需求反馈', message, website:''}`。
 - 响应透传 `{success,message}`；上游非 JSON/5xx → `{success:false,message:'提交未成功，请稍后重试'}`。
 

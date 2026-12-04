@@ -65,9 +65,6 @@ export function setPlanIndex(index: number): void {
   planIndex = Math.max(0, Number(index) || 0);
 }
 
-export function getPlanIndex(): number {
-  return planIndex;
-}
 
 /** 由 runPackingJob 按 job.lang 设置（旧 worker onmessage 行为） */
 export function setPackingLang(lang?: string): void {

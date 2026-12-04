@@ -36,14 +36,7 @@ export const dict: Record<string, DictEntry> = {
     en: "清空全部货物",
     ja: "清空全部货物",
   },
-  "goods.templateFile": {
-    "zh-CN": "装柜导入模板.xlsx",
-    en: "container_loading_template.xlsx",
-    ja: "コンテナ積載テンプレート.xlsx",
-  },
-  "goods.templateSampleName": { "zh-CN": "样品A", en: "Sample A", ja: "サンプルA" },
-  "goods.aiDoc": { "zh-CN": "🤖 AI 读单", en: "🤖 AI Parse", ja: "🤖 AI 読取" },
-  "goods.singleContainer": {
+"goods.singleContainer": {
     "zh-CN": "仅使用一个柜（剩余货物列为未装载）",
     en: "Use one container only (list remaining cargo)",
     ja: "コンテナ1本のみ使用（残りは未積載に表示）",
@@ -93,13 +86,7 @@ export const dict: Record<string, DictEntry> = {
     en: "Locked to entered L×W×H (Do Not Roll)",
     ja: "入力寸法に固定（転がし禁止）",
   },
-  "goods.orientationOption": {
-    "zh-CN": "{first}沿柜长、{up}朝上",
-    en: "{first} along container length, {up} up",
-    ja: "{first}をコンテナ長方向・{up}を上",
-  },
-
-  "goods.palletSettings": { "zh-CN": "托盘参数", en: "Pallet Settings", ja: "パレット設定" },
+"goods.palletSettings": { "zh-CN": "托盘参数", en: "Pallet Settings", ja: "パレット設定" },
   "goods.palletL": { "zh-CN": "托盘长", en: "Pallet L", ja: "長" },
   "goods.palletW": { "zh-CN": "托盘宽", en: "Pallet W", ja: "幅" },
   "goods.palletH": { "zh-CN": "托盘高", en: "Pallet H", ja: "高" },

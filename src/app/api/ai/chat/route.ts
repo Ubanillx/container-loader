@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { extraOriginsFromEnv, isOriginAllowed } from "@/lib/server/requestOrigin";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -41,33 +42,11 @@ function rateLimit(ip: string, limitPerMin: number): boolean {
   return bucket.count <= limitPerMin;
 }
 
+// 置于可信反向代理之后部署（由代理写入 XFF/X-Real-IP）；直连暴露时可被伪造头绕过限流。
 function clientIp(req: Request): string {
   const xff = req.headers.get("x-forwarded-for");
   if (xff) return xff.split(",")[0].trim();
   return req.headers.get("x-real-ip") || "unknown";
-}
-
-function originAllowed(req: NextRequest): boolean {
-  const origin = req.headers.get("origin");
-  const referer = req.headers.get("referer");
-  const selfOrigin = req.nextUrl.origin;
-  const extra = (process.env.AI_ALLOWED_ORIGINS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const candidate = origin || (referer ? safeOrigin(referer) : null);
-  // 非浏览器请求（curl 等无 Origin/Referer）放行，仍计入限流
-  if (!candidate) return true;
-  if (candidate === selfOrigin) return true;
-  return extra.includes(candidate);
-}
-
-function safeOrigin(url: string): string | null {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return null;
-  }
 }
 
 async function readBodyWithCap(req: Request, cap: number): Promise<string | null> {
@@ -179,7 +158,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!originAllowed(req)) {
+  if (!isOriginAllowed(req, extraOriginsFromEnv(process.env.AI_ALLOWED_ORIGINS))) {
     return NextResponse.json({ error: "来源不被允许" }, { status: 403 });
   }
 
