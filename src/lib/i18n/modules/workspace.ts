@@ -70,6 +70,7 @@ export const dict: Record<string, DictEntry> = {
   "goods.boxCount": { "zh-CN": "{n} 箱", en: "{n} boxes", ja: "{n} 箱" },
   "goods.singleContainerShort": { "zh-CN": "单柜模式", en: "Single container", ja: "単一コンテナ" },
   "goods.missingWeight": { "zh-CN": "缺单重", en: "No unit weight", ja: "単重未入力" },
+  "goods.missingDims": { "zh-CN": "尺寸未填", en: "No dimensions", ja: "寸法未入力" },
   "results.evidenceTitle": { "zh-CN": "装载指标与明细", en: "Loading metrics and details", ja: "積載指標と明細" },
   "results.dockCollapse": { "zh-CN": "收起结果面板", en: "Collapse results dock", ja: "結果パネルを閉じる" },
   "results.dockExpand": { "zh-CN": "展开结果面板", en: "Expand results dock", ja: "結果パネルを開く" },

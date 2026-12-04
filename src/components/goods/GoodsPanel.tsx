@@ -139,7 +139,11 @@ export function GoodsPanel({ onCollapse }: { onCollapse: () => void }) {
                 <span className="sku-row-body">
                   <span className="sku-row-title"><strong>{good.name}</strong><span>{good.qty ? t("goods.boxCount", { n: good.qty.toLocaleString() }) : t("common.auto")}</span></span>
                   <span className="sku-row-meta">
-                    <span>{[good.l, good.w, good.h].map((value) => dimToDisplay(value, unit).toLocaleString()).join("×")} {unit}</span>
+                    {good.l > 0 && good.w > 0 && good.h > 0 ? (
+                      <span>{[good.l, good.w, good.h].map((value) => dimToDisplay(value, unit).toLocaleString()).join("×")} {unit}</span>
+                    ) : (
+                      <span className="sku-tag weight-incomplete">{t("goods.missingDims")}</span>
+                    )}
                     {good.weight > 0 ? (
                       <span className="sku-meta-weight">· {good.weight.toLocaleString()} kg</span>
                     ) : (

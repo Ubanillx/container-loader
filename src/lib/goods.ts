@@ -17,9 +17,9 @@ export function createGoods(id: number): Goods {
   const g: Goods = {
     id,
     name: `货物${id}`,
-    l: 400,
-    w: 300,
-    h: 300,
+    l: 0,
+    w: 0,
+    h: 0,
     weight: 0,
     qty: "",
     isPallet: false,
@@ -118,6 +118,9 @@ export function validateGoodsListForCompute(goods: Goods[]): void {
     throw new Error("每次最多计算 200 种货物，请分批计算");
   }
   for (const g of goods) {
+    if (!(g.l > 0 && g.w > 0 && g.h > 0)) {
+      throw new Error(`货物「${g.name}」的长、宽、高必须大于 0`);
+    }
     const fields: string[] = ["l", "w", "h", "weight", "qty", "maxTopWeight", "maxLayers"];
     if (g.isPallet) {
       fields.push("palletL", "palletW", "palletH", "palletWeight", "palletMaxLoad", "palletPerLayer", "palletLayers", "perPalletManual");

@@ -44,11 +44,13 @@ export const dict: Record<string, DictEntry> = {
   "goods.hintText": {
     // zh-CN 旧版静态文案（i18n-static.js 对 zh 提前返回，保留 body.html 原文）；
     // en/ja 为 i18n-static.js:136-140 的长说明。
-    "zh-CN": "数量留空或填 0 自动装满单柜；悬停各运输标志可查看限制规则，朝向均不勾选时算法将全向寻优。",
-    en: "Enter dimensions in the unit selected above; weight is in kg. Leave Qty blank or 0 to auto-fill container (max 1 auto item). Top Load 0 = no limit; Max Layers = max vertical layers (1 = floor only, 0 = unlimited); Priority 1 = deep/last out, 3 = door/first out. Handling marks: This Way Up / Do Not Stack / Do Not Roll / No Side Lay / No Upright.",
-    ja: "寸法は上で選択した単位、重量は kg で入力します。数量空欄または0で自動満載（1品目限定）。天面耐荷重 0＝無制限；段積み上限＝最大積載層数（1＝最下段のみ、0＝無制限）；優先度 1＝奥側（後降ろし）、3＝ドア側（先降ろし）。荷扱い指示マーク：天地無用 / 段積み禁止 / 転がし禁止 / 横積み禁止 / 縦積み禁止。",
+    "zh-CN": "按所选单位填写长、宽、高，单重以 kg 计；数量留空或填 0 会自动装满单柜（每次仅一项可自动）。顶承重与限高填 0 表示不限，运输标志悬停可查看限制规则。",
+    en: "Enter L, W and H in the unit selected above; weight is in kg. Leave Qty blank or 0 to auto-fill the container (one item only). Top Load and Max Layers 0 = no limit; hover a handling mark to see its limit. Priority 1 = deepest inside, 3 = nearest the door.",
+    ja: "寸法は上で選択した単位、単重は kg で入力します。数量は空欄または 0 で自動満載（1 品目のみ）。天面耐荷重・段積み上限は 0 で無制限。荷扱いマークにカーソルを合わせると制限の内容を確認できます。優先度 1＝奥側、3＝ドア側。",
   },
   "goods.defaultName": { "zh-CN": "货物{id}", en: "Cargo {id}", ja: "貨物{id}" },
+
+  "goods.dimPlaceholder": { "zh-CN": "必填", en: "Required", ja: "必須" },
 
   "goods.dimL": { "zh-CN": "长", en: "L", ja: "長" },
   "goods.dimW": { "zh-CN": "宽", en: "W", ja: "幅" },

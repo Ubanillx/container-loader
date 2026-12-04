@@ -54,7 +54,7 @@ function NumberField({
   missing?: boolean;
   onCommit: (raw: string) => void;
 }) {
-  const display = dim && value !== "" ? dimToDisplay(value, unit) : value;
+  const display = dim ? (typeof value === "number" && value > 0 ? dimToDisplay(value, unit) : "") : value;
   const draft = useNumberDraft(display);
   const input = (
     <input
@@ -162,11 +162,11 @@ export function GoodsCard({ id }: { id: number }) {
         <fieldset className="dim-group">
           <legend>{t("goods.dimL")} × {t("goods.dimW")} × {t("goods.dimH")}</legend>
           <div className="dim-composite">
-            <NumberField field="l" label={t("goods.dimL")} value={good.l} unit={unit} dim step={dimStep} onCommit={handleNumber("l")} />
+            <NumberField field="l" label={t("goods.dimL")} value={good.l} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.l > 0)} onCommit={handleNumber("l")} />
             <span aria-hidden="true">×</span>
-            <NumberField field="w" label={t("goods.dimW")} value={good.w} unit={unit} dim step={dimStep} onCommit={handleNumber("w")} />
+            <NumberField field="w" label={t("goods.dimW")} value={good.w} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.w > 0)} onCommit={handleNumber("w")} />
             <span aria-hidden="true">×</span>
-            <NumberField field="h" label={t("goods.dimH")} value={good.h} unit={unit} dim step={dimStep} onCommit={handleNumber("h")} />
+            <NumberField field="h" label={t("goods.dimH")} value={good.h} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.h > 0)} onCommit={handleNumber("h")} />
             <span className="dim-unit" aria-hidden="true">{unit}</span>
           </div>
         </fieldset>
