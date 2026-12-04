@@ -2,7 +2,7 @@
 
 > v2 修订：并入两份独立计划 QA 报告（`docs/qa-plan-report-architecture.md` 7 阻断/36 主要/13 次要；`docs/qa-plan-report-feasibility.md` 技术验证结论）。
 > 基线：git tag `baseline`；参考材料：`.reference/`（将随仓库提交作为迁移证据）。
-> 状态：W1/W2/W3 完成；主线 ego lite 实机验收通过（默认场景新旧逐字段一致、3D 交互、手动模式、三语/移动端/深色、AI 降级、双导出）；W4 独立 QA 进行中。
+> 状态：**全部波次完成**。W4 两个独立 QA 通过（QA-1 功能等价 14/14；QA-2 1 阻断已修复并复核关闭、次要 10/10 关闭）；W5 修复与复核完成；UI 按用户要求改为圆角矩形设计系统（去多层嵌套圆角）。
 
 ## 1. 背景与目标
 
@@ -192,7 +192,7 @@ interface PackingResult { containers; unplaced:(item+reason)[]; warnings; spec; 
 
 ### 6.6 有意差异清单（QA 基线）
 
-1. `<html lang>` 同步（激活 en/ja CSS 文案）；2. 3D/HUD 配色统一 good.id；3. 浮层/明细等文本自动转义（XSS 修复）；4. 手动错误态导出禁用一致性修复；5. jsPDF/jsPDF 输出结构可能因环境差异（内容以渲染像素比较）；6. `space-y-*` 等由 Tailwind v4 生成（间距值一致）。
+1. `<html lang>` 同步（激活 en/ja CSS 文案）；2. 3D/HUD 配色统一 good.id；3. 浮层/明细等文本自动转义（XSS 修复）；4. 手动错误态导出禁用一致性修复；5. jsPDF/jsPDF 输出结构可能因环境差异（内容以渲染像素比较）；6. `space-y-*` 等由 Tailwind v4 生成（间距值一致）；7. 模板 xlsx 示例行：旧版源码嵌套数组缺陷只写入名称（仅 A2），新端按 24 列完整写入（QA1B-O-01，旧版缺陷修复）；8. UI 圆角矩形设计系统（v3 提交 d6b5e98）：卡片 10px/控件 6px/标签 4px，去除卡片内多层嵌套圆角，改以间隔+底色+分割线区分（用户要求，2026-12-04）。
 
 ## 7. 测试与等价性
 
