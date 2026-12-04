@@ -44,7 +44,7 @@ export function PickInfo({
         <div className="text-[11px] text-slate-200 mt-2 mb-1">
           <b>打托方案（俯视图）</b> · {palletPlanText(good)}
         </div>
-        <div className="bg-white border border-amber-200 rounded p-1.5 inline-block">
+        <div className="bg-white border border-amber-200 p-1.5 inline-block">
           <PalletPlanSvg layout={layout} palletL={+good.palletL} palletW={+good.palletW} size={200} />
         </div>
         <div className="flex items-center gap-3 text-[10px] text-slate-400 mt-1">

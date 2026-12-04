@@ -8,9 +8,9 @@ export const dict: Record<string, DictEntry> = {
   "common.add": { "zh-CN": "＋ 添加", en: "＋ Add", ja: "＋ 追加" },
   "common.auto": { "zh-CN": "自动", en: "Auto", ja: "自動" },
   "common.clear": { "zh-CN": "清空", en: "Clear", ja: "クリア" },
-"common.custom": { "zh-CN": "自定义", en: "Custom", ja: "カスタム" },
+  "common.custom": { "zh-CN": "自定义", en: "Custom", ja: "カスタム" },
   "common.delete": { "zh-CN": "删除", en: "Delete", ja: "削除" },
-"common.no": { "zh-CN": "否", en: "No", ja: "無" },
+  "common.no": { "zh-CN": "否", en: "No", ja: "無" },
   "common.template": { "zh-CN": "模板", en: "Template", ja: "テンプレート" },
   "common.yes": { "zh-CN": "是", en: "Yes", ja: "有" },
 };

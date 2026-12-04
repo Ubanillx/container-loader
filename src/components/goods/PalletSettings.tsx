@@ -192,7 +192,7 @@ export function PalletSettings({ good }: { good: Goods }) {
             <div className="text-[11px] text-slate-600 mb-1">
               <b>{t("goods.palletPlanTitle")}</b> · {palletPlanText(good)}
             </div>
-            <div className="rounded bg-white border border-amber-200 p-2">
+            <div className="bg-white border border-amber-200 p-2">
               <PalletPlanSvg layout={validLayout} palletL={good.palletL} palletW={good.palletW} size={220} />
             </div>
             <div className="flex items-center gap-3 text-[10px] text-slate-500 mt-1">

@@ -29,7 +29,7 @@ npm test             # Vitest（含新旧引擎等价性）
 - **标准 Node 部署**：`npm run build` 后 `npm start`（默认 3000 端口）。API 路由（`/api/ai/chat`、`/api/feedback`）需要 Node 运行时。
 - **请求体限制**：自建 Node 下服务端上限 12MB（超出返回 413）；Vercel 平台请求体上限约 **4.5MB**，由平台先拒，AI 读单图片依赖客户端压缩（≤2048px / JPEG / 单图 ≤2MB）以适配。
 - **函数时长**：AI 代理路由声明 `maxDuration = 300`（Vercel 套餐上限以内生效）；上游超时统一 240s。
-- **反向代理**：同源校验基于请求 Host（支持 `X-Forwarded-Host`/`X-Forwarded-Proto`）；限流按 `X-Forwarded-For`/`X-Real-IP` 取 IP，请将服务置于可信反向代理之后（由代理写入这两个头）。
+- **反向代理**：同源校验基于请求 Host（支持 `X-Forwarded-Host`/`X-Forwarded-Proto`）；代理必须**覆盖（而非追加）** `X-Forwarded-*` 头并透传 `Host`；限流按 `X-Forwarded-For`/`X-Real-IP` 取 IP，请将服务置于可信反向代理之后（由代理写入这两个头）。
 - 额外允许的跨源可用 `AI_ALLOWED_ORIGINS` / `FEEDBACK_ALLOWED_ORIGINS` 配置（逗号分隔）。
 
 ## AI 实验室配置（可选）

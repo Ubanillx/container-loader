@@ -65,7 +65,7 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 ### POST /api/ai/chat（E）
 
 - 请求：`{messages:[{role:'user'|'system', content:string, images?:string[]}], temperature?:number, maxTokens?:number(≤4000), timeoutMs?:number(≤240000)}`
-- 校验：body content-length ≤12MB（无 content-length 则读取上限同值，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；images 仅 `^data:image/(png|jpeg|webp);base64,`，每消息 1 图、总共 ≤4 图、单图解 base64 后 ≤2MB、总 ≤8MB；role 白名单；同源校验基于「Origin/Referer 与请求 Host（含 X-Forwarded-Host/Proto）推导源一致」或命中 `AI_ALLOWED_ORIGINS` 白名单，否则 403（`next start` 下 `nextUrl.origin` 恒为 localhost，不可用于同源判断——见 src/lib/server/requestOrigin.ts）；进程内固定窗口限流（60s）默认 10 次/分/IP（`AI_RATE_LIMIT_PER_MIN` 可配）否则 429。
+- 校验：body content-length ≤12MB（无 content-length 则读取上限同值，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；images 仅 `^data:image/(png|jpeg|webp);base64,`，每消息 1 图、总共 ≤4 图、单图解 base64 后 ≤2MB、总 ≤8MB；role 白名单；同源校验基于「Origin/Referer 与请求 Host（含 X-Forwarded-Host/Proto；默认端口按 URL 语义归一化）推导源一致」或命中 `AI_ALLOWED_ORIGINS` 白名单，否则 403（`next start` 下 `nextUrl.origin` 恒为 localhost，不可用于同源判断——见 src/lib/server/requestOrigin.ts）；进程内固定窗口限流（60s）默认 10 次/分/IP（`AI_RATE_LIMIT_PER_MIN` 可配）否则 429。
 - 上游：`${AI_BASE_URL}/chat/completions`，`Authorization: Bearer ${AI_API_KEY}`；模型 `AI_VISION_MODEL`（有图）否则 `AI_MODEL`；`stream:false`；`max_tokens`；超时 AbortSignal 统一 **240s**（请求 timeoutMs 仅可缩短）；route `export const maxDuration = 300`；12MB body 上限仅自建 Node 生效（Vercel 平台约 4.5MB 由平台先拒）。
 - 响应：`{text}`；错误 `{error}` 中文：未配置 503、校验 400/413/403/429、上游 502、超时 504。
 - `export const maxDuration = 300`；GET → 405。

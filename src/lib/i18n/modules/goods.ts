@@ -36,7 +36,7 @@ export const dict: Record<string, DictEntry> = {
     en: "清空全部货物",
     ja: "清空全部货物",
   },
-"goods.singleContainer": {
+  "goods.singleContainer": {
     "zh-CN": "仅使用一个柜（剩余货物列为未装载）",
     en: "Use one container only (list remaining cargo)",
     ja: "コンテナ1本のみ使用（残りは未積載に表示）",
@@ -86,7 +86,7 @@ export const dict: Record<string, DictEntry> = {
     en: "Locked to entered L×W×H (Do Not Roll)",
     ja: "入力寸法に固定（転がし禁止）",
   },
-"goods.palletSettings": { "zh-CN": "托盘参数", en: "Pallet Settings", ja: "パレット設定" },
+  "goods.palletSettings": { "zh-CN": "托盘参数", en: "Pallet Settings", ja: "パレット設定" },
   "goods.palletL": { "zh-CN": "托盘长", en: "Pallet L", ja: "長" },
   "goods.palletW": { "zh-CN": "托盘宽", en: "Pallet W", ja: "幅" },
   "goods.palletH": { "zh-CN": "托盘高", en: "Pallet H", ja: "高" },

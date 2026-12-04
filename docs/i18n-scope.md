@@ -28,9 +28,9 @@
 | `modules/lab.ts` | `lab.` | 10 | 9 |
 | 合计 | — | **292** | **29** |
 
-- 三语完整率：(292-29)/292 ≈ 90.1%；29 条同形条目 = 语言中性列头 4 条（`manual.col*`）+ lab 启用态中文-only 9 条（无旧版译文，见 §6）+ goods 托盘预览 5 条（`goods.palletPlanTitle/palletPlanText/palletLegendA/palletLegendB/palletOverhang`，旧版中文-only，见 §3.4 豁免）+ viewer 1 条（`viewer.legendShadeTitle` tooltip）。
+- 三语完整率：(292-29)/292 ≈ 90.1%；29 条同形条目 = 语言中性列头 4 条（`manual.col*`）+ lab 启用态中文-only 9 条（无旧版译文，见 §6）+ goods 托盘预览 5 条（`goods.palletPlanTitle/palletPlanPrefix/palletPlanFallback/palletLegendA/palletLegendB`，旧版中文-only，见 §3.4 豁免）+ viewer 1 条（`viewer.legendShadeTitle` tooltip）。
 - 已删除 9 个未使用键（QA-2 A-08 清理：common.collapse/expand、goods.aiDoc/orientationOption/templateFile/templateSampleName、manual.orientationOption/sideLayTop、viewer.doorLabel）。
-- `i18n-extracted.json` 机抽 130 组三元组已 130/130 覆盖（模板示例“样品A”收录为 `goods.templateSampleName`）；另按原代码补齐了机抽未覆盖的拼接型文案。
+- `i18n-extracted.json` 机抽 130 组三元组已 130/130 覆盖；模板示例“样品A”由 `src/lib/importers/template.ts` 直接硬编码（不占字典键）。另按原代码补齐了机抽未覆盖的拼接型文案。
 - 18 条「中文占位（待定）」：
   - goods 10 条：`goods.importTitle`、`goods.templateTitle`、`goods.clearTitle`、`goods.rotateTitle`、`goods.markThisWayUpTitle`、`goods.markDoNotStackTitle`、`goods.markDoNotRollTitle`、`goods.markNoSideLayTitle`、`goods.markNoStandTitle`、`goods.markSideTopTitle`。
   - viewer 1 条：`viewer.legendShadeTitle`。
@@ -124,7 +124,7 @@ PDF 全链路中文-only：标题“集装箱装柜作业指引”、表头（�
 - 反馈：`4359` 正在提交…、`4382` 提交成功、`4387/4391` 提交失败、`4395` 请先填写需求或问题内容；请求 payload 中的“装柜计算器用户/装柜计算器需求反馈”等亦为中文。
 - AI：`3957-3999` 错误（服务未开放/超时/无法连接/返回错误/无内容）、`4024/4093/4096/4116/4130/4148/4159/4188` 状态与错误拼接、`4027/4134/4177` 提示词。
 - AI 按钮与 hint：`body.html:232,236,240`（字典以中文占位登记，见第 2 节）。
-- 反馈卡标题/占位/按钮有三语，已收录 `app.feedback*`；`AI 读单` 按钮有三语，已收录 `goods.aiDoc`。
+- 反馈卡标题/占位/按钮有三语，已收录 `app.feedback*`；`AI 读单` 按钮有三语，已收录 `lab.docBtn`。
 
 呈现方式：反馈/AI 状态区保留中文；没有三语来源的 AI 结果文本不翻译（模型输出本身为中文）。
 
@@ -142,7 +142,7 @@ PDF 全链路中文-only：标题“集装箱装柜作业指引”、表头（�
 
 - 帮助点 `aria-label="帮助"`（`body.html:55,81,108,140`）与 `help-dot` 无三语；仅无障碍文本。
 - 柜型卡 `?` 帮助弹层正文有三语，已收录 `setup.help*`。
-- 货物模板 Excel 的表头/文件名有三语，已收录 `goods.templateFile`；表头列名属导入器/导出器内部，未全部进入 UI 字典。
+- 货物模板 Excel 的表头/文件名有三语，由 `src/lib/importers/template.ts` 按语言硬编码（不占字典键）；表头列名属导入器/导出器内部，未全部进入 UI 字典。
 - `app.deobf.js:3688` 托盘理论容量明细行内中文括号“交错码盘，单朝向仅 N 箱”与 en/ja 各自完整句对应，已按语言分别建模为 `setup.theoryPalletDetail`。
 
 ## 4. 由 `<html lang>` 激活的 CSS 文案（不进字典）

@@ -58,7 +58,7 @@ export function DetailArea() {
       {detailCollapsed ? (
         <div
           id="detailCollapsedSummary"
-          className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-600"
+          className="border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-600"
         >
           {t("results.collapsedPrefix")}
           {container ? t("results.collapsedCntr", { index: activeContainer + 1 }) : ""}

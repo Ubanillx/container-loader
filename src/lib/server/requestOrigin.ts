@@ -15,7 +15,16 @@ export function requestOrigin(req: NextRequest): string {
     firstHeader(req.headers.get("x-forwarded-host")) ||
     firstHeader(req.headers.get("host")) ||
     req.nextUrl.host;
-  return `${proto}://${host}`.toLowerCase();
+  return normalizeOrigin(`${proto}://${host}`);
+}
+
+/** 归一化为浏览器语义的 origin（URL 序列化会去掉 http:80 / https:443 默认端口） */
+function normalizeOrigin(value: string): string {
+  try {
+    return new URL(value).origin.toLowerCase();
+  } catch {
+    return value.trim().toLowerCase();
+  }
 }
 
 /**
@@ -28,10 +37,10 @@ export function isOriginAllowed(req: NextRequest, extraOrigins: string[] = []): 
   const referer = req.headers.get("referer");
   const candidate = origin || (referer ? safeOrigin(referer) : null);
   if (!candidate) return true;
-  const normalized = candidate.toLowerCase();
-  if (normalized === requestOrigin(req)) return true;
+  const normalized = normalizeOrigin(candidate);
+  if (normalized === normalizeOrigin(requestOrigin(req))) return true;
   return extraOrigins
-    .map((item) => item.trim().toLowerCase())
+    .map((item) => normalizeOrigin(item))
     .filter(Boolean)
     .includes(normalized);
 }
