@@ -1,0 +1,1064 @@
+[
+ {
+  "zh": "指定该货物的摆放朝向（优先于算法自动选优）",
+  "en": "Fix this cargo to one orientation (your choice overrides the automatic best-orientation search)",
+  "ja": "この貨物の向きを固定（自動最適化より優先）",
+  "lines": [
+   158
+  ]
+ },
+ {
+  "zh": "摆放朝向",
+  "en": "Orientation",
+  "ja": "向き",
+  "lines": [
+   158
+  ]
+ },
+ {
+  "zh": "自动（算法选最优）",
+  "en": "Auto (algorithm picks best)",
+  "ja": "自動（最適を自動選択）",
+  "lines": [
+   159
+  ]
+ },
+ {
+  "zh": "按录入朝向锁定（禁止翻滚）",
+  "en": "Locked to entered L×W×H (Do Not Roll)",
+  "ja": "入力寸法に固定（転がし禁止）",
+  "lines": [
+   161
+  ]
+ },
+ {
+  "zh": "长",
+  "en": "L",
+  "ja": "長",
+  "lines": [
+   168,
+   199,
+   1325
+  ]
+ },
+ {
+  "zh": "宽",
+  "en": "W",
+  "ja": "幅",
+  "lines": [
+   168,
+   199,
+   1325
+  ]
+ },
+ {
+  "zh": "留空或填 0",
+  "en": "Blank or 0",
+  "ja": "空欄または0",
+  "lines": [
+   197
+  ]
+ },
+ {
+  "zh": "删除",
+  "en": "Delete",
+  "ja": "削除",
+  "lines": [
+   199,
+   1372
+  ]
+ },
+ {
+  "zh": "数量 (0=装满)",
+  "en": "Qty (0=fill)",
+  "ja": "数量(0=満載)",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "单重 (kg)",
+  "en": "Weight (kg)",
+  "ja": "单重(kg)",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "顶承重 (0=不限)",
+  "en": "Top Load (0=unlim)",
+  "ja": "天面耐荷重",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "限高 (层,0=不限)",
+  "en": "Max Layers",
+  "ja": "段積み上限",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "打托盘",
+  "en": "Pallet",
+  "ja": "パレット",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "顺序",
+  "en": "Priority",
+  "ja": "優先度",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "1 后卸/深处",
+  "en": "1 Deep",
+  "ja": "1 奥側",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "2 普通",
+  "en": "2 Normal",
+  "ja": "2 通常",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "3 先卸/靠门",
+  "en": "3 Door",
+  "ja": "3 ドア側",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "允许旋转",
+  "en": "Rotate",
+  "ja": "水平回転",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "托盘参数",
+  "en": "Pallet Settings",
+  "ja": "パレット設定",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "托盘长",
+  "en": "Pallet L",
+  "ja": "長",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "托盘宽",
+  "en": "Pallet W",
+  "ja": "幅",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "托盘高",
+  "en": "Pallet H",
+  "ja": "高",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "每层数量(空=自动)",
+  "en": "Qty / Layer",
+  "ja": "1層数量",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "自动",
+  "en": "Auto",
+  "ja": "自動",
+  "lines": [
+   199,
+   199,
+   199
+  ]
+ },
+ {
+  "zh": "每托层数(空=自动)",
+  "en": "Layers",
+  "ja": "層数",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "每托总数(可改)",
+  "en": "Qty / Pallet",
+  "ja": "積載数",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "最大承重(kg)",
+  "en": "Max Load (kg)",
+  "ja": "最大耐荷重",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "托盘自重(kg)",
+  "en": "Tare (kg)",
+  "ja": "自重(kg)",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "叉车进叉方向",
+  "en": "Fork Entry",
+  "ja": "進入方向",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "自动混向(最高效)",
+  "en": "Auto Mixed",
+  "ja": "自動混在",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "长边朝柜门",
+  "en": "Long side",
+  "ja": "長辺ドア側",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "短边朝柜门",
+  "en": "Short side",
+  "ja": "短辺ドア側",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "运输限制标志（悬停查看说明）",
+  "en": "Handling Marks",
+  "ja": "荷扱い指示マーク",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "向上",
+  "en": "This Way Up",
+  "ja": "天地無用",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "禁堆叠",
+  "en": "Do Not Stack",
+  "ja": "段積み禁止",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "禁翻滚",
+  "en": "Do Not Roll",
+  "ja": "転がし禁止",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "禁侧放",
+  "en": "No Side Lay",
+  "ja": "横積み禁止",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "禁竖放",
+  "en": "No Upright",
+  "ja": "縦積み禁止",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "顶层可侧放",
+  "en": "Side Lay on Top",
+  "ja": "最上段のみ横積み可",
+  "lines": [
+   199
+  ]
+ },
+ {
+  "zh": "从下到上",
+  "en": "Bottom-up",
+  "ja": "下から上",
+  "lines": [
+   1096
+  ]
+ },
+ {
+  "zh": "从里到外",
+  "en": "Inside-out",
+  "ja": "奥から手前",
+  "lines": [
+   1097
+  ]
+ },
+ {
+  "zh": "从外到里",
+  "en": "Outside-in",
+  "ja": "手前から奥",
+  "lines": [
+   1098
+  ]
+ },
+ {
+  "zh": "从一侧到另一侧",
+  "en": "Side-to-side",
+  "ja": "片側から",
+  "lines": [
+   1099
+  ]
+ },
+ {
+  "zh": "取消计算",
+  "en": "Cancel calculation",
+  "ja": "計算をキャンセル",
+  "lines": [
+   1127
+  ]
+ },
+ {
+  "zh": "开始计算",
+  "en": "Calculate",
+  "ja": "計算開始",
+  "lines": [
+   1127,
+   1800
+  ]
+ },
+ {
+  "zh": "已取消，保留此前的装载方案",
+  "en": "Cancelled; previous plan retained",
+  "ja": "キャンセルしました。前のプランを保持します",
+  "lines": [
+   1146
+  ]
+ },
+ {
+  "zh": "请核对柜内尺寸、柜门尺寸、承重与间隙",
+  "en": "Please check container dimensions, payload and gap",
+  "ja": "コンテナ寸法・積載重量・隙間を確認してください",
+  "lines": [
+   1172,
+   1421
+  ]
+ },
+ {
+  "zh": "此浏览器不支持后台计算，请使用新版浏览器",
+  "en": "This browser does not support background calculation. Please use an up-to-date browser.",
+  "ja": "バックグラウンド計算には最新のブラウザーが必要です",
+  "lines": [
+   1182
+  ]
+ },
+ {
+  "zh": "正在准备后台计算…",
+  "en": "Preparing background calculation…",
+  "ja": "バックグラウンド計算を準備中…",
+  "lines": [
+   1213
+  ]
+ },
+ {
+  "zh": "计算超时，已停止；请减少数量或改用托盘模式",
+  "en": "Calculation timed out; reduce cargo or use pallets",
+  "ja": "計算がタイムアウトしました。数量を減らすかパレットを使用してください",
+  "lines": [
+   1216
+  ]
+ },
+ {
+  "zh": "计算未完成，保留此前的装载方案",
+  "en": "Calculation failed; previous plan retained",
+  "ja": "計算に失敗しました。前のプランを保持します",
+  "lines": [
+   1221
+  ]
+ },
+ {
+  "zh": "正在估算单柜可装数量…",
+  "en": "Estimating single-container quantity…",
+  "ja": "単一コンテナの数量を推定中…",
+  "lines": [
+   1245
+  ]
+ },
+ {
+  "zh": "正在比较摆放顺序 ",
+  "en": "Comparing loading sequences ",
+  "ja": "積載順序を比較中 ",
+  "lines": [
+   1245
+  ]
+ },
+ {
+  "zh": "计算完成",
+  "en": "Calculation complete",
+  "ja": "計算完了",
+  "lines": [
+   1279
+  ]
+ },
+ {
+  "zh": " · 单柜估算数量：",
+  "en": " · Estimated single-container quantity: ",
+  "ja": " · 単一コンテナ推定数量：",
+  "lines": [
+   1281
+  ]
+ },
+ {
+  "zh": " · 已按时间预算结束比较",
+  "en": " · Time-limited comparison",
+  "ja": " · 時間制限付き比較",
+  "lines": [
+   1284
+  ]
+ },
+ {
+  "zh": "·侧放，仅顶层",
+  "en": "; side lay, top layer only",
+  "ja": "・横積み（最上段のみ）",
+  "lines": [
+   1328
+  ]
+ },
+ {
+  "zh": "暂无箱子，请添加或从自动结果导入。",
+  "en": "No boxes yet — add boxes or import from the auto result.",
+  "ja": "まだ箱がありません。追加するか自動結果から取り込んでください。",
+  "lines": [
+   1374
+  ]
+ },
+ {
+  "zh": "请先添加箱子",
+  "en": "Add boxes first",
+  "ja": "先に箱を追加してください",
+  "lines": [
+   1431
+  ]
+ },
+ {
+  "zh": "手动校验通过",
+  "en": "Manual validation passed",
+  "ja": "手動検証に合格",
+  "lines": [
+   1758
+  ]
+ },
+ {
+  "zh": "校验并预览",
+  "en": "Validate & Preview",
+  "ja": "検証・プレビュー",
+  "lines": [
+   1800
+  ]
+ },
+ {
+  "zh": "配置完成后点击开始计算",
+  "en": "Configure settings and click Calculate",
+  "ja": "設定完了後に計算開始をクリック",
+  "lines": [
+   1801
+  ]
+ },
+ {
+  "zh": "逐箱指定位置后，点击校验并预览",
+  "en": "Place each box manually, then validate",
+  "ja": "各箱を手動で配置して検証",
+  "lines": [
+   1801
+  ]
+ },
+ {
+  "zh": "采用",
+  "en": "Adopted",
+  "ja": "採用",
+  "lines": [
+   1851
+  ]
+ },
+ {
+  "zh": " 柜 · ",
+  "en": " Cntr · ",
+  "ja": " 本 · ",
+  "lines": [
+   1852
+  ]
+ },
+ {
+  "zh": "装载率 ",
+  "en": "Load ",
+  "ja": "積載率 ",
+  "lines": [
+   1853,
+   1864
+  ]
+ },
+ {
+  "zh": " · 最重半柜 ",
+  "en": " · Heaviest ",
+  "ja": " · 最重 ",
+  "lines": [
+   1854
+  ]
+ },
+ {
+  "zh": " · 未装 ",
+  "en": " · Unplaced ",
+  "ja": " · 未積載 ",
+  "lines": [
+   1855
+  ]
+ },
+ {
+  "zh": " 件",
+  "en": " pcs",
+  "ja": " 個",
+  "lines": [
+   1855
+  ]
+ },
+ {
+  "zh": " 箱/柜",
+  "en": " boxes/cntr",
+  "ja": " 箱/コンテナ",
+  "lines": [
+   1863
+  ]
+ },
+ {
+  "zh": "方案",
+  "en": "Plan ",
+  "ja": "プラン ",
+  "lines": [
+   1864
+  ]
+ },
+ {
+  "zh": "推荐",
+  "en": "Recommended",
+  "ja": "推奨",
+  "lines": [
+   1864
+  ]
+ },
+ {
+  "zh": "当前",
+  "en": "Active",
+  "ja": "選択中",
+  "lines": [
+   1864
+  ]
+ },
+ {
+  "zh": "混装方案对比（点击切换）",
+  "en": "Packing Plans (Click to switch)",
+  "ja": "混載プラン比較（クリックで切替）",
+  "lines": [
+   1866
+  ]
+ },
+ {
+  "zh": "重货倾向",
+  "en": "Weight-dense",
+  "ja": "重量貨物傾向",
+  "lines": [
+   1900
+  ]
+ },
+ {
+  "zh": "抛货倾向",
+  "en": "Volume-dense",
+  "ja": "容積貨物傾向",
+  "lines": [
+   1900
+  ]
+ },
+ {
+  "zh": "无已装载货物",
+  "en": "No Cargo",
+  "ja": "積載なし",
+  "lines": [
+   1900
+  ]
+ },
+ {
+  "zh": "柜数",
+  "en": "Containers",
+  "ja": "コンテナ数",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "柜",
+  "en": "cntr",
+  "ja": "本",
+  "lines": [
+   1902,
+   1908,
+   1915,
+   1944,
+   4405
+  ]
+ },
+ {
+  "zh": "已装单元",
+  "en": "Loaded Units",
+  "ja": "積載ユニット",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "总重",
+  "en": "Total Weight",
+  "ja": "総重量",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "综合装载率",
+  "en": "Space Utilization",
+  "ja": "容積積載率",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "剩余载重",
+  "en": "Remaining Payload",
+  "ja": "残り積載可能重量",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "重量利用率",
+  "en": "Weight Utilization",
+  "ja": "重量積載率",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "货类判断",
+  "en": "Cargo Type",
+  "ja": "貨物タイプ",
+  "lines": [
+   1902
+  ]
+ },
+ {
+  "zh": "未装载",
+  "en": "Unplaced",
+  "ja": "未積載",
+  "lines": [
+   1902,
+   4525
+  ]
+ },
+ {
+  "zh": "件",
+  "en": "pcs",
+  "ja": "個",
+  "lines": [
+   1902,
+   1932
+  ]
+ },
+ {
+  "zh": "已限制为同类货物堆叠",
+  "en": "Stacking restricted to the same cargo type",
+  "ja": "同じ貨物のみ段積み可",
+  "lines": [
+   1906
+  ]
+ },
+ {
+  "zh": "无越界、超重、支撑或重量分布告警",
+  "en": "No overhang, overload, support or weight distribution warnings",
+  "ja": "はみ出し、過積載、偏荷重等の警告はありません",
+  "lines": [
+   1910
+  ]
+ },
+ {
+  "zh": "未装载 · ",
+  "en": "Unplaced · ",
+  "ja": "未積載 · ",
+  "lines": [
+   1932
+  ]
+ },
+ {
+  "zh": "展开明细",
+  "en": "Expand Detail",
+  "ja": "明細を展開",
+  "lines": [
+   1942
+  ]
+ },
+ {
+  "zh": "收起明细",
+  "en": "Collapse Detail",
+  "ja": "明細を折りたたむ",
+  "lines": [
+   1942
+  ]
+ },
+ {
+  "zh": "已折叠 · ",
+  "en": "Collapsed · ",
+  "ja": "折りたたみ中 · ",
+  "lines": [
+   1945
+  ]
+ },
+ {
+  "zh": " 条记录",
+  "en": " items",
+  "ja": " 件",
+  "lines": [
+   1945
+  ]
+ },
+ {
+  "zh": "是",
+  "en": "Yes",
+  "ja": "有",
+  "lines": [
+   1951,
+   3833,
+   4403
+  ]
+ },
+ {
+  "zh": "否",
+  "en": "No",
+  "ja": "無",
+  "lines": [
+   1952,
+   3834,
+   4404
+  ]
+ },
+ {
+  "zh": " · 侧放(仅顶层)",
+  "en": " · side lay (top only)",
+  "ja": " · 横積み(最上段)",
+  "lines": [
+   1954
+  ]
+ },
+ {
+  "zh": "未装载清单",
+  "en": "Unplaced Cargo List",
+  "ja": "未積載貨物リスト",
+  "lines": [
+   1959
+  ]
+ },
+ {
+  "zh": " / 门端 ",
+  "en": " / Door ",
+  "ja": " / ドア側 ",
+  "lines": [
+   1966
+  ]
+ },
+ {
+  "zh": "（最重半柜 ",
+  "en": " (Heaviest half ",
+  "ja": "（最重半区画 ",
+  "lines": [
+   1967
+  ]
+ },
+ {
+  "zh": " · 纵向重心偏移 ",
+  "en": " · Longitudinal CG offset ",
+  "ja": " · 前後重心偏向 ",
+  "lines": [
+   1970
+  ]
+ },
+ {
+  "zh": "居中",
+  "en": "centered",
+  "ja": "中央",
+  "lines": [
+   1971
+  ]
+ },
+ {
+  "zh": "mm 偏里端",
+  "en": "mm toward inside",
+  "ja": "mm 奥寄り",
+  "lines": [
+   1972
+  ]
+ },
+ {
+  "zh": "mm 偏门端",
+  "en": "mm toward door",
+  "ja": "mm ドア寄り",
+  "lines": [
+   1973
+  ]
+ },
+ {
+  "zh": "重量分布",
+  "en": "Weight Distribution",
+  "ja": "重量配分",
+  "lines": [
+   1974
+  ]
+ },
+ {
+  "zh": "里端 ",
+  "en": "Inside ",
+  "ja": "奥側 ",
+  "lines": [
+   1974
+  ]
+ },
+ {
+  "zh": "柜门",
+  "en": "DOOR",
+  "ja": "ドア",
+  "lines": [
+   2858
+  ]
+ },
+ {
+  "zh": "自定义",
+  "en": "Custom",
+  "ja": "カスタム",
+  "lines": [
+   3037
+  ]
+ },
+ {
+  "zh": "第 1 柜",
+  "en": "Container 1",
+  "ja": "第 1 コンテナ",
+  "lines": [
+   3039
+  ]
+ },
+ {
+  "zh": "装载率",
+  "en": "Load Rate",
+  "ja": "積載率",
+  "lines": [
+   3066
+  ]
+ },
+ {
+  "zh": "货物主体信息",
+  "en": "Cargo Details",
+  "ja": "貨物情報",
+  "lines": [
+   3068
+  ]
+ },
+ {
+  "zh": "收起",
+  "en": "Collapse",
+  "ja": "折りたたむ",
+  "lines": [
+   3069
+  ]
+ },
+ {
+  "zh": "展开",
+  "en": "Expand",
+  "ja": "展開",
+  "lines": [
+   3070
+  ]
+ },
+ {
+  "zh": "点击展开卡片",
+  "en": "Click to expand",
+  "ja": "クリックして展開",
+  "lines": [
+   3075,
+   3090
+  ]
+ },
+ {
+  "zh": "请先在「2.货物录入」填写纸箱长/宽/高",
+  "en": "Enter carton dimensions in Cargo Entry first",
+  "ja": "「2.貨物登録」で荷物の寸法を入力してください",
+  "lines": [
+   3428
+  ]
+ },
+ {
+  "zh": "当前柜型或柜门无法安全装入该尺寸的单件",
+  "en": "Single cargo cannot fit into selected container or through door",
+  "ja": "現在のコンテナまたはドアからこの寸法の貨物を搬入できません",
+  "lines": [
+   3693
+  ]
+ },
+ {
+  "zh": "点按行可在 3D 中定位",
+  "en": "Tap row to locate in 3D",
+  "ja": "タップで行を3D連動",
+  "lines": [
+   3746
+  ]
+ },
+ {
+  "zh": "双击行可在 3D 中定位",
+  "en": "Double click row to locate in 3D",
+  "ja": "行をダブルクリックで3D表示連動",
+  "lines": [
+   3746,
+   3780
+  ]
+ },
+ {
+  "zh": "样品A",
+  "en": "Sample A",
+  "ja": "サンプルA",
+  "lines": [
+   3835
+  ]
+ },
+ {
+  "zh": "模板",
+  "en": "Template",
+  "ja": "テンプレート",
+  "lines": [
+   3837
+  ]
+ },
+ {
+  "zh": "装柜导入模板.xlsx",
+  "en": "container_loading_template.xlsx",
+  "ja": "コンテナ積載テンプレート.xlsx",
+  "lines": [
+   3839
+  ]
+ },
+ {
+  "zh": "请先录入有效的货物",
+  "en": "Add a valid cargo first",
+  "ja": "先に有効な貨物を追加してください",
+  "lines": [
+   4268
+  ]
+ },
+ {
+  "zh": "箱子数量超过上限 2000，请分批摆放",
+  "en": "Too many boxes (limit 2000)",
+  "ja": "箱数が多すぎます（上限 2000）",
+  "lines": [
+   4293
+  ]
+ },
+ {
+  "zh": "没有数量大于 0 的货物",
+  "en": "No cargo with quantity > 0",
+  "ja": "数量が0より大きい貨物がありません",
+  "lines": [
+   4300
+  ]
+ },
+ {
+  "zh": "请先运行一次自动装载，再导入其结果",
+  "en": "Run auto calculation first, then import its result",
+  "ja": "先に自動計算を実行してから取り込んでください",
+  "lines": [
+   4307
+  ]
+ },
+ {
+  "zh": "用自动结果替换当前手动清单？",
+  "en": "Replace current manual rows with the auto result?",
+  "ja": "現在の手動リストを自動結果で置き換えますか？",
+  "lines": [
+   4310
+  ]
+ },
+ {
+  "zh": "需复核",
+  "en": "Review",
+  "ja": "要確認",
+  "lines": [
+   4467
+  ]
+ },
+ {
+  "zh": "装箱明细",
+  "en": "Loading Details",
+  "ja": "積載明細",
+  "lines": [
+   4504
+  ]
+ },
+ {
+  "zh": "汇总",
+  "en": "Summary",
+  "ja": "サマリー",
+  "lines": [
+   4505
+  ]
+ },
+ {
+  "zh": "装柜方案.xlsx",
+  "en": "container_loading_plan.xlsx",
+  "ja": "コンテナ積載プラン.xlsx",
+  "lines": [
+   4528
+  ]
+ }
+]

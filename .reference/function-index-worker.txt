@@ -1,0 +1,52 @@
+3:let isEn = !1,
+6:const window = {};
+7:let MIN_SUPPORT_RATIO = .8,
+16:function applyHandlingMarks(t) {
+25:function currentPalletSpec() {
+34:function resolvePalletLayers(t, e, o, n = currentPalletSpec()) {
+97:function syncPalletQuantity(t, e = currentPalletSpec()) {
+125:function toMm(t) {
+129:function toCount(t) {
+133:function toGrams(t) {
+137:function kgValue(t) {
+141:function kgText(t, e = 0) {
+145:function buildItems(t = goods, e = currentPalletSpec()) {
+234:function checkPackingTime() {
+241:function clearanceOverlap(t, e, o) {
+248:function clearanceNeighbors(t, e, o) {
+259:function packingSupport(t, e) {
+296:function supportIsSafe(t, e, o = !1, n = !1) {
+302:function packingLoadDeltas(t, e, o, n = !1, a = !1) {
+329:function commitPackingSupport(t, e, o, n) {
+334:function sideTopDims(t, e, o) {
+341:function syncSideTop(t) {
+347:function placedItem(t, e) {
+356:function validateContainer(t, e, o) {
+428:function packingValidationError(t) {
+433:function validateGoodsInput(t) {
+446:function clearPackingInternals(t) {
+451:function fitCount(t, e, o) {
+458:function orientations(t) {
+498:function chooseUniformOrientation(t, e, o) {
+534:function manualOrientationLock(t) {
+550:function resolveOrientationLock(t, e, o) {
+606:function overlaps(t, e) {
+610:function inside(t, e, o, n) {
+614:function overlapArea2D(t, e) {
+619:function computeWeightBalance(t, e, o = 0) {
+652:function finalizeContainer(t, e, o, n, a, r = !1) {
+686:function packBrick(t, e, o, n) {
+871:function planZones(t, e, o, n) {
+913:function pack(t, e, o, n) {
+1243:function packUniformGrid(t, e, o, n, a) {
+1446:function isValidGoodSize(t) {
+1450:function autoQuantityUpperBound(t, e, o) {
+1457:function calculateAutoQuantity(t, e, o, n, a = goods) {
+1498:function countUnplaced(t) {
+1502:function worstBalance(t) {
+1510:function groundBoxes(t) {
+1517:function maxStackTop(t) {
+1525:function betterThan(t, e) {
+1546:function runPackingJob(t, e = () => {}) {
+1647:function theoryCapacity(t, e, o) {
+1826:function palletLevelLayout(t, e, o, n, a) {

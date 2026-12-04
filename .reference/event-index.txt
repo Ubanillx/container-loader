@@ -1,0 +1,52 @@
+206:document.getElementById("cargoUnit").addEventListener("change", _0x5c9a91 => {
+387:W.addEventListener("input", _0x226aa8 => {
+486:W.addEventListener("click", _0x845956 => {
+1877:    _0x3816f4.onclick = () => {
+1920:    _0x15906e.onclick = () => {
+1984:document.addEventListener("click", _0x267f48 => {
+1997:document.getElementById("btnDetailToggle").onclick = () => {
+2190:    _0x382460.addEventListener("click", nt);
+2192:  _0x3b89fc.querySelector("#popDelete").addEventListener("click", at);
+2193:  _0x3b89fc.querySelector("#popClose").addEventListener("click", tt);
+2261:Qe.addEventListener("change", () => {
+2272:document.getElementById("shadeToggle").addEventListener("change", () => {
+2389:      _0x20d47d.addEventListener("contextmenu", _0x4a5a3e => _0x4a5a3e.preventDefault());
+2407:      window.addEventListener("resize", () => {
+3082:      _0x163fb5.addEventListener("click", _0x1d0cb6 => {
+3096:    _0x4e94d3.onclick = () => {
+3124:document.getElementById("detailTable").addEventListener("dblclick", _0x22b344 => {
+3130:document.getElementById("detailTable").addEventListener("click", _0x8906df => {
+3144:document.getElementById("canvas3d").addEventListener("pointerdown", _0x23fc63 => {
+3150:document.getElementById("canvas3d").addEventListener("click", _0x1098fa => {
+3169:document.getElementById("canvas3d").addEventListener("pointermove", _0x18dbca => {
+3785:document.getElementById("mTabs").addEventListener("click", _0x1edd84 => {
+3793:  Nt.addEventListener("click", () => {
+3797:if (It.addEventListener) {
+3798:  It.addEventListener("change", Ht);
+3803:document.getElementById("ctype").addEventListener("change", _0x3bf385 => {
+3815:["cl", "cw", "ch", "cdw", "cdh"].forEach(_0x4743b6 => document.getElementById(_0x4743b6).addEventListener("input", Bt));
+3816:document.getElementById("cgap").addEventListener("input", St);
+3817:document.getElementById("btnAdd").onclick = () => {
+3822:document.getElementById("btnClear").onclick = () => {
+3831:document.getElementById("btnTpl").onclick = function () {
+3842:document.getElementById("fileIn").addEventListener("change", _0x2491ca => {
+4002:Ct.addEventListener("change", () => {
+4015:document.getElementById("btnAiDoc").addEventListener("click", () => document.getElementById("aiFileIn").click());
+4016:document.getElementById("aiFileIn").addEventListener("change", async _0x267593 => {
+4099:document.getElementById("btnAiCalc").addEventListener("click", async () => {
+4151:document.getElementById("btnAiAdvice").addEventListener("click", async () => {
+4191:document.getElementById("btnCalc").onclick = () => {
+4202:  document.getElementById("modeAuto").onclick = () => ke("auto");
+4203:  document.getElementById("modeManual").onclick = () => ke("manual");
+4206:    _0x3f1093.addEventListener("change", We);
+4209:  _0x1b269e.addEventListener("input", _0x7a1287 => {
+4224:  _0x1b269e.addEventListener("change", _0x32f67d => {
+4247:  _0x1b269e.addEventListener("click", _0x20a276 => {
+4255:  document.getElementById("btnMAdd").onclick = () => {
+4271:  document.getElementById("btnMGen").onclick = () => {
+4303:  document.getElementById("btnMImport").onclick = () => {
+4337:  document.getElementById("btnMClear").onclick = () => {
+4345:window.addEventListener("pagehide", () => {
+4350:document.getElementById("btnFbSend").addEventListener("click", async () => {
+4398:document.getElementById("btnXls").onclick = function () {
+4531:document.getElementById("btnPdf").onclick = function () {

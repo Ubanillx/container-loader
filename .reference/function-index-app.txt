@@ -1,0 +1,143 @@
+5:const o = window.TOOL_LANG || (new URLSearchParams(window.location.search).get("lang") || "zh-CN").toLowerCase();
+6:const l = o.startsWith("en");
+7:const s = o.startsWith("ja");
+8:const i = {
+42:let r = 0;
+43:let d = [];
+44:let c = null;
+45:let u = 0;
+46:let m = !1;
+47:let h = "auto";
+48:let p = [];
+49:let g = 0;
+50:let f = new Set();
+51:let y = null;
+52:const w = 2000;
+53:const x = {};
+54:const b = new Set(["l", "w", "h", "palletL", "palletW", "palletH"]);
+55:let L = "mm";
+56:function v(_0x4a4796, _0x690060) {
+71:function M(_0x282849) {
+74:function $(_0x11fe1a, _0x3c545a) {
+81:function S(_0x22183d) {
+117:function k() {
+153:const W = document.getElementById("goodsBody");
+154:function E(_0x3c7db1) {
+190:function B() {
+210:const I = 20;
+211:function P() {
+219:function T(_0x1ba28a, _0x46664a, _0x2b9697, _0x342e0d = P()) {
+289:function R(_0x270619, _0x20c652 = P()) {
+342:function H(_0x2a32bf, _0x283bfc) {
+372:function N(_0x45e9c4) {
+375:function C(_0x4020e0) {
+378:function A(_0x4ae1bf) {
+381:function F(_0xacb568) {
+384:function O(_0x5b8db5, _0x3ea55d = 0) {
+493:const z = 0.01;
+494:const D = 12000;
+495:let _ = Infinity;
+496:function j() {
+503:function q(_0x1d9687, _0x3af473, _0x5e5713) {
+511:function U(_0x111261, _0x1bdeb0, _0x37dd3a) {
+521:function G(_0x2317d6, _0x232280) {
+567:function V(_0x3d0c90, _0x191bc3, _0x1d8fb3 = !1, _0x2d7ed2 = !1) {
+570:function Y(_0x51a855, _0x5b3831, _0x207e9d, _0x39f05b = !1, _0x4f6fff = !1) {
+610:function X(_0x3f274b, _0x3e6262, _0x557c82, _0x48ae51) {
+618:function J(_0x327506, _0x273e4c, _0x855c90) {
+625:function Q(_0x24b4b1) {
+632:function K(_0xe00141, _0x4c381a, _0x491d60) {
+709:function Z(_0x529df7) {
+729:function ee(_0x20099d, _0x3aceb1, _0x2fdad4) {
+743:function te(_0x1acc6b) {
+810:function ne(_0x173dc3, _0x1244c7, _0x2d27fc) {
+957:function oe(_0x3959d1, _0x434b9b) {
+960:function le(_0x5d36b9, _0x4e4a0d, _0x5ceec6 = 0) {
+1004:function se(_0x3fc743, _0x221cfc, _0x312fcb, _0x15e35b, _0x596ac3, _0x3dcf24 = !1) {
+1075:function ie(_0x42f5be) {
+1082:function re(_0x33b9ff, _0x19c082) {
+1092:function de(_0x501272) {
+1095:const ce = {
+1101:const ue = "cl-8e5896fa32";
+1102:let me = null;
+1103:let he = null;
+1104:let pe = [];
+1105:function ge(_0xdf7ecd) {
+1132:function fe(_0x4b4ed7) {
+1144:function ye() {
+1298:const we = ["LWH", "WLH", "LHW", "HLW", "HWL", "WHL"];
+1299:function xe(_0x2838cb, _0x2c6b6b) {
+1343:function be(_0xa0dc62) {
+1355:function Le() {
+1380:function ve(_0x303e9e, _0x39460a) {
+1391:function Me() {
+1398:function $e() {
+1770:function Se(_0xc476d8, _0x376178) {
+1783:function ke(_0x742db9) {
+1809:function We() {
+1816:function Ee(_0x5e443c) {
+1825:function Be() {
+1843:function Ie() {
+1883:function Pe() {
+1912:function Te() {
+1936:function Re(_0x5358df) {
+1947:function He() {
+1979:let Ne;
+1980:let Ce;
+1981:let Ae;
+1982:let Fe;
+1983:let Oe;
+2002:let ze;
+2003:let De;
+2004:let _e = null;
+2005:let je = null;
+2006:let qe = -1;
+2007:let Ue = [];
+2008:const Ge = new _0x290d4a.Vector3();
+2009:let Ve = null;
+2010:const Ye = new Map();
+2011:const Xe = new Map();
+2012:const Je = new Map();
+2013:const Qe = window.matchMedia("(prefers-color-scheme: dark)");
+2014:const Ke = () => Qe.matches ? {
+2029:const Ze = new Map();
+2030:function et(_0x12525c, _0x1fadc5, _0x1890a8 = "wall") {
+2090:function tt() {
+2097:function nt() {
+2134:function at() {
+2173:function ot(_0x1cf6b4, _0x45b60f) {
+2206:function lt() {
+2226:function st(_0x40134f, _0xaeb63f, _0x38694e, _0x5243e2 = null) {
+2236:function it(_0x54e2c1, _0x506eed, _0x202994) {
+2247:function rt(_0x41c60e, _0x15405b = 0.4, _0x14dde4 = 0.08) {
+2277:const dt = new Map();
+2278:function ct(_0x1586da) {
+2328:const ut = new Map();
+2329:function mt(_0x16c9ea, _0x5bdcc5) {
+2358:function ht(_0x38abec, _0x492731 = 16498468) {
+3109:let pt = !1;
+3110:function gt(_0x6df319) {
+3143:let ft = null;
+3168:let yt = 0;
+3184:const wt = window.XLSX;
+3185:function xt(_0x2e609c) {
+3193:function bt(_0x420dc0, _0x367fa4, _0x340cd4, _0x2e5635, _0x2e31d3) {
+3314:function Lt(_0x428508, _0x80ca6, _0x44fa19, _0x1e9a48) {
+3380:function vt(_0x375e5e) {
+3414:function Mt() {
+3696:let $t = null;
+3697:function St() {
+3701:let kt = null;
+3702:let Wt = null;
+3703:let Et = null;
+3704:function Bt() {
+3719:const It = window.matchMedia("(max-width:1023.98px)");
+3720:function Pt() {
+3723:function Tt() {
+3736:function Rt(_0x2dbb2e) {
+3758:function Ht() {
+3791:const Nt = document.getElementById("advToggle");
+3943:const Ct = document.getElementById("labToggle");
+3947:function At() {
+3952:async function Ft(_0x5b3550, _0x16840d = {}) {
+4009:const Ot = _0x35d732 => new Promise((_0x2944ef, _0x46635a) => {

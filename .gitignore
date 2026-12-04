@@ -3,5 +3,10 @@ node_modules/
 out/
 .scratch/
 .qa-legacy/
-.reference/
+.qa-qa2/
+.qa-evidence/
 *.log
+.env
+.env.local
+.env.*.local
+!.env.example
