@@ -2,19 +2,20 @@
 
 import { kgToGrams, num } from "./format";
 import { validateGoodsListForCompute } from "./goods";
+import { flushContainerSetupSync } from "./goodsReducer";
 import { useAppStore } from "./store";
 import { translate } from "./i18n/useT";
 import { DEFAULT_TIME_BUDGET_MS } from "./packing/constants";
 import { runPackingJob, type PackingHandle } from "./packing/client";
 import type { PackingJob, PackingResult } from "./packing/types";
-import { getFleetDimensions, validateFleetConfig } from "./fleetConfig";
+import { containerSourceSignature, getFleetDimensions, validateFleetConfig } from "./fleetConfig";
+import { useLayoutStore } from "./layoutStore";
 
 let activeHandle: PackingHandle | null = null;
 
 function inputSignature(state: ReturnType<typeof useAppStore.getState>): string {
   return JSON.stringify([
-    state.goods, { ...state.container, advOpen: undefined }, state.fleetEnabled ? state.fleet : null,
-    state.fleetEnabled ? state.fleetMaxTotal : null, state.planIdx, state.mode, state.lang,
+    state.goods, containerSourceSignature(state), state.planIdx, state.lang,
   ]);
 }
 
@@ -33,7 +34,11 @@ export function cancelAutoCompute(): void {
 }
 
 /** 自动装载计算（对应原版 ye()） */
-export function runAutoCompute(): void {
+export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: {
+  onSuccess?: () => void;
+  onStart?: () => void;
+  keepMobilePanel?: boolean;
+} = {}): void {
   const store = useAppStore.getState();
   const { lang } = store;
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -57,30 +62,14 @@ export function runAutoCompute(): void {
     zonePacking: c.zonePacking,
     zoneOverlap: c.zoneOverlapMode === "custom" ? Math.max(0, num(c.zoneOverlapLen)) : 0,
     noLooseOnPallet: c.noLooseOnPallet,
-    singleContainer: c.singleContainer,
+    singleContainer: store.fleetMaxTotal === 1,
     balanceLength: c.balanceLength,
   };
   const gap = num(c.cgap);
   const order = c.packOrder;
-  if (store.fleetEnabled) {
-    if (store.fleet.length === 0) {
-      alert(t("setup.fleetEmpty"));
-      return;
-    }
-    if (!validateFleetConfig(store.fleet, store.fleetMaxTotal, gap)) {
-      alert(t("setup.fleetInvalid"));
-      return;
-    }
-  } else {
-    const values = [spec.l, spec.w, spec.h, spec.maxLoad, spec.doorW, spec.doorH, gap];
-    if (
-      !values.every(Number.isFinite) ||
-      Math.min(spec.l, spec.w, spec.h, spec.maxLoad, spec.doorW, spec.doorH) <= 0 ||
-      gap * 2 >= Math.min(spec.l, spec.w)
-    ) {
-      alert(t("alert.containerInvalid"));
-      return;
-    }
+  if (!validateFleetConfig(store.fleet, store.fleetMaxTotal, c.cgap)) {
+    alert(t(store.fleet.length ? "setup.fleetInvalid" : "setup.fleetEmpty"));
+    return;
   }
 
   const fleet = store.fleetEnabled
@@ -88,6 +77,8 @@ export function runAutoCompute(): void {
         const dimensions = getFleetDimensions(option)!;
         return {
           ...option,
+          // The engine checks a numeric stock ceiling. No practical job can reach this value.
+          maxCount: option.maxCount ?? Number.MAX_SAFE_INTEGER,
           spec: {
             ...spec,
             name: option.name?.trim() || option.type,
@@ -103,14 +94,16 @@ export function runAutoCompute(): void {
       })
     : undefined;
   if (fleet) spec = fleet[0].spec;
+  flushContainerSetupSync();
+  const packingInputs = useAppStore.getState();
 
-  if (store.goods.length === 0) {
+  if (packingInputs.goods.length === 0) {
     alert(t("empty.stepCargo"));
     return;
   }
 
   try {
-    validateGoodsListForCompute(store.goods);
+    validateGoodsListForCompute(packingInputs.goods);
   } catch (e) {
     alert((e as Error).message);
     return;
@@ -122,7 +115,7 @@ export function runAutoCompute(): void {
   }
 
   const job: PackingJob = {
-    goods: structuredClone(store.goods),
+    goods: structuredClone(packingInputs.goods),
     spec,
     gap,
     order,
@@ -135,13 +128,14 @@ export function runAutoCompute(): void {
     fleetMaxTotal: store.fleetEnabled ? store.fleetMaxTotal ?? undefined : undefined,
   };
 
-  if (store.isMobile) {
+  if (store.isMobile && !keepMobilePanel) {
     store.setMobilePanel("result");
   }
 
   store.setComputing(true, t("calc.preparing"));
+  onStart?.();
 
-  const submittedInputs = inputSignature(store);
+  const submittedInputs = inputSignature(packingInputs);
 
   activeHandle = runPackingJob(job, {
     onProgress: (progress) => {
@@ -164,6 +158,7 @@ export function runAutoCompute(): void {
       }
       cur.replaceGoodsList(resultGoods);
       applyResult(cur, result, t);
+      onSuccess?.();
     },
     onError: (message, kind) => {
       activeHandle = null;
@@ -185,14 +180,13 @@ function applyResult(
   result: PackingResult,
   t: (key: string, vars?: Record<string, string | number>) => string
 ): void {
-  const maxRows = Math.max(
-    result.unplaced.length,
-    ...result.containers.map((c) => c.items.length),
-    0
-  );
+  const maxRows = Math.max(0, ...result.containers.map((c) => c.items.length));
   store.setLastAuto(result);
   store.resetAfterResult(result);
   store.setDetailCollapsed(maxRows > 20);
+  if (!result.containers.length && result.unplaced.length) {
+    useLayoutStore.setState({ dockTab: "unplaced", dockCollapsed: false });
+  }
   let stateText = t("calc.complete");
   if (result.autoFilled) stateText += t("calc.autoQty", { qty: result.autoFilled.qty });
   if (result.budgetExhausted || result.fleetBudgetExhausted) stateText += t("calc.budgetLimited");

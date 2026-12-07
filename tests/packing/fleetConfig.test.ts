@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getFleetDimensions, validateFleetConfig } from "../../src/lib/fleetConfig";
-import type { FleetConfig } from "../../src/lib/store";
+import { containerSourceSignature, getFleetDimensionErrors, getFleetDimensions, requiresFleetPacking, restoreFleetConfig, validateFleetConfig } from "../../src/lib/fleetConfig";
+import { useAppStore, type FleetConfig } from "../../src/lib/store";
 
 const custom: FleetConfig = {
   type: "CUSTOM-1",
@@ -30,5 +30,38 @@ describe("fleet form configuration", () => {
     expect(validateFleetConfig([{ ...custom, maxCount: 1.5 }], null, 0)).toBe(false);
     expect(validateFleetConfig([custom], 0, 0)).toBe(false);
     expect(validateFleetConfig([custom], null, 1200)).toBe(false);
+  });
+
+  it("migrates a measured legacy single cabinet and remembers the disabled fleet", () => {
+    const container = { ...useAppStore.getInitialState().container, cl: 12042, cdw: 2312, singleContainer: true };
+    const migrated = restoreFleetConfig(container, { fleetEnabled: false, fleet: [custom], fleetMaxTotal: 9 });
+    expect(migrated).toMatchObject({ fleetEnabled: false, fleetMaxTotal: 1, inactiveFleet: [custom], fleet: [
+      { type: "40HQ", maxCount: null, dimensions: { l: 12042, doorW: 2312 } },
+    ] });
+    const mixed = restoreFleetConfig(container, { fleetEnabled: true, fleet: [custom], fleetMaxTotal: 3 });
+    expect(mixed).toEqual({ fleetEnabled: true, fleetMaxTotal: 3, inactiveFleet: [], fleet: [custom] });
+  });
+
+  it("preserves a unified empty selection and separates a one-container cap from stock", () => {
+    const { container, fleet } = useAppStore.getInitialState();
+    expect(restoreFleetConfig(container, { fleet: [], inactiveFleet: fleet, fleetMaxTotal: 1 })).toEqual({
+      fleet: [], inactiveFleet: fleet, fleetMaxTotal: 1, fleetEnabled: true,
+    });
+    expect(requiresFleetPacking(fleet, null)).toBe(false);
+    expect(requiresFleetPacking(fleet, 1)).toBe(false);
+    expect(requiresFleetPacking(fleet, 2)).toBe(true);
+    expect(requiresFleetPacking([...fleet, custom], 1)).toBe(true);
+    expect(requiresFleetPacking([{ ...fleet[0], maxCount: 2 }], null)).toBe(true);
+    expect(requiresFleetPacking([{ ...custom, maxCount: null }], null)).toBe(true);
+    expect(validateFleetConfig([...fleet, custom], 1, 0)).toBe(true);
+  });
+
+  it("marks exact invalid dimensions and tracks source edits without tracking disclosure state", () => {
+    const initial = useAppStore.getInitialState();
+    const signature = containerSourceSignature(initial);
+    expect(containerSourceSignature({ ...initial, container: { ...initial.container, advOpen: true } })).toBe(signature);
+    expect(containerSourceSignature({ ...initial, fleetMaxTotal: 1 })).not.toBe(signature);
+    expect(containerSourceSignature({ ...initial, fleet: [{ ...initial.fleet[0], maxCount: 4 }] })).not.toBe(signature);
+    expect(getFleetDimensionErrors({ ...custom.dimensions!, doorW: 2390, doorH: 0 })).toEqual({ doorW: "doorLimit", doorH: "positive" });
   });
 });

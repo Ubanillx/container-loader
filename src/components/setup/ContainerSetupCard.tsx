@@ -1,182 +1,108 @@
 "use client";
 
-/**
- * 集装箱配置卡（body.html:15-166 第 1 节）。
- * 柜型预设切换时填入内尺寸/承重/柜门；CUSTOM 不清空原值（保真）。
- */
-import { useT } from "@/lib/i18n/useT";
-import { useAppStore } from "@/lib/store";
-import { CONTAINER_TYPES } from "@/lib/goods";
-import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
-import { Collapsible, Popover } from "radix-ui";
+import { useState } from "react";
+import { Loader2, Play, SlidersHorizontal, X } from "lucide-react";
+import { Dialog } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
-import { Switch } from "@/components/ui/Switch";
-import { scheduleContainerSetupSync, scheduleTheoryRecompute } from "@/lib/goodsReducer";
+import { runAutoCompute } from "@/lib/compute";
+import { containerSourceSignature, fleetOptionFromContainer, STANDARD_CONTAINER_TYPES } from "@/lib/fleetConfig";
+import { CONTAINER_TYPES } from "@/lib/goods";
+import { scheduleContainerSetupSync } from "@/lib/goodsReducer";
+import { useT } from "@/lib/i18n/useT";
+import { useAppStore } from "@/lib/store";
 import { AdvancedOptions } from "./AdvancedOptions";
-import { FleetSettings } from "./FleetSettings";
+import { ContainerNumberField, FleetSettings, SharedCargoGap } from "./FleetSettings";
 import { TheoryCapacityBox, useTheoryCapacityState } from "./TheoryCapacityBox";
 
-type NumericContainerField = "cl" | "cw" | "ch" | "cm" | "cgap";
+const manualFields = { cl: "setup.innerLength", cw: "setup.innerWidth", ch: "setup.innerHeight", cm: "setup.payload" } as const;
 
 export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const container = useAppStore((s) => s.container);
-  const fleetEnabled = useAppStore((s) => s.fleetEnabled);
   const fleet = useAppStore((s) => s.fleet);
+  const maxTotal = useAppStore((s) => s.fleetMaxTotal);
   const mode = useAppStore((s) => s.mode);
-  const fleetActive = fleetEnabled && mode === "auto";
+  const computing = useAppStore((s) => s.computing);
+  const calcState = useAppStore((s) => s.calcState);
+  const stale = useAppStore((s) => Boolean(s.result && s.resultSourceSignature !== null && s.resultSourceSignature !== containerSourceSignature(s)));
   const patchContainer = useAppStore((s) => s.patchContainer);
   const theory = useTheoryCapacityState();
-
-  const updateNumber = (field: NumericContainerField, raw: string) => {
-    patchContainer({ [field]: Number(raw) || 0 });
+  const [open, setOpen] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (!next) setSubmitted(false);
   };
+  const auto = mode === "auto";
+  const title = t(auto ? "setup.sourceTitle" : "setup.parameters");
+  const typeLabel = (type: string) => type === "CUSTOM" ? t("common.custom") : type;
+  const stock = fleet.map((option) => `${option.name?.trim() || typeLabel(option.type)}${option.maxCount === null ? "" : `×${option.maxCount.toLocaleString(lang)}`}`).join(" + ");
+  const summary = auto ? `${stock || t("setup.sourceNone")} · ${maxTotal === null ? t("setup.sourceNoTotal") : maxTotal === 1
+    ? t("setup.sourceOnlyOne") : t("setup.sourceTotalCount", { n: maxTotal.toLocaleString(lang) })}`
+    : `${typeLabel(container.ctype)} · ${[container.cl, container.cw, container.ch].map((value) => value.toLocaleString(lang)).join(" × ")} mm`;
 
-  const handleType = (value: string) => {
+  const changeManualType = (value: string) => {
     const preset = CONTAINER_TYPES[value];
-    if (preset) {
-      patchContainer({
-        ctype: value,
-        cl: preset.l,
-        cw: preset.w,
-        ch: preset.h,
-        cm: preset.maxLoad,
-        cdw: preset.doorW,
-        cdh: preset.doorH,
-      });
-    } else {
-      patchContainer({ ctype: value });
-    }
+    patchContainer(preset ? { ctype: value, cl: preset.l, cw: preset.w, ch: preset.h, cm: preset.maxLoad, cdw: preset.doorW, cdh: preset.doorH } : { ctype: value });
     scheduleContainerSetupSync();
   };
 
-  const typeLabel = container.ctype === "CUSTOM" ? t("common.custom") : container.ctype;
-  const dims = [container.cl, container.cw, container.ch].map((value) => value.toLocaleString()).join(" × ");
-  const typeSelector = (
-    <SelectField id="ctype" ariaLabel={t("setup.type")} value={container.ctype} onValueChange={handleType}
-      variant={mobile ? "default" : "header"} options={[
-        ...["20GP", "40GP", "40HQ", "45HQ"].map((value) => ({ value, label: value })),
-        { value: "CUSTOM", label: t("common.custom") },
-      ]} />
-  );
-  const fields = (
-    <div className="setup-fields tool-card">
-      {mode === "auto" && <FleetSettings />}
-      {!fleetActive ? (
-      <div className="grid grid-cols-2 gap-3">
-        {mobile ? <label className="fld">{t("setup.type")}{typeSelector}</label> : null}
-        <label className="fld">
-          {t("setup.innerLength")}
-          <input
-            id="cl"
-            type="number"
-            value={container.cl}
-            onChange={(e) => {
-              updateNumber("cl", e.target.value);
-              scheduleContainerSetupSync();
-            }}
-          />
-        </label>
-        <label className="fld">
-          {t("setup.innerWidth")}
-          <input
-            id="cw"
-            type="number"
-            value={container.cw}
-            onChange={(e) => {
-              updateNumber("cw", e.target.value);
-              scheduleContainerSetupSync();
-            }}
-          />
-        </label>
-        <label className="fld">
-          {t("setup.innerHeight")}
-          <input
-            id="ch"
-            type="number"
-            value={container.ch}
-            onChange={(e) => {
-              updateNumber("ch", e.target.value);
-              scheduleContainerSetupSync();
-            }}
-          />
-        </label>
-        <label className="fld" title={t("setup.payloadTitle")}>
-          {t("setup.payload")}
-          <input id="cm" type="number" value={container.cm} onChange={(e) => updateNumber("cm", e.target.value)} />
-        </label>
-        <label className="fld" title={t("setup.gapTitle")}>
-          {t("setup.gap")}
-          <input id="cgap" type="number" value={container.cgap} onChange={(e) => {
-            updateNumber("cgap", e.target.value);
-            scheduleTheoryRecompute();
-          }} />
-        </label>
-        <label className="single-container-option">
-          <Switch id="singleContainer" checked={container.singleContainer}
-            onCheckedChange={(singleContainer) => patchContainer({ singleContainer })} />
-          <span>{t("goods.singleContainer")}</span>
-        </label>
-      </div>
-      ) : (
-        <label className="fld fleet-shared-gap" title={t("setup.gapTitle")}>
-          {t("setup.gap")}
-          <input id="cgap" type="number" value={container.cgap} onChange={(e) => {
-            updateNumber("cgap", e.target.value);
-            scheduleTheoryRecompute();
-          }} />
-        </label>
-      )}
-      <AdvancedOptions />
-      {!fleetActive && <TheoryCapacityBox state={theory} />}
-    </div>
-  );
-
-  if (mobile) {
-    return (
-      <Collapsible.Root className="mobile-setup">
-        <Collapsible.Trigger className="setup-disclosure">
-          <SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" />
-          <strong>{fleetActive ? t("setup.fleetTitle") : typeLabel}</strong>
-          <span>{fleetActive ? t("setup.fleetSelected", { count: fleet.length }) : `${dims} mm`}</span>
-          {!fleetActive && mode === "auto" && <span className="setup-theory-label">{t("setup.theoryShort")}</span>}
-          <ChevronDown className="disclosure-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
-        </Collapsible.Trigger>
-        <Collapsible.Content forceMount className="setup-disclosure-content">{fields}</Collapsible.Content>
-      </Collapsible.Root>
-    );
-  }
-
-  const load = container.cm.toLocaleString();
-  const spec = t("setup.compactSpec", { dims, load });
   return (
-    <div className="desktop-setup">
-      {fleetActive ? <strong className="fleet-header-label">{t("setup.fleetTitle")}</strong> : typeSelector}
-      {fleetActive ? <span className="container-spec">{t("setup.fleetSelected", { count: fleet.length })}</span> : <span className="container-spec" title={spec}>
-        {t("setup.compactSpec").split(/(\{dims\}|\{load\})/).map((part) => {
-          if (part === "{dims}") return <span key={part} className="spec-value">{dims}</span>;
-          if (part === "{load}") return <span key={part} className="spec-value">{load}</span>;
-          return part;
-        })}
-      </span>}
-      <Popover.Root>
-        <Popover.Trigger asChild>
-          <Button size="xs" variant="ghost" className="setup-trigger" aria-label={t("setup.parameters")} title={t("setup.parameters")}>
-            <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t("setup.parameters")}</span>
+    <div className={mobile ? "mobile-setup source-entry" : "desktop-setup source-entry"}>
+      <Dialog.Root modal={mobile} open={open} onOpenChange={changeOpen}>
+        <Dialog.Trigger asChild>
+          <Button size="xs" variant="ghost" className="setup-trigger" aria-label={title}>
+            <SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden="true" /><span>{title}</span>
           </Button>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Content className="setup-popover" aria-label={t("setup.popoverTitle")} align="start" sideOffset={8} collisionPadding={8} onCloseAutoFocus={(event) => event.preventDefault()}>
-            <header className="workspace-dialog-head">
-              <h2>{t("setup.popoverTitle")}</h2>
-              <Popover.Close asChild><Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("app.closeDialog")}><X size={15} aria-hidden="true" /></Button></Popover.Close>
+        </Dialog.Trigger>
+        <span className="container-spec" title={summary}>{summary}</span>
+        {stale && <span className="source-stale" role="status">{t("setup.sourceStale")}</span>}
+        <Dialog.Portal>
+          <Dialog.Content className="history-drawer source-drawer" aria-describedby={undefined} tabIndex={-1}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
+            }}>
+            <header className="history-drawer-head">
+              <div className="history-drawer-title"><SlidersHorizontal size={15} aria-hidden="true" /><Dialog.Title>{title}</Dialog.Title></div>
+              <Dialog.Close asChild><Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("app.closeDialog")}><X size={16} aria-hidden="true" /></Button></Dialog.Close>
             </header>
-            {fields}
-          </Popover.Content>
-        </Popover.Portal>
-      </Popover.Root>
+            <div className="source-body tool-card">
+              {auto ? <FleetSettings /> : <section className="source-section">
+                <label className="fld" htmlFor="ctype">{t("setup.type")}
+                  <SelectField id="ctype" value={container.ctype} onValueChange={changeManualType} options={[
+                    ...STANDARD_CONTAINER_TYPES.map((value) => ({ value, label: value })), { value: "CUSTOM", label: t("common.custom") },
+                  ]} />
+                </label>
+                <div className="fleet-dimensions">
+                  {Object.entries(manualFields).map(([field, label]) => <ContainerNumberField key={field} id={field} label={t(label)} step="any"
+                    value={container[field as keyof typeof manualFields]} onChange={(value) => {
+                      patchContainer({ [field]: value ?? 0 });
+                      scheduleContainerSetupSync();
+                    }} />)}
+                </div>
+              </section>}
+              <section className="source-section">
+                <SharedCargoGap options={auto ? fleet : [fleetOptionFromContainer(container)]} />
+                <AdvancedOptions />
+                {auto && fleet.length === 1 && <TheoryCapacityBox state={theory} />}
+              </section>
+            </div>
+            <footer className="history-drawer-foot source-footer">
+              {auto && submitted && calcState && <span className="source-calc-status" role="status">{calcState}</span>}
+              <Dialog.Close asChild><Button variant="ghost" size="xs">{t("setup.sourceDone")}</Button></Dialog.Close>
+              {auto && <Button variant="primary" size="xs" disabled={computing} onClick={() => {
+                useAppStore.getState().setPlanIdx(0);
+                runAutoCompute({ onSuccess: () => changeOpen(false), keepMobilePanel: true, onStart: () => setSubmitted(true) });
+              }} aria-busy={computing || undefined}>
+                {computing ? <Loader2 className="calc-btn-spin" size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+                {t(computing ? "action.calculating" : "action.calc")}
+              </Button>}
+            </footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, requiresFleetPacking } from "./fleetConfig";
 import type { Goods, Lang, ManualBox, PackOrder, PackingResult, Unit } from "./packing/types";
 
 export interface ContainerFormState {
@@ -36,7 +37,7 @@ export interface FleetDimensions {
 export interface FleetConfig {
   type: string;
   name?: string;
-  maxCount: number;
+  maxCount: number | null;
   cost?: number;
   dimensions?: FleetDimensions;
 }
@@ -48,6 +49,11 @@ export interface SelectionRef {
 
 export interface FocusRequest extends SelectionRef {
   seq: number;
+}
+
+export interface SkuFocusRequest {
+  goodId: number;
+  containerIdx: number;
 }
 
 export type MobilePanel = "setup" | "preview" | "result";
@@ -79,6 +85,8 @@ interface AppState {
   container: ContainerFormState;
   fleetEnabled: boolean;
   fleet: FleetConfig[];
+  inactiveFleet: FleetConfig[];
+  manualSource: FleetConfig | null;
   fleetMaxTotal: number | null;
   goods: Goods[];
   goodsSeq: number;
@@ -87,6 +95,7 @@ interface AppState {
   manualSeq: number;
   manualErrorKeys: number[];
   result: PackingResult | null;
+  resultSourceSignature: string | null;
   lastAuto: PackingResult | null;
   planIdx: number;
   computing: boolean;
@@ -101,6 +110,7 @@ interface AppState {
   selection: SelectionRef | null;
   selectedGoodId: number | null;
   focus: FocusRequest | null;
+  skuFocus: SkuFocusRequest | null;
   aiConfigured: boolean | null;
   aiModel: string | null;
 
@@ -108,8 +118,7 @@ interface AppState {
   setLang: (lang: Lang) => void;
   setUnit: (unit: Unit) => void;
   patchContainer: (patch: Partial<ContainerFormState>) => void;
-  setFleetEnabled: (enabled: boolean) => void;
-  setFleet: (fleet: FleetConfig[]) => void;
+  setFleet: (fleet: FleetConfig[], inactiveFleet?: FleetConfig[]) => void;
   setFleetMaxTotal: (maxTotal: number | null) => void;
   setGoods: (goods: Goods[]) => void;
   addGoods: (g: Goods) => void;
@@ -135,6 +144,8 @@ interface AppState {
   setSelectedGoodId: (id: number | null) => void;
   requestFocus: (sel: SelectionRef) => void;
   clearFocus: () => void;
+  focusSkuInContainer: (idx: number, goodId: number) => void;
+  clearSkuFocus: () => void;
   resetAfterResult: (result: PackingResult | null) => void;
   setAiStatus: (configured: boolean | null, model: string | null) => void;
   nextGoodsId: () => number;
@@ -145,7 +156,9 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   unit: "mm",
   container: { ...defaultContainer },
   fleetEnabled: false,
-  fleet: [],
+  fleet: [fleetOptionFromContainer(defaultContainer)],
+  inactiveFleet: [],
+  manualSource: null,
   fleetMaxTotal: null,
   goods: [],
   goodsSeq: 0,
@@ -154,6 +167,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   manualSeq: 0,
   manualErrorKeys: [],
   result: null,
+  resultSourceSignature: null,
   lastAuto: null,
   planIdx: 0,
   computing: false,
@@ -168,15 +182,24 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   selection: null,
   selectedGoodId: null,
   focus: null,
+  skuFocus: null,
   aiConfigured: null,
   aiModel: null,
 
   setLang: (lang) => set({ lang }),
   setUnit: (unit) => set({ unit }),
   patchContainer: (patch) => set((s) => ({ container: { ...s.container, ...patch } })),
-  setFleetEnabled: (fleetEnabled) => set({ fleetEnabled }),
-  setFleet: (fleet) => set({ fleet }),
-  setFleetMaxTotal: (fleetMaxTotal) => set({ fleetMaxTotal }),
+  setFleet: (fleet, inactiveFleet) => set((s) => ({
+    fleet,
+    inactiveFleet: inactiveFleet ?? s.inactiveFleet,
+    fleetEnabled: requiresFleetPacking(fleet, s.fleetMaxTotal),
+    container: { ...s.container, ...primaryContainerFields(fleet) },
+  })),
+  setFleetMaxTotal: (fleetMaxTotal) => set((s) => ({
+    fleetMaxTotal,
+    fleetEnabled: requiresFleetPacking(s.fleet, fleetMaxTotal),
+    container: { ...s.container, singleContainer: fleetMaxTotal === 1 },
+  })),
   setGoods: (goods) => set({ goods }),
   addGoods: (g) => set((s) => ({ goods: [...s.goods, g], goodsSeq: Math.max(s.goodsSeq, g.id) })),
   removeGoods: (id) => set((s) => ({ goods: s.goods.filter((g) => g.id !== id) })),
@@ -193,7 +216,15 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
       goods,
       goodsSeq: Math.max(s.goodsSeq, ...goods.map((g) => g.id), 0),
     })),
-  setMode: (mode) => set({ mode }),
+  setMode: (mode) => set((s) => {
+    if (mode === s.mode) return s;
+    const source = mode === "auto" ? s.fleet : s.manualSource ? [s.manualSource] : [];
+    return {
+      mode,
+      manualSource: s.mode === "manual" ? fleetOptionFromContainer(s.container) : s.manualSource,
+      container: { ...s.container, ...primaryContainerFields(source), singleContainer: s.fleetMaxTotal === 1 },
+    };
+  }),
   setManual: (manual) =>
     set((s) => ({ manual, manualSeq: Math.max(s.manualSeq, ...manual.map((m) => m.key), 0) })),
   setManualErrorKeys: (keys) => set({ manualErrorKeys: keys }),
@@ -204,24 +235,40 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
     set((s) => ({ computing, calcState: calcState ?? s.calcState })),
   setCalcState: (text) => set({ calcState: text }),
   setProgress: (progress) => set({ progress }),
-  setActiveContainer: (idx) => set({ activeContainer: idx }),
+  setActiveContainer: (idx) => set((s) => idx === s.activeContainer || !s.result?.containers[idx] ? s : {
+    activeContainer: idx, selection: null, focus: null, skuFocus: null,
+  }),
   setDetailCollapsed: (collapsed) => set({ detailCollapsed: collapsed }),
   setShade: (shade) => set({ shade }),
   setHudCollapsed: (collapsed) => set({ hudCollapsed: collapsed }),
   setMobilePanel: (panel) => set({ mobilePanel: panel }),
   setIsMobile: (mobile) => set({ isMobile: mobile }),
   setSelection: (sel) => set({ selection: sel }),
-  setSelectedGoodId: (id) => set({ selectedGoodId: id }),
-  requestFocus: (sel) => set((s) => ({ focus: { ...sel, seq: (s.focus?.seq ?? 0) + 1 } })),
+  setSelectedGoodId: (id) => set((s) => {
+    const picked = s.selection && s.result?.containers[s.selection.containerIdx]?.items[s.selection.itemIdx];
+    return {
+      selectedGoodId: id,
+      skuFocus: s.skuFocus?.goodId === id ? s.skuFocus : null,
+      ...(s.selection && picked?.refId !== id ? { selection: null, focus: null } : {}),
+    };
+  }),
+  requestFocus: (sel) => set((s) => ({ focus: { ...sel, seq: (s.focus?.seq ?? 0) + 1 }, skuFocus: null })),
   clearFocus: () => set({ focus: null }),
+  focusSkuInContainer: (idx, goodId) => set((s) => !s.result?.containers[idx] ? s : ({
+    activeContainer: idx, selectedGoodId: goodId, selection: null, focus: null, skuFocus: { containerIdx: idx, goodId },
+  })),
+  clearSkuFocus: () => set({ skuFocus: null }),
   setAiStatus: (configured, model) => set({ aiConfigured: configured, aiModel: model }),
   resetAfterResult: (result) =>
-    set({
+    set((s) => ({
       result,
+      resultSourceSignature: result ? containerSourceSignature(s) : null,
       activeContainer: 0,
       selection: null,
+      focus: null,
+      skuFocus: null,
       detailCollapsed: false,
-    }),
+    })),
   nextGoodsId: () => {
     const next = get().goodsSeq + 1;
     set({ goodsSeq: next });

@@ -2,7 +2,7 @@
 
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
-import { BALANCE_LIMIT, barPercent, type deriveResultMetrics, describeCg, displayKg, percent } from "./resultMetrics";
+import { BALANCE_LIMIT, barPercent, type deriveResultMetrics, describeCg, displayKg } from "./resultMetrics";
 
 function BalanceRow({ label, first, second, ratio }: { label: string; first: number; second: number; ratio: number }) {
   return (
@@ -39,14 +39,14 @@ export function SummaryArea({ metrics }: { metrics: ReturnType<typeof deriveResu
   const { t, lang } = useT();
   const result = useAppStore((s) => s.result);
   const activeContainer = useAppStore((s) => s.activeContainer);
-  const missing = metrics.missingCount > 0;
-  const stale = metrics.resultWeightOutdated;
+  const missing = metrics.activeMissingCount > 0;
+  const stale = metrics.activeWeightOutdated;
   const active = result?.containers[activeContainer];
   const balance = active?.weightBalance;
   const cg = active && balance && metrics.activeWeight > 0 ? describeCg(balance, active.spec, lang) : null;
   // 柜队方案里各柜型不同，限重必须取当前柜自己的 spec，不能用结果顶层的基准柜型
   const maxWeight = active ? active.maxLoad ?? active.spec.maxLoad : 0;
-  const pending = stale ? t("results.weightRecalculate") : t("results.weightPending", { n: metrics.missingCount.toLocaleString() });
+  const pending = stale ? t("results.weightRecalculate") : t("results.weightPending", { n: metrics.activeMissingCount.toLocaleString() });
   const tiles = [
     {
       label: t("results.knownWeight"),
@@ -63,11 +63,6 @@ export function SummaryArea({ metrics }: { metrics: ReturnType<typeof deriveResu
 
   return (
     <section id="summaryArea" className="tool-card">
-      {result?.fleetPlan && <p className="fleet-summary">{result.containers.length ? t("results.fleetSummary", {
-        plan: result.fleetPlan.map((entry) => `${entry.count}×${entry.type}`).join(" + "),
-        count: result.containers.length,
-        rate: (result.containers.reduce((sum, container) => sum + container.loadRate, 0) / result.containers.length * 100).toFixed(1),
-      }) : t("results.fleetNoLoad")}</p>}
       <div id="summary">
         {tiles.map((tile) => (
           <div className="stat-tile" key={tile.label}>
@@ -98,13 +93,6 @@ export function SummaryArea({ metrics }: { metrics: ReturnType<typeof deriveResu
           </div>
         ) : null}
       </div>
-      {result ? (
-        <div className="mobile-load-metrics">
-          <span>{t("results.statContainers")} <strong>{result.containers.length.toLocaleString()}</strong></span>
-          <span>{t("results.statSpace")} <strong>{percent(metrics.spaceRate)}</strong></span>
-          <span>{t("goods.boxCount", { n: metrics.loadedBoxes.toLocaleString() })}</span>
-        </div>
-      ) : null}
     </section>
   );
 }

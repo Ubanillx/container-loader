@@ -7,6 +7,29 @@ import type { DictEntry } from "../dictionary";
  * PDF（app.deobf.js:4531-4733）旧版中文-only，不在此收录。
  */
 export const dict: Record<string, DictEntry> = {
+  "results.fleetOverview": { "zh-CN": "全队摘要", en: "Fleet overview", ja: "全体の概要" },
+  "results.fleetCount": { "zh-CN": "全队 {n} 柜", en: "Fleet · {n} cntr", ja: "全体 {n} 本" },
+  "results.fleetLoaded": { "zh-CN": "已装 {n} 箱", en: "{n} loaded", ja: "積載 {n} 箱" },
+  "results.fleetWeight": { "zh-CN": "总重 {n} kg", en: "Total {n} kg", ja: "総重 {n} kg" },
+  "results.fleetAverage": { "zh-CN": "平均装载率 {n}", en: "Avg. fill {n}", ja: "平均積載率 {n}" },
+  "results.fleetUnplaced": { "zh-CN": "未装载 {n} 件", en: "{n} unplaced", ja: "未積載 {n} 件" },
+  "results.tabUnplaced": { "zh-CN": "未装载 {n}", en: "Unplaced {n}", ja: "未積載 {n}" },
+  "results.switcherLabel": { "zh-CN": "切换货柜", en: "Switch container", ja: "コンテナを切り替え" },
+  "results.containerNumber": { "zh-CN": "柜 {n}", en: "Cntr {n}", ja: "コンテナ {n}" },
+  "results.previousContainer": { "zh-CN": "上一柜", en: "Previous container", ja: "前のコンテナ" },
+  "results.nextContainer": { "zh-CN": "下一柜", en: "Next container", ja: "次のコンテナ" },
+  "results.containerSearch": { "zh-CN": "搜索柜号或柜型", en: "Search by container number or type", ja: "コンテナ番号・タイプで検索" },
+  "results.containerNoMatch": { "zh-CN": "没有匹配的货柜", en: "No matching containers", ja: "一致するコンテナがありません" },
+  "results.unplacedNone": { "zh-CN": "没有未装载货物", en: "No unplaced cargo", ja: "未積載の貨物はありません" },
+  "results.unplacedNoReason": { "zh-CN": "该结果未记录原因", en: "No reason recorded for this result", ja: "この結果に理由の記録がありません" },
+  "results.editSku": { "zh-CN": "编辑 SKU", en: "Edit SKU", ja: "SKU を編集" },
+  "results.editSkuName": { "zh-CN": "编辑 SKU：{name}", en: "Edit SKU: {name}", ja: "SKU を編集：{name}" },
+  "results.warningFleetScope": { "zh-CN": "全队 · {warning}", en: "Fleet · {warning}", ja: "全体 · {warning}" },
+  "results.warningContainerScope": { "zh-CN": "本柜（柜 {n}）· {warning}", en: "Cntr {n} only · {warning}", ja: "コンテナ {n} · {warning}" },
+  "results.skuElsewhere": { "zh-CN": "当前编辑的「{name}」不在本柜（装在 {container}）", en: "“{name}” is in {container} instead of the current container", ja: "編集中の「{name}」は本コンテナにありません（{container} に積載）" },
+  "results.skuNotLoaded": { "zh-CN": "当前编辑的「{name}」未装载（{n} 件）", en: "“{name}” is unplaced ({n})", ja: "編集中の「{name}」は未積載です（{n} 件）" },
+  "results.showSkuContainer": { "zh-CN": "切到{container} 查看", en: "Go to {container}", ja: "{container} を表示" },
+  "results.showUnplacedReason": { "zh-CN": "查看未装原因", en: "View why", ja: "未積載の理由を見る" },
   "results.fleetNoLoad": { "zh-CN": "本次未开柜，请查看未装载清单。", en: "No containers used. See the unplaced cargo list.", ja: "使用したコンテナはありません。未積載の明細を確認してください。" },
   "results.fleetSummary": { "zh-CN": "{plan} · 共 {count} 柜 · 平均装载率 {rate}%", en: "{plan} · {count} containers · Average load {rate}%", ja: "{plan} · 合計 {count} 本 · 平均積載率 {rate}%" },
   "results.title": { "zh-CN": "结果汇总", en: "Loading Summary", ja: "積載結果サマリー" },
@@ -112,11 +135,7 @@ export const dict: Record<string, DictEntry> = {
     en: "Cntr {index} · {rate}%",
     ja: "コンテナ {index} · {rate}%",
   },
-  "results.tabUnplaced": {
-    "zh-CN": "未装载 · {n}件",
-    en: "Unplaced · {n} pcs",
-    ja: "未積載 · {n}個",
-  },
+
 
   "results.detailHintDouble": {
     "zh-CN": "双击行可在 3D 中定位",

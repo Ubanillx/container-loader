@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Hand } from "lucide-react";
+import { ArrowUpRight, Hand } from "lucide-react";
+import type { SkuDistribution } from "@/components/results/skuDistribution";
 import { Separator } from "@/components/ui/Separator";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
@@ -21,13 +22,21 @@ const LEGEND = [
   { key: "legendGrid", className: "legend-grid" },
 ];
 
-export function Viewer3D() {
+export function Viewer3D({ distribution, onShowContainer, onShowUnplaced }: {
+  distribution: Map<number, SkuDistribution>;
+  onShowContainer: (id: number, index: number) => void;
+  onShowUnplaced: (id: number) => void;
+}) {
   const { t, lang } = useT();
   const result = useAppStore((s) => s.result);
   const activeContainer = useAppStore((s) => s.activeContainer);
   const shade = useAppStore((s) => s.shade);
   const selection = useAppStore((s) => s.selection);
   const focus = useAppStore((s) => s.focus);
+  const skuFocus = useAppStore((s) => s.skuFocus);
+  const clearSkuFocus = useAppStore((s) => s.clearSkuFocus);
+  const selectedGoodId = useAppStore((s) => s.selectedGoodId);
+  const selectedGood = useAppStore((s) => s.goods.find((good) => good.id === s.selectedGoodId));
   const isMobile = useAppStore((s) => s.isMobile);
   const mobilePanel = useAppStore((s) => s.mobilePanel);
   const setShade = useAppStore((s) => s.setShade);
@@ -36,7 +45,9 @@ export function Viewer3D() {
   const [preset, setPreset] = useState<ViewPreset>("iso");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, shade, selection, lang });
+  const sku = selectedGoodId === null ? undefined : distribution.get(selectedGoodId);
+  const highlightSku = sku?.containers.has(activeContainer) ? selectedGoodId : null;
+  const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, shade, selection, highlightSku, lang });
   usePicking({ canvasRef, controllerRef, activeContainer, setSelection });
 
   useEffect(() => {
@@ -49,26 +60,39 @@ export function Viewer3D() {
   }, [focus, activeContainer, result, isMobile, mobilePanel, controllerRef, requestResize, clearFocus]);
 
   useEffect(() => {
+    if (!skuFocus || skuFocus.containerIdx !== activeContainer || (isMobile && mobilePanel !== "preview")) return;
+    const items = result?.containers[activeContainer]?.items.filter((item) => item.refId === skuFocus.goodId);
+    if (items?.length) {
+      requestResize();
+      controllerRef.current?.focusSku(items);
+    }
+    clearSkuFocus();
+  }, [skuFocus, activeContainer, result, isMobile, mobilePanel, controllerRef, requestResize, clearSkuFocus]);
+
+  useEffect(() => {
     const frame = requestAnimationFrame(requestResize);
     return () => cancelAnimationFrame(frame);
   }, [isMobile, mobilePanel, requestResize]);
 
   if (!result || !result.containers.length) return null;
 
-  const indexLabel = t("viewer.hudCntrOf", {
-    index: (activeContainer + 1).toLocaleString(), total: result.containers.length.toLocaleString(),
-  });
-  const specLabel = result.containers[activeContainer]?.spec.name || result.spec.name || t("viewer.hudCustom");
-  const plan = result._plans?.[result._planSel ?? 0];
+  const other = sku?.containers.keys().next().value;
+  const otherLabel = other !== undefined ? t("results.containerNumber", { n: (other + 1).toLocaleString(lang) }) : "";
 
   return (
     <section id="threeArea" aria-label={t("viewer.title")}>
+      {selectedGood && highlightSku === null && (other !== undefined || Boolean(sku?.unplaced)) && (
+        <div className="sku-stage-notice">
+          <span role="status">{other !== undefined ? t("results.skuElsewhere", { name: selectedGood.name, container: otherLabel })
+            : t("results.skuNotLoaded", { name: selectedGood.name, n: sku!.unplaced.toLocaleString(lang) })}</span>
+          <button type="button" className="result-chip" onClick={() => other !== undefined
+            ? onShowContainer(selectedGood.id, other) : onShowUnplaced(selectedGood.id)}>
+            {other !== undefined ? t("results.showSkuContainer", { container: otherLabel }) : t("results.showUnplacedReason")}<ArrowUpRight size={12} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <div id="canvasWrap" className="canvas-wrap">
         <canvas id="canvas3d" ref={canvasRef} aria-label={t("viewer.title")} />
-        {result.containers.length > 1 ? <div className="canvas-spec" title={plan?.desc}>
-          <strong>{indexLabel} · {specLabel}</strong>
-          {plan ? <span>{t("viewer.hudPlan", { index: (1 + (result._planSel ?? 0)).toLocaleString() })} <span className="canvas-plan-desc">({plan.desc})</span></span> : null}
-        </div> : null}
         <Hud result={result} activeContainer={activeContainer} />
         <div className="viewer-legend" title={stripLeadingEmoji(t("viewer.hintDesktop"))}>
           {LEGEND.map(({ key, className }) => <span className="legend-chip" key={key}><span className={`dot ${className}`} />{t(`viewer.${key}`)}</span>)}

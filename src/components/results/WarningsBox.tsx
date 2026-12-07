@@ -7,28 +7,29 @@ import type { PackingResult } from "@/lib/packing/types";
 import { useT } from "@/lib/i18n/useT";
 
 /** 告警列表（原 Pe 中 #warnings 段，app.deobf.js:1904-1910） */
-export function collectWarnings(result: PackingResult | null, t: ReturnType<typeof useT>["t"]) {
+export function collectWarnings(result: PackingResult | null, activeIndex: number, t: ReturnType<typeof useT>["t"]) {
   if (!result) return [];
   const missingWeightWarning = "部分货物未填写单重，重量与累计承重校验不完整，请装柜前补齐实测重量";
-  const warnings = result.warnings.filter((warning) => warning !== missingWeightWarning);
+  // Fleet results also copy each container's warnings to the result root.
+  const containerWarnings = new Set(result.fleetPlan ? result.containers.flatMap((container) => container.warnings) : []);
+  const warnings = result.warnings.filter((warning) => warning !== missingWeightWarning && !containerWarnings.has(warning));
   if (result.spec?.sameSkuStackOnly) {
     warnings.push(t("results.warnSameSku"));
   }
-  for (const container of result.containers) {
-    for (const warning of container.warnings) {
-      if (warning === missingWeightWarning) continue;
-      warnings.push(t("results.warnCntr", { index: container.index + 1 }) + warning);
-    }
-  }
-  return warnings;
+  const active = result.containers[activeIndex];
+  return [
+    ...warnings.map((warning) => t("results.warningFleetScope", { warning })),
+    ...(active?.warnings ?? []).filter((warning) => warning !== missingWeightWarning)
+      .map((warning) => t("results.warningContainerScope", { n: activeIndex + 1, warning })),
+  ];
 }
 
-export function WarningsBox({ warnings, weightNotice, defaultOpen }: { warnings: string[]; weightNotice: string | null; defaultOpen?: boolean }) {
+export function WarningsBox({ warnings, weightNotice }: { warnings: string[]; weightNotice: string | null }) {
   const { t } = useT();
   return (
     <div id="warnings">
       {warnings.length ? (
-        <Collapsible.Root defaultOpen={defaultOpen}>
+        <Collapsible.Root defaultOpen>
           <Collapsible.Trigger className="warning-toggle">
             <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" />
             {t("results.warningsCount", { n: warnings.length.toLocaleString() })}

@@ -39,17 +39,22 @@ export function deriveResultMetrics(result: PackingResult | null, goods: Goods[]
   let loadedBoxes = 0;
   let loadedUnits = 0;
   let resultWeightOutdated = false;
+  let activeWeightOutdated = false;
+  const activeIncompleteIds = new Set<number>();
+  const active = result?.containers[activeIndex];
 
-  const checkPackedWeight = (item: Partial<PackedItem>) => {
+  const checkPackedWeight = (item: Partial<PackedItem>, inActive = false) => {
     const good = goodsById.get(item.refId ?? 0);
     const tare = item.isPallet && good ? kgToGrams(good.palletWeight) : 0;
     // The saved plan retains the original weights when the input is edited.
     if (!(Number(item.weight) > tare) || (item.isPallet && !good)) {
       const id = item.refId ?? 0;
       incompleteIds.add(id);
+      if (inActive) activeIncompleteIds.add(id);
     }
     if (good && Number(item.weight) !== (Number(item.count) || 1) * kgToGrams(good.weight) + tare) {
       resultWeightOutdated = true;
+      if (inActive) activeWeightOutdated = true;
     }
   };
 
@@ -61,7 +66,7 @@ export function deriveResultMetrics(result: PackingResult | null, goods: Goods[]
     loadedUnits += container.items.length;
     for (const item of container.items) {
       loadedBoxes += item.count;
-      checkPackedWeight(item);
+      checkPackedWeight(item, container === active);
     }
   }
   let unplacedBoxes = 0;
@@ -71,7 +76,6 @@ export function deriveResultMetrics(result: PackingResult | null, goods: Goods[]
   }
 
   const missingCount = incompleteIds.size;
-  const active = result?.containers[activeIndex];
   const balance = active?.weightBalance;
   const cgOffsetText = balance && active.usedWeight > 0
     ? [Math.round(balance.cg.x - active.spec.l / 2), Math.round(balance.cg.y - active.spec.w / 2)]
@@ -93,6 +97,8 @@ export function deriveResultMetrics(result: PackingResult | null, goods: Goods[]
     weightRate: !missingCount && !resultWeightOutdated && maxWeight > 0 ? knownWeight / maxWeight : null,
     remainingWeight: !missingCount && !resultWeightOutdated && maxWeight > 0 ? Math.max(0, maxWeight - knownWeight) : null,
     activeWeight: active?.usedWeight ?? 0,
+    activeMissingCount: activeIncompleteIds.size,
+    activeWeightOutdated,
     activeSpaceRate: active?.loadRate ?? 0,
     activeLoadedBoxes: active?.items.reduce((sum, item) => sum + item.count, 0) ?? 0,
     cgOffsetText, orderTieSummary,

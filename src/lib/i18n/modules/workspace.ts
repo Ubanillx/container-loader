@@ -1,6 +1,15 @@
 import type { DictEntry } from "../dictionary";
 
 export const dict: Record<string, DictEntry> = {
+  "goods.filterContainer": { "zh-CN": "按柜筛选货物", en: "Filter cargo by container", ja: "コンテナで貨物を絞り込み" },
+  "goods.filterAll": { "zh-CN": "全部", en: "All", ja: "すべて" },
+  "goods.filterCurrent": { "zh-CN": "本柜", en: "This container", ja: "現在のコンテナ" },
+  "goods.noCurrentCargo": { "zh-CN": "当前柜没有清单中的货物。", en: "No cargo from the list is loaded in this container.", ja: "一覧内の貨物はこのコンテナに積載されていません。" },
+  "goods.containerChip": { "zh-CN": "柜 {n} · {count}箱", en: "Cntr {n} · {count} boxes", ja: "コンテナ {n} · {count} 箱" },
+  "goods.unplacedChip": { "zh-CN": "未装 {n}", en: "{n} unplaced", ja: "未積載 {n}" },
+  "goods.moreContainers": { "zh-CN": "+{n} 柜", en: "+{n} cntr", ja: "+{n} 本" },
+  "goods.distributionLabel": { "zh-CN": "查看 {name} 的全部装柜去向", en: "Containers holding {name}", ja: "{name} の積載先を表示" },
+  "goods.currentVsTotal": { "zh-CN": "本柜 {current} / 总 {total} 箱", en: "Here {current} / {total} boxes", ja: "本コンテナ {current} / 全 {total} 箱" },
   "layout.leftCollapse": { "zh-CN": "收起货物面板", en: "Collapse cargo panel", ja: "貨物パネルを閉じる" },
   "layout.leftExpand": { "zh-CN": "展开货物面板", en: "Expand cargo panel", ja: "貨物パネルを開く" },
   "layout.leftResize": { "zh-CN": "调整货物面板宽度", en: "Resize cargo panel", ja: "貨物パネルの幅を調整" },
@@ -101,7 +110,7 @@ export const dict: Record<string, DictEntry> = {
   "viewer.overview": { "zh-CN": "{name} 空间概览", en: "{name} overview", ja: "{name} 積載概要" },
   "viewer.overviewShort": { "zh-CN": "空间概览", en: "Overview", ja: "積載概要" },
   "viewer.spaceRate": { "zh-CN": "空间装载率", en: "Space used", ja: "容積積載率" },
-  "viewer.boxesPlaced": { "zh-CN": "已装 / 未装", en: "Loaded / unplaced", ja: "積載済 / 未積載" },
+  "viewer.boxesPlaced": { "zh-CN": "本柜已装", en: "Loaded here", ja: "本コンテナの積載数" },
   "viewer.knownWeight": { "zh-CN": "已知重 {kg} kg", en: "Known {kg} kg", ja: "判明 {kg} kg" },
   "viewer.planWeight": { "zh-CN": "装载重量 {kg} kg", en: "Load weight {kg} kg", ja: "積載重量 {kg} kg" },
   "viewer.pendingWeight": { "zh-CN": "· 待补 {n} 项", en: "· {n} pending", ja: "· 未入力 {n} 件" },

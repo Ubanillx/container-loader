@@ -10,15 +10,20 @@ import { DockHeader } from "./DockHeader";
 import { deriveResultMetrics } from "./resultMetrics";
 import { StrategyBox } from "./StrategyBox";
 import { SummaryArea } from "./SummaryArea";
+import { UnplacedList } from "./UnplacedList";
+import type { deriveSkuDistribution } from "./skuDistribution";
 import { collectWarnings, WarningsBox } from "./WarningsBox";
 
-export function ResultsDock({ collapsed, maximized, canExpand, onToggle, onToggleMax, onSelectGood }: {
+export function ResultsDock({ collapsed, maximized, canExpand, distribution, unplacedTarget, onToggle, onToggleMax, onSelectGood, onEditGood }: {
   collapsed: boolean;
   maximized: boolean;
   canExpand: boolean;
+  distribution: ReturnType<typeof deriveSkuDistribution>;
+  unplacedTarget: { id: number | null } | null;
   onToggle: () => void;
   onToggleMax: () => void;
   onSelectGood: (id: number) => void;
+  onEditGood: (id: number) => void;
 }) {
   const { t, lang } = useT();
   const tab = useLayoutStore((s) => s.dockTab);
@@ -28,12 +33,15 @@ export function ResultsDock({ collapsed, maximized, canExpand, onToggle, onToggl
   const activeContainer = useAppStore((s) => s.activeContainer);
   const detailCollapsed = useAppStore((s) => s.detailCollapsed);
   const metrics = deriveResultMetrics(result, goods, activeContainer);
-  const warnings = collectWarnings(result, t);
-  const weightNotice = metrics.resultWeightOutdated ? t("results.weightRecalculate") : metrics.missingCount > 0
+  const warnings = collectWarnings(result, activeContainer, t);
+  const weightIssue = metrics.resultWeightOutdated ? t("results.weightRecalculate") : metrics.missingCount > 0
     ? t("results.missingWeightStatus", { n: metrics.missingCount.toLocaleString(lang) }) : null;
+  const weightNotice = weightIssue ? t("results.warningFleetScope", { warning: weightIssue }) : null;
+  const active = result?.containers[activeContainer];
   const counts = {
-    detail: countDetailRows(result, result?.containers[activeContainer], detailCollapsed || isMobile),
-    warnings: warnings.length,
+    detail: countDetailRows(active, detailCollapsed || isMobile),
+    unplaced: distribution.unplacedCount,
+    warnings: warnings.length + Number(Boolean(weightNotice)),
     strategy: result?.orderComparison?.length || result?._plans?.length || 0,
   };
 
@@ -42,17 +50,20 @@ export function ResultsDock({ collapsed, maximized, canExpand, onToggle, onToggl
       <Tabs.Root className="dock-tabs" value={tab} onValueChange={(next) => useLayoutStore.setState({ dockTab: next as DockTab })}>
         <DockHeader tab={tab} collapsed={collapsed} maximized={maximized} canExpand={canExpand} counts={counts} metrics={metrics}
           onToggle={onToggle} onToggleMax={onToggleMax} />
-        <Collapsible.Content id="rightCol" className="evidence-content" forceMount hidden={collapsed}
+        <Collapsible.Content id="rightCol" className="evidence-content" data-overview={Boolean(active && tab === "detail")} forceMount hidden={collapsed}
           role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-result" : undefined}>
           {result ? null : <p className="empty-result">{t("empty.title")}</p>}
-          <SummaryArea metrics={metrics} />
+          {active && tab === "detail" && <SummaryArea metrics={metrics} />}
           <Tabs.Content className="dock-pane dock-pane-detail" value="detail" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.detailTitle") : undefined}>
             <DetailArea onSelectGood={onSelectGood} />
           </Tabs.Content>
+          <Tabs.Content className="dock-pane dock-pane-unplaced" value="unplaced" forceMount>
+            <UnplacedList skus={distribution.skus} target={unplacedTarget} onEditGood={onEditGood} />
+          </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-warnings" value="warnings" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.tabWarnings", { n: counts.warnings }) : undefined}>
-            <WarningsBox key={String(isMobile)} warnings={warnings} weightNotice={weightNotice} defaultOpen={!isMobile} />
+            <WarningsBox warnings={warnings} weightNotice={weightNotice} />
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-strategy" value="strategy" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.tabStrategy", { n: counts.strategy }) : undefined}>

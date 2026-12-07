@@ -6,8 +6,9 @@ import { clamp, dockBounds, DOCK_BAR_HEIGHT, leftBounds, LEFT_RAIL_WIDTH, useLay
 const readViewport = () => `${window.innerWidth}:${window.innerHeight}`;
 const serverViewport = () => "1440:900";
 
-export function useWorkbenchLayout({ workspaceRef, manual, isMobile, hasResult }: {
+export function useWorkbenchLayout({ workspaceRef, manual, isMobile, hasResult, revealDock }: {
   workspaceRef: RefObject<HTMLDivElement | null>; manual: boolean; isMobile: boolean; hasResult: boolean;
+  revealDock: boolean;
 }) {
   const focusTarget = useRef<string | null>(null);
   const subscribeViewport = useCallback((listener: () => void) => {
@@ -26,7 +27,7 @@ export function useWorkbenchLayout({ workspaceRef, manual, isMobile, hasResult }
   const left = leftBounds(width, manual);
   const dock = dockBounds(height - 48);
   const leftCollapsed = !isMobile && state.leftCollapsed;
-  const dockCollapsed = !isMobile && (state.dockCollapsed || !dock.fits);
+  const dockCollapsed = !isMobile && (state.dockCollapsed || (!dock.fits && !revealDock));
   const dockMax = !isMobile && !dockCollapsed && state.dockMax;
   const leftWidth = leftCollapsed ? LEFT_RAIL_WIDTH : clamp((manual ? state.leftWManual : state.leftW) ?? left.defaultValue, left.min, left.max);
   const dockHeight = dockCollapsed ? DOCK_BAR_HEIGHT : dockMax ? dock.max
@@ -58,13 +59,13 @@ export function useWorkbenchLayout({ workspaceRef, manual, isMobile, hasResult }
   }, []);
 
   const toggleDock = useCallback(() => {
-    if (!hasResult || !dock.fits) return;
+    if (!hasResult || (!dock.fits && !revealDock)) return;
     const { dockCollapsed } = useLayoutStore.getState();
     if (document.activeElement?.closest("#evidenceDock")) {
       focusTarget.current = dockCollapsed ? "[data-dock-collapse]" : "[data-dock-expand]";
     }
     useLayoutStore.setState({ dockCollapsed: !dockCollapsed });
-  }, [dock.fits, hasResult]);
+  }, [dock.fits, hasResult, revealDock]);
 
   useEffect(() => {
     if (isMobile) return;

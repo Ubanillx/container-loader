@@ -5,31 +5,19 @@ import { Crosshair } from "lucide-react";
 import { colorForGood } from "@/lib/colors";
 import { kgToGrams } from "@/lib/format";
 import { useT } from "@/lib/i18n/useT";
-import type { ContainerResult, PackedItem, PackingResult } from "@/lib/packing/types";
+import type { ContainerResult, PackedItem } from "@/lib/packing/types";
 import { useAppStore } from "@/lib/store";
 import { displayKg } from "./resultMetrics";
 
-function aggregateUnplaced(result: PackingResult | null) {
-  const groups = new Map<string, { id: number; name: string; reason: string; count: number }>();
-  for (const item of result?.unplaced ?? []) {
-    const key = `${item.refId || item.name}|${item.reason}`;
-    const group = groups.get(key) ?? { id: item.refId, name: item.name, reason: item.reason, count: 0 };
-    group.count += Number(item.count) || 1;
-    groups.set(key, group);
-  }
-  return [...groups.values()];
-}
-
-export function countDetailRows(result: PackingResult | null, container: ContainerResult | undefined, grouped: boolean) {
+export function countDetailRows(container: ContainerResult | undefined, grouped: boolean) {
   const items = container?.items ?? [];
-  const loaded = grouped ? new Set(items.map((item) => item.refId || item.name)).size : items.length;
-  return loaded + aggregateUnplaced(result).length;
+  return grouped ? new Set(items.map((item) => item.refId)).size : items.length;
 }
 
 function detailRows(items: PackedItem[], groupBySku: boolean, selectedIndex: number | undefined) {
-  const groups = new Map<string | number, { item: PackedItem; index: number; count: number; positions: number; pallets: number; weight: number }>();
+  const groups = new Map<number, { item: PackedItem; index: number; count: number; positions: number; pallets: number; weight: number }>();
   items.forEach((item, index) => {
-    const key = groupBySku ? `sku:${item.refId || item.name}` : index;
+    const key = groupBySku ? item.refId : index;
     const group = groups.get(key) ?? { item, index, count: 0, positions: 0, pallets: 0, weight: 0 };
     group.count += item.count;
     group.positions += 1;
@@ -44,8 +32,7 @@ function detailRows(items: PackedItem[], groupBySku: boolean, selectedIndex: num
   return [...groups.values()];
 }
 
-export function DetailTable({ result, container, activeContainer, selection, collapsed, onSelectGood, onLocate, isMobile }: {
-  result: PackingResult | null;
+export function DetailTable({ container, activeContainer, selection, collapsed, onSelectGood, onLocate, isMobile }: {
   container: ContainerResult | undefined;
   activeContainer: number;
   selection: { containerIdx: number; itemIdx: number } | null;
@@ -61,10 +48,8 @@ export function DetailTable({ result, container, activeContainer, selection, col
   const selectedIndex = selection?.containerIdx === activeContainer ? selection.itemIdx : undefined;
   const grouped = isMobile || collapsed;
   const rows = detailRows(container?.items ?? [], grouped, selectedIndex);
-  const unplaced = aggregateUnplaced(result);
   const hasGroups = rows.some(({ item }) => Boolean(item.group?.trim()));
   const showCoords = !grouped;
-  const columnCount = 6 + Number(hasGroups) + Number(showCoords);
   const groupFormat = (value: number) => Math.round(value).toLocaleString();
 
   return (
@@ -107,8 +92,8 @@ export function DetailTable({ result, container, activeContainer, selection, col
             const active = selectedGoodId === item.refId;
             const locate = () => { onSelectGood(item.refId); onLocate(index); };
             return (
-              <tr key={index} className={`detail-row${selected ? " row-selected" : active ? " row-active" : ""}`} data-idx={index}
-                onClick={() => isMobile ? locate() : onSelectGood(item.refId)} onDoubleClick={isMobile ? undefined : locate}>
+              <tr key={index} className={`detail-row${selected ? " row-selected" : active ? " row-active" : ""}`} data-idx={index} data-detail-sku={item.refId}
+                onClick={() => onSelectGood(item.refId)} onDoubleClick={isMobile ? undefined : locate}>
                 <td className="cell-name">
                   <button type="button" className="detail-good" title={name}>
                     <span className="sku-dot" style={{ backgroundColor: colorForGood(item.refId) }} />
@@ -132,20 +117,6 @@ export function DetailTable({ result, container, activeContainer, selection, col
               </tr>
             );
           })}
-          {unplaced.length ? (
-            <>
-              <tr className="detail-row-warn"><th colSpan={columnCount} scope="rowgroup">{t("results.unplacedList")}</th></tr>
-              {unplaced.map((group, index) => (
-                <tr key={index} className="detail-row detail-unplaced" onClick={() => onSelectGood(group.id)}>
-                  <td className="cell-name"><button type="button" className="detail-good" title={group.name}>{group.name}</button></td>
-                  <td className="detail-unplaced-reason text-[var(--danger)]">{group.reason}</td>
-                  {showCoords && <td className="detail-position">—</td>}
-                  <td className="detail-quantity">{t("goods.boxCount", { n: group.count.toLocaleString() })}</td>
-                  <td className="detail-unplaced-empty" colSpan={columnCount - 3 - Number(showCoords)}>—</td>
-                </tr>
-              ))}
-            </>
-          ) : null}
         </tbody>
       </table>
     </div>

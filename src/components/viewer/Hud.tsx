@@ -50,10 +50,10 @@ export function Hud({ result, activeContainer }: { result: PackingResult; active
             <div className="metric-fill" style={{ width: barPercent(metrics.activeSpaceRate) }} />
           </div>
         </div>
-        <div className="hud-metric"><span>{t("viewer.boxesPlaced")}</span><strong>{metrics.activeLoadedBoxes.toLocaleString()} / {metrics.unplacedBoxes.toLocaleString()}</strong></div>
+        <div className="hud-metric"><span>{t("viewer.boxesPlaced")}</span><strong>{metrics.activeLoadedBoxes.toLocaleString()}</strong></div>
       </div>
       <div className="hud-weight">
-        <span>{t(metrics.missingCount ? "viewer.knownWeight" : "viewer.planWeight", { kg: displayKg(metrics.activeWeight) })}</span>
+        <span>{t(metrics.activeMissingCount ? "viewer.knownWeight" : "viewer.planWeight", { kg: displayKg(metrics.activeWeight) })}</span>
       </div>
       <Collapsible.Content className="hud-cargo-list">
         {[...rows.entries()].map(([key, row]) => (

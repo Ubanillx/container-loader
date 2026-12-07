@@ -6,6 +6,7 @@ import { useAppStore, type ContainerFormState, type FleetConfig } from "./store"
 import { useHistoryStore } from "./historyStore";
 import { recomputeTheoryNow, withInternalWrite } from "./goodsReducer";
 import type { Goods, ManualBox, PackingResult, Unit } from "./packing/types";
+import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, restoreFleetConfig } from "./fleetConfig";
 
 const CLIENT_ID_KEY = "cl-client-id-v1";
 const DRAFT_KEY = "cl-workspace-draft-v1";
@@ -22,6 +23,8 @@ export interface WorkspaceDraft {
   container: ContainerFormState;
   fleetEnabled?: boolean;
   fleet?: FleetConfig[];
+  inactiveFleet?: FleetConfig[];
+  manualSource?: FleetConfig | null;
   fleetMaxTotal?: number | null;
   goods: Goods[];
   goodsSeq: number;
@@ -38,6 +41,7 @@ export interface WorkspaceDraft {
 
 export interface WorkspaceSnapshot extends WorkspaceDraft {
   result: PackingResult | null;
+  resultSourceSignature?: string | null;
   lastAuto: PackingResult | null;
   calcState: string;
 }
@@ -254,6 +258,8 @@ export function buildWorkspaceDraft(updatedAt = Date.now()): WorkspaceDraft {
     container: structuredClone(s.container),
     fleetEnabled: s.fleetEnabled,
     fleet: structuredClone(s.fleet),
+    inactiveFleet: structuredClone(s.inactiveFleet),
+    manualSource: structuredClone(s.manualSource),
     fleetMaxTotal: s.fleetMaxTotal,
     goods: structuredClone(s.goods),
     goodsSeq: s.goodsSeq,
@@ -274,6 +280,7 @@ export function buildWorkspaceSnapshot(updatedAt = Date.now()): WorkspaceSnapsho
   return {
     ...buildWorkspaceDraft(updatedAt),
     result: s.result ? structuredClone(s.result) : null,
+    resultSourceSignature: s.resultSourceSignature,
     lastAuto: s.lastAuto ? structuredClone(s.lastAuto) : null,
     calcState: s.calcState,
   };
@@ -301,6 +308,29 @@ function readDraftFromLocalStorage(): WorkspaceDraft | null {
   }
 }
 
+function snapshotContainerSource(snapshot: Partial<WorkspaceSnapshot>, fallback: ContainerFormState) {
+  const container = { ...fallback, ...snapshot.container };
+  const fleet = restoreFleetConfig(container, snapshot);
+  const mode = snapshot.mode === "manual" ? "manual" as const : "auto" as const;
+  return {
+    ...fleet,
+    manualSource: snapshot.manualSource ?? (snapshot.inactiveFleet === undefined && snapshot.fleetEnabled ? fleetOptionFromContainer(container) : null),
+    mode,
+    container: mode === "manual" ? container : {
+      ...container, ...primaryContainerFields(fleet.fleet), singleContainer: fleet.fleetMaxTotal === 1,
+    },
+  };
+}
+
+function snapshotResult(snapshot: Partial<WorkspaceSnapshot>, fallback: ContainerFormState) {
+  return {
+    result: snapshot.result ? structuredClone(snapshot.result) : null,
+    lastAuto: snapshot.lastAuto ? structuredClone(snapshot.lastAuto) : null,
+    calcState: typeof snapshot.calcState === "string" ? snapshot.calcState : "",
+    resultSourceSignature: snapshot.result ? snapshot.resultSourceSignature ?? containerSourceSignature(snapshotContainerSource(snapshot, fallback)) : null,
+  };
+}
+
 function applySnapshotToStore(snapshot: Partial<WorkspaceSnapshot>, includeResult: boolean): void {
   restoringGuard = true;
   try {
@@ -314,30 +344,22 @@ function applySnapshotToStore(snapshot: Partial<WorkspaceSnapshot>, includeResul
 
       useAppStore.setState({
         unit: snapshot.unit === "cm" ? "cm" : "mm",
-        container: snapshot.container ? { ...current.container, ...structuredClone(snapshot.container) } : current.container,
-        fleetEnabled: snapshot.fleetEnabled ?? false,
-        fleet: Array.isArray(snapshot.fleet) ? structuredClone(snapshot.fleet) : [],
-        fleetMaxTotal: snapshot.fleetMaxTotal ?? null,
+        ...structuredClone(snapshotContainerSource(snapshot, current.container)),
         goods,
         goodsSeq: Number.isFinite(snapshot.goodsSeq) ? Math.max(snapshot.goodsSeq!, ...goods.map((g) => g.id), 0) : Math.max(...goods.map((g) => g.id), 0),
-        mode: snapshot.mode === "manual" ? "manual" : "auto",
         manual: Array.isArray(snapshot.manual) ? structuredClone(snapshot.manual) : current.manual,
         manualSeq: Number.isFinite(snapshot.manualSeq) ? snapshot.manualSeq! : current.manualSeq,
         planIdx: Number.isFinite(snapshot.planIdx) ? snapshot.planIdx! : 0,
-        activeContainer: Number.isFinite(snapshot.activeContainer) ? snapshot.activeContainer! : 0,
+        activeContainer: Number.isSafeInteger(snapshot.activeContainer) && snapshot.activeContainer! >= 0 &&
+          (!includeResult || snapshot.result?.containers[snapshot.activeContainer!]) ? snapshot.activeContainer! : 0,
         selectedGoodId,
         detailCollapsed: Boolean(snapshot.detailCollapsed),
         shade: snapshot.shade ?? true,
         hudCollapsed: Boolean(snapshot.hudCollapsed),
         selection: null,
         focus: null,
-        ...(includeResult
-          ? {
-              result: snapshot.result ? structuredClone(snapshot.result) : null,
-              lastAuto: snapshot.lastAuto ? structuredClone(snapshot.lastAuto) : null,
-              calcState: typeof snapshot.calcState === "string" ? snapshot.calcState : "",
-            }
-          : {}),
+        skuFocus: null,
+        ...(includeResult ? snapshotResult(snapshot, current.container) : {}),
       });
     });
     recomputeTheoryNow();
@@ -587,9 +609,10 @@ export async function restoreHistoryItem(id: string): Promise<boolean> {
 
   const refreshed: WorkspaceSnapshot = { ...snapshot, updatedAt: Date.now() };
   applySnapshotToStore(refreshed, true);
-  saveDraftToLocalStorage(refreshed);
-  void idbPutWorkspace(refreshed);
-  void pushWorkspaceToServer(refreshed);
+  const migrated = buildWorkspaceSnapshot(refreshed.updatedAt);
+  saveDraftToLocalStorage(migrated);
+  void idbPutWorkspace(migrated);
+  void pushWorkspaceToServer(migrated);
   return true;
 }
 
@@ -694,11 +717,9 @@ export function useWorkspacePersistence(): void {
           // Local draft had a tiny edit after last IDB flush: keep newer draft, restore cached result
           restoringGuard = true;
           try {
-            useAppStore.setState({
-              result: structuredClone(idbSnap.result),
-              lastAuto: idbSnap.lastAuto ? structuredClone(idbSnap.lastAuto) : null,
-              calcState: idbSnap.calcState || "",
-            });
+            const current = useAppStore.getState();
+            useAppStore.setState({ ...snapshotResult(idbSnap, current.container),
+              activeContainer: idbSnap.result.containers[current.activeContainer] ? current.activeContainer : 0 });
           } finally {
             queueMicrotask(() => {
               restoringGuard = false;
@@ -728,11 +749,9 @@ export function useWorkspacePersistence(): void {
             } else if (!useAppStore.getState().result && serverSnap.result) {
               restoringGuard = true;
               try {
-                useAppStore.setState({
-                  result: structuredClone(serverSnap.result),
-                  lastAuto: serverSnap.lastAuto ? structuredClone(serverSnap.lastAuto) : null,
-                  calcState: serverSnap.calcState || "",
-                });
+                const current = useAppStore.getState();
+                useAppStore.setState({ ...snapshotResult(serverSnap, current.container),
+                  activeContainer: serverSnap.result.containers[current.activeContainer] ? current.activeContainer : 0 });
               } finally {
                 queueMicrotask(() => {
                   restoringGuard = false;
@@ -765,6 +784,8 @@ export function useWorkspacePersistence(): void {
         state.container !== prev.container ||
         state.fleetEnabled !== prev.fleetEnabled ||
         state.fleet !== prev.fleet ||
+        state.inactiveFleet !== prev.inactiveFleet ||
+        state.manualSource !== prev.manualSource ||
         state.fleetMaxTotal !== prev.fleetMaxTotal ||
         state.goods !== prev.goods ||
         state.mode !== prev.mode ||
@@ -776,7 +797,8 @@ export function useWorkspacePersistence(): void {
         state.shade !== prev.shade ||
         state.hudCollapsed !== prev.hudCollapsed;
 
-      const resultChanged = state.result !== prev.result || state.lastAuto !== prev.lastAuto;
+      const resultChanged = state.result !== prev.result || state.lastAuto !== prev.lastAuto ||
+        state.resultSourceSignature !== prev.resultSourceSignature;
 
       if (!draftChanged && !resultChanged) return;
       userMutatedSinceBoot = true;

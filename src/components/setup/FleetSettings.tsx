@@ -1,180 +1,194 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { Collapsible } from "radix-ui";
+import { Checkbox } from "@/components/ui/Checkbox";
+import { Button } from "@/components/ui/Button";
 import { CONTAINER_TYPES } from "@/lib/goods";
-import { getFleetDimensions, validateFleetConfig } from "@/lib/fleetConfig";
+import { getFleetDimensionErrors, getFleetDimensions, isStandardContainer, STANDARD_CONTAINER_TYPES, validateFleetConfig, validFleetGap } from "@/lib/fleetConfig";
+import { scheduleContainerSetupSync, scheduleTheoryRecompute, useNumberDraft } from "@/lib/goodsReducer";
 import { useT } from "@/lib/i18n/useT";
-import { useAppStore, type FleetConfig } from "@/lib/store";
-import { Switch } from "@/components/ui/Switch";
+import { useAppStore, type FleetConfig, type FleetDimensions } from "@/lib/store";
 
-const presetTypes = ["20GP", "40GP", "40HQ", "45HQ"];
-type DimensionKey = "l" | "w" | "h" | "maxLoad" | "doorW" | "doorH";
-
-/** Preserve a temporarily empty number field until the user finishes editing it. */
-function FleetNumber({ value, onChange, ...props }: {
-  value: number | undefined;
-  onChange: (value: number | undefined) => void;
+type NumberFieldProps = {
+  id?: string;
+  label: string;
+  context?: string;
+  value: number | null | undefined;
+  onChange: (value: number | null) => void;
   min?: number;
-  step?: string;
+  step?: number | "any";
   placeholder?: string;
-  ariaLabel: string;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
+  error?: string;
+};
+
+export function ContainerNumberField({ id, label, context, value, onChange, min = 1, step = 1, placeholder, error }: NumberFieldProps) {
+  const errorId = useId();
+  const draft = useNumberDraft(value ?? "");
   return (
-    <input className="fleet-num" type="number" inputMode="decimal" min={props.min} step={props.step}
-      placeholder={props.placeholder} aria-label={props.ariaLabel}
-      value={draft ?? value ?? ""}
-      onChange={(event) => {
-        const raw = event.target.value;
-        setDraft(raw);
-        onChange(raw === "" ? undefined : Number(raw));
-      }}
-      onBlur={() => setDraft(null)} />
+    <label className="fld source-field">
+      {label}
+      <input id={id} type="number" inputMode={step === "any" ? "decimal" : "numeric"} min={min} step={step}
+        aria-label={context ? `${context} · ${label}` : undefined} aria-invalid={Boolean(error) || undefined}
+        aria-describedby={error ? errorId : undefined} placeholder={placeholder} value={draft.value} onBlur={draft.onBlur}
+        onChange={(event) => {
+          const raw = event.target.value;
+          draft.onChange(raw);
+          onChange(raw === "" && !event.target.validity.badInput ? null : Number(raw));
+        }} />
+      {error && <span id={errorId} className="source-error">{error}</span>}
+    </label>
+  );
+}
+
+export function SharedCargoGap({ options }: { options: FleetConfig[] }) {
+  const { t } = useT();
+  const gap = useAppStore((s) => s.container.cgap);
+  const patchContainer = useAppStore((s) => s.patchContainer);
+  return <ContainerNumberField id="cgap" label={t("setup.gap")} value={gap} min={0} step="any"
+    error={validFleetGap(options, gap) ? undefined : t("setup.sourceGapError")}
+    onChange={(value) => { patchContainer({ cgap: value ?? 0 }); scheduleTheoryRecompute(); }} />;
+}
+
+const dimensionLabels: Record<keyof FleetDimensions, string> = {
+  l: "setup.innerLength", w: "setup.innerWidth", h: "setup.innerHeight", maxLoad: "setup.payload",
+  doorW: "setup.doorWidth", doorH: "setup.doorHeight",
+};
+
+function FleetOptionRow({ option, standard, checked, open, duplicate, onChange, onOpen, onToggle, onRemove }: {
+  option: FleetConfig;
+  standard: boolean;
+  checked: boolean;
+  open: boolean;
+  duplicate: boolean;
+  onChange: (change: Partial<FleetConfig>) => void;
+  onOpen: (open: boolean) => void;
+  onToggle: (checked: boolean) => void;
+  onRemove: () => void;
+}) {
+  const { t } = useT();
+  const id = useId();
+  const name = option.name ?? (option.type === "CUSTOM" ? t("common.custom") : option.type);
+  const dimensions = getFleetDimensions(option);
+  const errors = dimensions && getFleetDimensionErrors(dimensions);
+  const count = option.maxCount;
+  const countError = count !== null && (!Number.isSafeInteger(count) || count < 1);
+  const costError = option.cost !== undefined && (!Number.isFinite(option.cost) || option.cost < 0);
+  const nameError = !standard && (option.name !== undefined && !option.name.trim() || duplicate);
+  const invalid = checked && (countError || costError || nameError || !dimensions || Boolean(errors && Object.keys(errors).length));
+  return (
+    <Collapsible.Root className="fleet-item" open={open && checked} onOpenChange={onOpen} data-active={checked}>
+      <div className="fleet-row">
+        <label className="fleet-checkbox" htmlFor={id}>
+          <Checkbox id={id} ariaLabel={t("setup.sourceSelectType", { name })} checked={checked} onCheckedChange={onToggle} />
+        </label>
+        <Collapsible.Trigger className="fleet-type" disabled={!checked}>
+          <span><strong>{name || t("common.custom")}</strong>{dimensions && <small>{t("setup.fleetCapacity", {
+            vol: ((dimensions.l * dimensions.w * dimensions.h) / 1e9).toFixed(1), load: (dimensions.maxLoad / 1000).toFixed(1),
+          })}</small>}</span>
+          {invalid && !open && <span className="fleet-invalid-mark" aria-label={t("setup.fleetInvalid")} />}
+          {checked && <ChevronDown size={14} className="disclosure-chevron" aria-hidden="true" />}
+        </Collapsible.Trigger>
+        {checked && <div className="fleet-stock">
+          <ContainerNumberField label={t("setup.sourceStock")} context={name} value={count} placeholder={t("setup.sourceUnlimited")}
+            error={countError ? t("setup.sourceIntegerError") : undefined}
+            onChange={(maxCount) => onChange({ maxCount })} />
+        </div>}
+      </div>
+      <Collapsible.Content className="fleet-item-body">
+        {!standard && <div className="fleet-custom-head">
+          <label className="fld source-field">{t("setup.fleetName")}
+            <input type="text" value={option.name ?? (option.type === "CUSTOM" ? t("common.custom") : "")} aria-invalid={nameError || undefined}
+              aria-describedby={nameError ? `${id}-name` : undefined} onChange={(event) => onChange({ name: event.target.value })} />
+            {nameError && <span id={`${id}-name`} className="source-error">{t("setup.sourceNameError")}</span>}
+          </label>
+          <Button size="xs" variant="ghost" onClick={onRemove}>{t("setup.fleetRemove")}</Button>
+        </div>}
+        {dimensions && <div className="fleet-dimensions">
+          {(Object.keys(dimensionLabels) as (keyof FleetDimensions)[]).map((key) => (
+            <ContainerNumberField key={key} label={t(dimensionLabels[key])} context={name} value={dimensions[key]} step="any"
+              onChange={(value) => onChange({ dimensions: { ...dimensions, [key]: value ?? 0 } })}
+              error={errors?.[key] === "doorLimit"
+                ? t("setup.sourceDoorError", { max: key === "doorW" ? dimensions.w : dimensions.h })
+                : errors?.[key] ? t("setup.sourcePositiveError") : undefined} />
+          ))}
+        </div>}
+        <ContainerNumberField label={t("setup.fleetCostShort")} context={name} value={option.cost} min={0} step="any"
+          placeholder={t("setup.fleetCostPlaceholder")} error={costError ? t("setup.sourceCostError") : undefined}
+          onChange={(value) => onChange({ cost: value ?? undefined })} />
+      </Collapsible.Content>
+    </Collapsible.Root>
   );
 }
 
 export function FleetSettings() {
   const { t } = useT();
-  const enabled = useAppStore((state) => state.fleetEnabled);
-  const fleet = useAppStore((state) => state.fleet);
-  const maxTotal = useAppStore((state) => state.fleetMaxTotal);
-  const gap = useAppStore((state) => state.container.cgap);
-  const setEnabled = useAppStore((state) => state.setFleetEnabled);
-  const setFleet = useAppStore((state) => state.setFleet);
-  const setMaxTotal = useAppStore((state) => state.setFleetMaxTotal);
+  const fleet = useAppStore((s) => s.fleet);
+  const inactive = useAppStore((s) => s.inactiveFleet);
+  const maxTotal = useAppStore((s) => s.fleetMaxTotal);
+  const gap = useAppStore((s) => s.container.cgap);
+  const setFleet = useAppStore((s) => s.setFleet);
+  const setMaxTotal = useAppStore((s) => s.setFleetMaxTotal);
+  const [expanded, setExpanded] = useState<string | null>(null);
 
-  const updateOption = (type: string, change: Partial<FleetConfig>) => {
-    setFleet(fleet.map((entry) => entry.type === type ? { ...entry, ...change } : entry));
+  const updateOptions = (next: FleetConfig[], remembered?: FleetConfig[]) => {
+    setFleet(next, remembered);
+    scheduleContainerSetupSync();
   };
-  const updateDimension = (option: FleetConfig, key: DimensionKey, value: number | undefined) => {
-    const base = option.dimensions ?? CONTAINER_TYPES[option.type];
-    updateOption(option.type, { dimensions: { ...base, [key]: value ?? 0 } });
+  const toggleOption = (option: FleetConfig, checked: boolean, remove = false) => {
+    const remembered = inactive.filter((entry) => entry.type !== option.type);
+    if (checked) {
+      updateOptions([...fleet, option], remembered);
+    } else {
+      updateOptions(fleet.filter((entry) => entry.type !== option.type), remove ? remembered : [...remembered, option]);
+      if (expanded === option.type) setExpanded(null);
+    }
   };
   const addCustom = () => {
-    const existingNames = new Set(fleet.map((option) => option.name));
+    const names = new Set([...fleet, ...inactive].map((option) => option.name ?? option.type));
     let index = 1;
-    while (existingNames.has(t("setup.fleetCustomName", { index }))) index += 1;
-    let type = `CUSTOM-${Date.now()}-${index}`;
-    while (fleet.some((option) => option.type === type)) type += "-1";
-    setFleet([...fleet, {
-      type,
-      name: t("setup.fleetCustomName", { index }),
-      maxCount: 1,
-      dimensions: { ...CONTAINER_TYPES["20GP"] },
-    }]);
+    while (names.has(t("setup.fleetCustomName", { index }))) index += 1;
+    const type = `CUSTOM-${crypto.randomUUID?.() ?? `${Date.now()}-${index}`}`;
+    updateOptions([...fleet, { type, name: t("setup.fleetCustomName", { index }), maxCount: 1, dimensions: { ...CONTAINER_TYPES["20GP"] } }]);
+    setExpanded(type);
   };
-
-  const renderFields = (option: FleetConfig) => {
-    const dimensions = option.dimensions ?? CONTAINER_TYPES[option.type];
-    const labels: { key: DimensionKey; label: string }[] = [
-      { key: "l", label: t("setup.innerLength") },
-      { key: "w", label: t("setup.innerWidth") },
-      { key: "h", label: t("setup.innerHeight") },
-      { key: "maxLoad", label: t("setup.payload") },
-      { key: "doorW", label: t("setup.doorWidth") },
-      { key: "doorH", label: t("setup.doorHeight") },
-    ];
-    return (
-      <div className="fleet-dimensions">
-        {labels.map(({ key, label }) => (
-          <label className="fld" key={key}>
-            {label}
-            <FleetNumber value={dimensions?.[key]} min={1} step="1"
-              ariaLabel={`${option.name ?? option.type} ${label}`}
-              onChange={(value) => updateDimension(option, key, value)} />
-          </label>
-        ))}
-        <p className="fleet-dimension-hint">{t("setup.fleetDoorLimit")}</p>
-      </div>
-    );
-  };
-
+  const addButton = () => <Button variant="ghost" size="xs" className="fleet-add" onClick={addCustom}>{t("setup.fleetAddCustom")}</Button>;
+  const options = [
+    ...STANDARD_CONTAINER_TYPES.map((type) => fleet.find((option) => option.type === type)
+      ?? inactive.find((option) => option.type === type) ?? { type, maxCount: 1 }),
+    ...fleet.filter((option) => !isStandardContainer(option.type)),
+    ...inactive.filter((option) => !isStandardContainer(option.type) && !fleet.some((entry) => entry.type === option.type)),
+  ];
+  const names = fleet.map((option) => option.name?.trim() ?? option.type);
   return (
-    <section className="fleet-settings" aria-label={t("setup.fleetTitle")}>
-      <label className="single-container-option fleet-toggle">
-        <Switch checked={enabled} onCheckedChange={setEnabled} ariaLabel={t("setup.fleetEnabled")} />
-        <span>{t("setup.fleetEnabled")}</span>
-      </label>
-      {enabled && (
-        <div className="fleet-content">
-          <p className="fleet-hint">{t("setup.fleetHint")}</p>
-          <label className="fld fleet-total">
-            {t("setup.fleetTotal")}
-            <FleetNumber value={maxTotal ?? undefined} min={1} step="1"
-              placeholder={t("setup.fleetUnlimited")}
-              ariaLabel={t("setup.fleetTotal")}
-              onChange={(value) => setMaxTotal(value === undefined ? null : value)} />
-          </label>
-          <div className="fleet-list" aria-label={t("setup.fleetAvailable")}>
-            {presetTypes.map((type) => {
-              const option = fleet.find((entry) => entry.type === type);
-              const dimensions = option && getFleetDimensions(option) || CONTAINER_TYPES[type];
-              return (
-                <div className="fleet-item" key={type} data-active={Boolean(option)}>
-                  <label className="fleet-type">
-                    <input type="checkbox" checked={Boolean(option)}
-                      onChange={(event) => setFleet(event.target.checked
-                        ? [...fleet, { type, maxCount: 1 }]
-                        : fleet.filter((entry) => entry.type !== type))} />
-                    <span><strong>{type}</strong><small>{t("setup.fleetCapacity", {
-                      vol: ((dimensions.l * dimensions.w * dimensions.h) / 1e9).toFixed(1),
-                      load: (dimensions.maxLoad / 1000).toFixed(1),
-                    })}</small></span>
-                  </label>
-                  {option && (
-                    <div className="fleet-item-body">
-                      <div className="fleet-inline-fields">
-                        <label className="fld">{t("setup.fleetMax")}
-                          <FleetNumber value={option.maxCount} min={1} step="1" ariaLabel={`${type} ${t("setup.fleetMax")}`}
-                            onChange={(value) => updateOption(type, { maxCount: value ?? 0 })} />
-                        </label>
-                        <label className="fld">{t("setup.fleetCostShort")}
-                          <FleetNumber value={option.cost} min={0} step="any" ariaLabel={`${type} ${t("setup.fleetCost")}`}
-                            placeholder={t("setup.fleetCostPlaceholder")}
-                            onChange={(value) => updateOption(type, { cost: value })} />
-                        </label>
-                      </div>
-                      <details className="fleet-spec-details">
-                        <summary>{t("setup.fleetEditSpec")}</summary>
-                        {renderFields(option)}
-                      </details>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {fleet.filter((entry) => entry.dimensions && !presetTypes.includes(entry.type)).map((option) => (
-              <div className="fleet-item fleet-custom" key={option.type} data-active="true">
-                <div className="fleet-custom-head">
-                  <label className="fld">{t("setup.fleetName")}
-                    <input type="text" value={option.name ?? ""}
-                      onChange={(event) => updateOption(option.type, { name: event.target.value })} />
-                  </label>
-                  <button type="button" className="fleet-remove" onClick={() => setFleet(fleet.filter((entry) => entry.type !== option.type))}
-                    aria-label={`${t("setup.fleetRemove")} ${option.name ?? option.type}`}>{t("setup.fleetRemove")}</button>
-                </div>
-                <div className="fleet-inline-fields">
-                  <label className="fld">{t("setup.fleetMax")}
-                    <FleetNumber value={option.maxCount} min={1} step="1" ariaLabel={`${option.name ?? option.type} ${t("setup.fleetMax")}`}
-                      onChange={(value) => updateOption(option.type, { maxCount: value ?? 0 })} />
-                  </label>
-                  <label className="fld">{t("setup.fleetCostShort")}
-                    <FleetNumber value={option.cost} min={0} step="any" ariaLabel={`${option.name ?? option.type} ${t("setup.fleetCost")}`}
-                      placeholder={t("setup.fleetCostPlaceholder")}
-                      onChange={(value) => updateOption(option.type, { cost: value })} />
-                  </label>
-                </div>
-                {renderFields(option)}
-              </div>
-            ))}
+    <>
+      <section className="source-section">
+        <div className="source-cap">
+          <ContainerNumberField id="fleetMaxTotal" label={t("setup.fleetTotal")} value={maxTotal} placeholder={t("setup.sourceUnlimited")}
+            error={maxTotal !== null && (!Number.isSafeInteger(maxTotal) || maxTotal < 1) ? t("setup.sourceIntegerError") : undefined}
+            onChange={setMaxTotal} />
+          <div className="source-shortcuts" role="group" aria-label={t("setup.fleetTotal")}>
+            <button type="button" className="result-chip" aria-pressed={maxTotal === null} onClick={() => setMaxTotal(null)}>{t("setup.sourceUnlimited")}</button>
+            <button type="button" className="result-chip" aria-pressed={maxTotal === 1} onClick={() => setMaxTotal(1)}>{t("setup.sourceOnlyOne")}</button>
           </div>
-          <button type="button" className="fleet-add" onClick={addCustom}>{t("setup.fleetAddCustom")}</button>
-          {fleet.length === 0 ? <p className="fleet-warn">{t("setup.fleetEmpty")}</p> : null}
-          {fleet.length > 0 && !validateFleetConfig(fleet, maxTotal, gap)
-            ? <p className="fleet-warn" role="status">{t("setup.fleetInvalid")}</p> : null}
-          <p className="fleet-note">{t("setup.fleetNote")}</p>
         </div>
-      )}
-    </section>
+      </section>
+      <section className="source-section">
+        <div className="source-section-head"><h3>{t("setup.fleetAvailable")}</h3>{addButton()}</div>
+        <p className="fleet-hint">{t("setup.sourceStockHint")}</p>
+        <div className="fleet-list">
+          {options.map((option) => {
+            const standard = isStandardContainer(option.type);
+            return <FleetOptionRow key={option.type} option={option} standard={standard} checked={fleet.some((entry) => entry.type === option.type)}
+              open={expanded === option.type} duplicate={names.filter((name) => name === (option.name?.trim() ?? option.type)).length > 1}
+              onOpen={(open) => setExpanded(open ? option.type : null)} onToggle={(checked) => toggleOption(option, checked)}
+              onRemove={() => toggleOption(option, false, true)}
+              onChange={(change) => updateOptions(fleet.map((entry) => entry.type === option.type ? { ...entry, ...change } : entry))} />;
+          })}
+        </div>
+      </section>
+      {!validateFleetConfig(fleet, maxTotal, gap) && <p className="fleet-warn" role="status">{t(fleet.length ? "setup.fleetInvalid" : "setup.fleetEmpty")}</p>}
+    </>
   );
 }

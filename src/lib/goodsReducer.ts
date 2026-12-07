@@ -165,6 +165,8 @@ export function syncPalletGood(id: number, spec?: PalletSpec): void {
 /** Bt()：柜型参数变化后重算全部托货预览 */
 export function syncAllPalletGoods(): void {
   const state = useAppStore.getState();
+  // Fleet candidates resolve pallets against their own dimensions in the worker.
+  if (state.mode === "auto" && state.fleetEnabled) return;
   const ids = state.goods.filter((g) => g.isPallet).map((g) => g.id);
   if (!ids.length) return;
   const spec = currentPalletSpec();
@@ -199,9 +201,13 @@ export function scheduleFieldRecompute(id: number, field: string): void {
 /** 柜型/柜门/内尺寸变化的 350ms 触发点（旧版 Bt：全部托货预览 + Mt） */
 export function scheduleContainerSetupSync(): void {
   if (containerTimer) clearTimeout(containerTimer);
-  containerTimer = setTimeout(() => {
-    containerTimer = null;
-    syncAllPalletGoods();
-    recomputeTheoryNow();
-  }, DEBOUNCE_THEORY_MS);
+  containerTimer = setTimeout(flushContainerSetupSync, DEBOUNCE_THEORY_MS);
+}
+
+export function flushContainerSetupSync(): void {
+  if (!containerTimer) return;
+  clearTimeout(containerTimer);
+  containerTimer = null;
+  syncAllPalletGoods();
+  recomputeTheoryNow();
 }

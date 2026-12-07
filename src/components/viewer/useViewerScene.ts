@@ -29,6 +29,7 @@ export interface ViewerBuildOptions {
   activeIndex: number;
   shade: boolean;
   selection: SelectionRef | null;
+  highlightSku: number | null;
   lang: Lang;
 }
 
@@ -42,6 +43,7 @@ export interface ViewerSceneController {
   resize(): void;
   setViewPreset(preset: ViewPreset): void;
   focusItem(item: PackedItem): void;
+  focusSku(items: PackedItem[]): void;
   capture(index: number): string | null;
 }
 
@@ -585,6 +587,29 @@ class ViewerScene implements ViewerSceneController {
     this.render();
   }
 
+  focusSku(items: PackedItem[]): void {
+    const bounds = new THREE.Box3();
+    const corner = new THREE.Vector3();
+    for (const item of items) {
+      bounds.expandByPoint(corner.set(item.x, item.z, item.y));
+      bounds.expandByPoint(corner.set(item.x + item.L, item.z + item.H, item.y + item.W));
+    }
+    if (bounds.isEmpty()) return;
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const vSlope = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const halfFov = Math.atan(vSlope * Math.min(1, this.camera.aspect));
+    const distance = Math.max(sphere.radius / Math.sin(halfFov) * 1.2, offset.length() * 0.5);
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.target.copy(sphere.center);
+    this.camera.position.copy(sphere.center).add(offset.setLength(distance));
+    this.controls.update();
+    this.controls.enableDamping = true;
+    this.updateWallOpacity();
+    this.render();
+  }
+
   private frameView(): void {
     const spec = this.current?.result.containers[this.current.activeIndex]?.spec;
     if (!spec) return;
@@ -1079,7 +1104,9 @@ class ViewerScene implements ViewerSceneController {
       const item = items[index];
       const color = colorForGood(Number(item.refId ?? item.colorKey ?? 0));
       const baseColor = options.shade ? shadedColor(color, item) : color;
-      const opacity = !selectedItem || index === selectedIndex ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22;
+      const opacity = selectedItem
+        ? index === selectedIndex ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22
+        : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.36;
       const addCargoPart = (height: number, bottom: number, material: THREE.Material, part: string, radius?: number) => {
         if (!(height > 0)) return;
         const mesh = new THREE.Mesh(this.roundedBox(item.L, height, item.W, radius), materialAtOpacity(material, opacity));
@@ -1140,7 +1167,7 @@ class ViewerScene implements ViewerSceneController {
     const preset = this.viewPreset;
     const { minDistance, maxDistance } = this.controls;
     try {
-      this.build({ ...current, activeIndex: index, selection: null }, this.dark);
+      this.build({ ...current, activeIndex: index, selection: null, highlightSku: null }, this.dark);
       this.setViewPreset("iso");
       return this.renderer.domElement.toDataURL("image/png");
     } catch {
@@ -1209,6 +1236,7 @@ export interface UseViewerSceneOptions {
   activeContainer: number;
   shade: boolean;
   selection: SelectionRef | null;
+  highlightSku: number | null;
   lang: Lang;
 }
 
@@ -1224,6 +1252,7 @@ export function useViewerScene({
   activeContainer,
   shade,
   selection,
+  highlightSku,
   lang,
 }: UseViewerSceneOptions): UseViewerSceneResult {
   const controllerRef = useRef<ViewerSceneController | null>(null);
@@ -1288,8 +1317,8 @@ export function useViewerScene({
       controller.clear();
       return;
     }
-    controller.build({ result, activeIndex: activeContainer, shade, selection, lang }, darkRef.current);
-  }, [result, activeContainer, shade, selection, lang, themeTick]);
+    controller.build({ result, activeIndex: activeContainer, shade, selection, highlightSku, lang }, darkRef.current);
+  }, [result, activeContainer, shade, selection, highlightSku, lang, themeTick]);
 
   const requestResize = useCallback(() => {
     controllerRef.current?.resize();

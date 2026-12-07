@@ -38,8 +38,7 @@ export function DetailArea({ onSelectGood }: { onSelectGood: (id: number) => voi
       <div className="sec-head">
         <h2>{t("results.detailTitle")}</h2>
       </div>
-      <DetailTable
-        result={result}
+      {container?.items.length ? <DetailTable
         container={container}
         activeContainer={activeContainer}
         selection={selection}
@@ -47,7 +46,7 @@ export function DetailArea({ onSelectGood }: { onSelectGood: (id: number) => voi
         onSelectGood={selectGood}
         onLocate={locate}
         isMobile={isMobile}
-      />
+      /> : <p className="result-empty">{t("empty.noPlacement")}</p>}
     </section>
   );
 }

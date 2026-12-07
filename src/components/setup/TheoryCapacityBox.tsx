@@ -55,7 +55,7 @@ export function useTheoryCapacityState() {
 
   const compute = useCallback(() => {
     const store = useAppStore.getState();
-    if (store.mode !== "auto") return;
+    if (store.mode !== "auto" || store.fleet.length !== 1) return;
 
     const good = store.goods.find((g) => +g.l > 0 && +g.w > 0 && +g.h > 0);
     if (!good) {
@@ -85,7 +85,7 @@ export function useTheoryCapacityState() {
     }
 
     if (
-      good.isPallet &&
+      !store.fleetEnabled && good.isPallet &&
       (copy.palletResolvedLayers !== good.palletResolvedLayers || copy.perPallet !== good.perPallet)
     ) {
       withInternalWrite(() =>
