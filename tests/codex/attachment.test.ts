@@ -12,13 +12,22 @@ describe("Codex attachments", () => {
     expect(() => parseCodexChat({ clientId: "attachment-test", prompt, attachment: { ...attachment, content: attachment.content + "x" } })).toThrow("附件文件名或文本长度无效");
   });
 
-  it("reads the first workbook sheet as CSV and recognizes uppercase extensions", async () => {
+  it("reads all non-empty workbook sheets as CSV and supports uppercase, json, and tsv files", async () => {
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["Name", "L", "W", "H"], ["Box, white", 620, 410, 330]]), "Cargo");
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["Second sheet"]]), "Other");
     const bytes = XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
     const attachment = await readCodexAttachment(new File([bytes], "Cargo.XLSX"));
-    expect(attachment).toEqual({ name: "Cargo.XLSX", kind: "text", content: 'Name,L,W,H\n"Box, white",620,410,330', truncated: false });
+    expect(attachment).toEqual({
+      name: "Cargo.XLSX",
+      kind: "text",
+      content: '[Sheet: Cargo]\nName,L,W,H\n"Box, white",620,410,330\n\n[Sheet: Other]\nSecond sheet',
+      truncated: false,
+    });
+    const jsonAttachment = await readCodexAttachment(new File(['[{"name":"A","l":100,"w":100,"h":100}]'], "cargo.json"));
+    expect(jsonAttachment).toMatchObject({ name: "cargo.json", kind: "text", truncated: false });
+    const tsvAttachment = await readCodexAttachment(new File(["Name\tL\tW\tH\nBox\t500\t400\t300"], "cargo.tsv"));
+    expect(tsvAttachment).toMatchObject({ name: "cargo.tsv", kind: "text", truncated: false });
   });
 
   it("keeps complete text rows within the cap and rejects unreadable selections", async () => {

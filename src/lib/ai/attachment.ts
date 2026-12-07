@@ -1,4 +1,4 @@
-export const DOCUMENT_ACCEPT = ".txt,.csv,.md,.xlsx,.xls,.pdf";
+export const DOCUMENT_ACCEPT = ".txt,.csv,.tsv,.json,.md,.xlsx,.xls,.pdf";
 export const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp";
 const imageExtensions = [".png", ".jpg", ".jpeg", ".webp"];
 
@@ -72,6 +72,36 @@ async function loadImage(file: File): Promise<LoadedImage> {
   }
 }
 
+function compressCanvasToDataUrl(canvas: HTMLCanvasElement, source: CanvasImageSource, sourceW: number, sourceH: number): string {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("当前浏览器不支持 Canvas，无法压缩图片");
+
+  const scale = Math.min(1, MAX_SIDE_PX / Math.max(sourceW, sourceH));
+  let width = Math.max(1, Math.round(sourceW * scale));
+  let height = Math.max(1, Math.round(sourceH * scale));
+
+  for (;;) {
+    canvas.width = width;
+    canvas.height = height;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(source, 0, 0, width, height);
+
+    for (const quality of QUALITIES) {
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (dataUrl.length <= MAX_DATA_URL_BYTES) {
+        return dataUrl;
+      }
+    }
+
+    if (Math.max(width, height) <= MIN_SHRINK_SIDE_PX) {
+      throw new AttachmentError("unreadable");
+    }
+    width = Math.max(1, Math.round(width * 0.8));
+    height = Math.max(1, Math.round(height * 0.8));
+  }
+}
+
 /**
  * 压缩图片并返回 JPEG data URL（最长边 ≤2048、编码后 ≤2 MiB）。
  * 透明区域以白底填充，避免 JPEG 编码后变黑。
@@ -80,35 +110,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   const image = await loadImage(file);
   try {
     const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      throw new Error("当前浏览器不支持 Canvas，无法压缩图片");
-    }
-
-    const scale = Math.min(1, MAX_SIDE_PX / Math.max(image.width, image.height));
-    let width = Math.max(1, Math.round(image.width * scale));
-    let height = Math.max(1, Math.round(image.height * scale));
-
-    for (;;) {
-      canvas.width = width;
-      canvas.height = height;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(image.source, 0, 0, width, height);
-
-      for (const quality of QUALITIES) {
-        const dataUrl = canvas.toDataURL("image/jpeg", quality);
-        if (dataUrl.length <= MAX_DATA_URL_BYTES) {
-          return dataUrl;
-        }
-      }
-
-      if (Math.max(width, height) <= MIN_SHRINK_SIDE_PX) {
-        throw new AttachmentError("unreadable");
-      }
-      width = Math.max(1, Math.round(width * 0.8));
-      height = Math.max(1, Math.round(height * 0.8));
-    }
+    return compressCanvasToDataUrl(canvas, image.source, image.width, image.height);
   } finally {
     image.release();
   }
@@ -116,7 +118,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
 
 type PdfJs = typeof import("pdfjs-dist");
 
-async function extractPdfText(file: File) {
+async function extractPdfAttachments(file: File, name: string, maxImages: number): Promise<CodexAttachment[]> {
   // Load the UMD build as a static asset so the browser bundle excludes its Node canvas dependency.
   const scope = globalThis as typeof globalThis & { pdfjsLib?: PdfJs };
   if (!scope.pdfjsLib) {
@@ -146,39 +148,80 @@ async function extractPdfText(file: File) {
       content += "\n";
       if (content.length > MAX_TEXT_CHARS) break;
     }
-    if (!content.trim()) throw new AttachmentError("scannedPdf");
-    return { content, extraPages: document.numPages > MAX_PDF_PAGES };
+    if (content.trim()) {
+      const truncated = document.numPages > MAX_PDF_PAGES || content.length > MAX_TEXT_CHARS;
+      if (content.length > MAX_TEXT_CHARS) {
+        const endOfRow = content.lastIndexOf("\n", MAX_TEXT_CHARS);
+        content = content.slice(0, endOfRow > 0 ? endOfRow : MAX_TEXT_CHARS);
+      }
+      return [{ name, kind: "text", content, truncated }];
+    }
+    // Scanned / image-only PDF: render pages to compressed images for Codex vision.
+    if (typeof window === "undefined" || maxImages <= 0) throw new AttachmentError("scannedPdf");
+    const renderCount = Math.min(document.numPages, maxImages);
+    const rendered: CodexAttachment[] = [];
+    for (let index = 1; index <= renderCount; index++) {
+      const page = await document.getPage(index);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(2, MAX_SIDE_PX / Math.max(baseViewport.width, baseViewport.height, 1));
+      const viewport = page.getViewport({ scale });
+      const rawCanvas = window.document.createElement("canvas");
+      rawCanvas.width = Math.max(1, Math.round(viewport.width));
+      rawCanvas.height = Math.max(1, Math.round(viewport.height));
+      const rawCtx = rawCanvas.getContext("2d");
+      if (!rawCtx) throw new AttachmentError("scannedPdf");
+      rawCtx.fillStyle = "#ffffff";
+      rawCtx.fillRect(0, 0, rawCanvas.width, rawCanvas.height);
+      await page.render({ canvasContext: rawCtx, viewport }).promise;
+      const outCanvas = window.document.createElement("canvas");
+      const dataUrl = compressCanvasToDataUrl(outCanvas, rawCanvas, rawCanvas.width, rawCanvas.height);
+      const pageName = renderCount > 1 ? `${name} (p.${index})` : name;
+      rendered.push({ name: pageName, kind: "image", dataUrl, truncated: document.numPages > renderCount });
+    }
+    return rendered;
   } finally {
     await task.destroy().catch(() => {});
   }
 }
 
-export async function readCodexAttachment(file: File): Promise<CodexAttachment> {
+export async function readCodexFileAttachments(file: File, maxImages = 4): Promise<CodexAttachment[]> {
   const name = file.name.slice(0, 255);
-  const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+  const dot = file.name.lastIndexOf(".");
+  const extension = dot >= 0 ? file.name.slice(dot).toLowerCase() : "";
   const image = isCodexImage(file);
   if (!image && !DOCUMENT_ACCEPT.split(",").includes(extension)) throw new AttachmentError("unsupported");
   if (!file.size) throw new AttachmentError("empty");
   if (image) {
-    return { name, kind: "image", dataUrl: await compressImageToDataUrl(file), truncated: false };
+    return [{ name, kind: "image", dataUrl: await compressImageToDataUrl(file), truncated: false }];
+  }
+  if (extension === ".pdf") {
+    return extractPdfAttachments(file, name, maxImages);
   }
   let content: string;
-  let extraPages = false;
-  if (extension === ".pdf") {
-    ({ content, extraPages } = await extractPdfText(file));
-  } else if (extension === ".xlsx" || extension === ".xls") {
+  if (extension === ".xlsx" || extension === ".xls") {
     const XLSX = await import("xlsx");
-    const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", sheets: 0, dense: true });
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    content = sheet ? XLSX.utils.sheet_to_csv(sheet, { blankrows: false }) : "";
+    const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array", dense: true });
+    const sections = workbook.SheetNames.flatMap((sheetName) => {
+      const sheet = workbook.Sheets[sheetName];
+      const csv = sheet ? XLSX.utils.sheet_to_csv(sheet, { blankrows: false }).trim() : "";
+      return csv ? [{ sheetName, csv }] : [];
+    });
+    content = sections.length === 1
+      ? sections[0].csv
+      : sections.map(({ sheetName, csv }) => `[Sheet: ${sheetName}]\n${csv}`).join("\n\n");
   } else {
     content = await file.text();
   }
-  const truncated = extraPages || content.length > MAX_TEXT_CHARS;
+  const truncated = content.length > MAX_TEXT_CHARS;
   if (content.length > MAX_TEXT_CHARS) {
     const endOfRow = content.lastIndexOf("\n", MAX_TEXT_CHARS);
     content = content.slice(0, endOfRow > 0 ? endOfRow : MAX_TEXT_CHARS);
   }
   if (!content.trim()) throw new AttachmentError("empty");
-  return { name, kind: "text", content, truncated };
+  return [{ name, kind: "text", content, truncated }];
+}
+
+export async function readCodexAttachment(file: File): Promise<CodexAttachment> {
+  const [first] = await readCodexFileAttachments(file, 1);
+  return first;
 }

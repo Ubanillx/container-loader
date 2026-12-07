@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, Bot, ChevronDown, CircleAlert, MessageSquare, PanelRightClose, Plug, SquarePen } from "lucide-react";
+import { ArrowUpRight, ChevronDown, CircleAlert, MessageSquare, PanelRightClose, Plug, Sparkles, SquarePen } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { Splitter } from "@/components/ui/Splitter";
-import { AttachmentError, isCodexImage, readCodexAttachment } from "@/lib/ai/attachment";
+import { AttachmentError, isCodexImage, readCodexFileAttachments } from "@/lib/ai/attachment";
 import { fetchCodexStatus, interruptCodexTurn, resetCodexThread, streamCodexChat, type CodexStatus, type CodexToolStep } from "@/lib/ai/client";
 import { useT } from "@/lib/i18n/useT";
 import { clamp } from "@/lib/layoutStore";
@@ -225,8 +225,15 @@ export function AiLabPanel() {
     setReadingAttachment(true);
     try {
       const added: ChatAttachment[] = [];
-      for (const file of files) added.push({ ...await readCodexAttachment(file), bytes: file.size });
-      const replacingDocument = incomingImages < files.length;
+      let imageSlots = MAX_IMAGES - existingImages - incomingImages;
+      for (const file of files) {
+        const items = await readCodexFileAttachments(file, isCodexImage(file) ? 1 : Math.max(0, imageSlots));
+        if (!isCodexImage(file)) {
+          imageSlots -= items.filter((item) => item.kind === "image").length;
+        }
+        for (const item of items) added.push({ ...item, bytes: file.size });
+      }
+      const replacingDocument = added.some((item) => item.kind === "text");
       setAttachments((current) => [...current.filter((file) => !replacingDocument || file.kind === "image"), ...added]);
     } catch (failure) {
       setAttachmentError(t(`lab.attachment.${failure instanceof AttachmentError ? failure.reason : "unreadable"}`));
@@ -304,7 +311,7 @@ export function AiLabPanel() {
     <Dialog.Trigger asChild>
       <Button className="workspace-icon codex-trigger" variant="ghost" size="xs" title={`${t("lab.cardTitle")} · ${t(`lab.state.${state}`)}`}
         aria-label={t("lab.cardTitle")}>
-        <Bot size={17} aria-hidden="true" />
+        <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
         <span className="codex-state-dot" data-state={state} aria-hidden="true" />
       </Button>
     </Dialog.Trigger>
@@ -326,7 +333,7 @@ export function AiLabPanel() {
         <Tabs.Root id="codex-panel" className="codex-tabs" value={view} onValueChange={setView}>
           <div className="codex-head">
             <Dialog.Title className="codex-title">
-              <Bot size={15} aria-hidden="true" />
+              <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
               <span className="codex-state-dot" data-state={state} role="img" aria-label={t(`lab.state.${state}`)} title={t(`lab.state.${state}`)} />
               <span>{t("lab.cardTitle")}</span>
             </Dialog.Title>

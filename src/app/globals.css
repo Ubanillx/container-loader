@@ -1247,7 +1247,7 @@ button.result-chip:hover, .result-chip[aria-pressed="true"] { border-color: var(
 .codex-view[hidden] { display: none; }
 .codex-head { display: grid; flex: 0 0 48px; height: 48px; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 4px; padding-inline: 12px; border-bottom: 1px solid var(--border-soft); }
 .codex-title { display: flex; align-items: center; min-width: 0; gap: 6px; margin: 0; color: var(--heading); font-weight: 600; }
-.codex-title > svg { flex: none; }
+.codex-title > svg { flex: none; color: var(--accent); }
 .codex-title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .codex-trigger { position: relative; }
 .codex-state-dot { display: inline-block; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
