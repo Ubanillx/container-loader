@@ -64,16 +64,17 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 
 ### Codex 与单据附件
 
-- `GET /api/codex/status` 返回进程版本、默认模型、视觉模型、模型目录和 MCP 状态。`GET /api/codex/models` 返回 `{models}`。
-- `POST /api/codex/chat` 接收 `{clientId, threadId?, prompt, attachment?: {name, content}, images?, model?, effort?, workspace?}`，返回 SSE。事件包括 `meta`、`turn_started`、`delta`、`tool_started`、`tool_completed`、`workspace_sync`、`ui_command`、`turn_completed`、`error`。
+- `GET /api/codex/status` 返回进程版本、默认模型与档位、视觉模型、模型目录和 MCP 状态。`GET /api/codex/models` 返回 `{models}`，含各模型支持的档位和默认值。
+- `POST /api/codex/chat` 接收 `{clientId, threadId?, prompt, fileIds?, imagePreviews?, attachment?: {name, content}, images?, model?, effort?, workspace?}`，返回 SSE。事件包括 `meta`、`turn_started`、`delta`、`tool_started`、`tool_completed`、`workspace_sync`、`ui_command`、`turn_completed`、`error`。
 - `POST /api/codex/interrupt` 接收 `{threadId,turnId?}`，启动阶段支持按 `clientId` 停止。`POST /api/codex/threads` 接收 `{clientId,model?}` 并新建会话。`DELETE /api/codex/threads` 清除当前会话。
-- 抽屉每轮可添加一份附件。文本附件最多 24,000 字符，PDF 最多读取前 20 页，Excel 读取首表并转成 CSV。抽屉图片压缩后的 data URL 最多 2 MiB。聊天 API 接受最多 4 张 PNG、JPEG 或 WebP Base64 data URL，单图解码后最多 2 MiB。
+- `POST /api/codex/files` 以 `multipart/form-data` 接收 `clientId` 与原始 `file`，返回附件 ID、类型、字节数、SHA-256 和可选扫描 PDF 标记。`GET` 与 `DELETE /api/codex/files/[fileId]?clientId=…` 分别回读字节和删除附件。文件在 `UPLOAD_DIR`（默认 `data/uploads`）按工作台持久化，单文件最多 25 MiB，每个工作台保留最近 50 个文件，保存期限为 24 小时。
+- 抽屉每轮支持 2 份文档加 4 张图片，通过 `fileIds` 引用原文件。Excel 读取所有非空工作表，PDF 提取前 20 页文本，扫描 PDF 的前 4 页可附带视觉页图。视觉输入单图解码后最多 2 MiB。聊天 API 兼容原有的 `attachment` 文本字段及 `images` 数据 URL。
 - `/api/ai/chat` 和 `/api/ai/status` 已移除。Codex 和 MCP 路由接受同源浏览器或回环请求。
 
 ### MCP
 
 - `POST /api/mcp` 实现 Streamable HTTP JSON-RPC 2.0，支持协议版本 `2025-06-18` 和 `2025-03-26`。通知返回 202，`GET /api/mcp` 返回 405。
-- `tools/list` 返回 13 个工具及其 JSON Schema。货物和柜源尺寸使用 mm，重量使用 kg，摘要装载率使用 0–1。`resources/read` 可读取 `container-loader://workspace/current`。
+- `tools/list` 返回 14 个工具及其 JSON Schema。`import_cargo_document` 可通过 `fileId` 导入原始文档，`read_uploaded_file` 可通过 `offset` 和 `limit` 分段阅读提取文本。货物和柜源尺寸使用 mm，重量使用 kg，摘要装载率使用 0–1。`resources/read` 可读取 `container-loader://workspace/current`。
 - `import_cargo_document` 接收 `{clientId?, mode?, content?, spreadsheetBase64?, filename?, defaultUnit?, dryRun?}`。至少提供 `content`（最多 200,000 字符）或 `spreadsheetBase64`（解码后最多 6 MiB 的 XLSX/XLS/CSV）。同时提供时优先读取文件。`defaultUnit` 可选 `mm`、`cm`、`m`，默认 `mm`。工具最多返回 200 条货物，另提供跳过和截断行数。`dryRun: true` 返回草稿并跳过写入。默认 `mode: "replace"`，替换时清空过期装柜结果和手动记录。`mode: "append"` 追加到当前清单。成功写入会持久化到 SQLite 并推送 `workspace_sync`。无有效尺寸时返回 `applied: false`、`needsExtraction: true`，现有清单保留。
 - `/api/mcp/events?clientId=...` 使用 SSE 推送工作台快照或 UI 指令。工作台快照带单调递增的 `updatedAt`，供聊天流和工作台事件流去重。
 

@@ -1,6 +1,4 @@
-export const DOCUMENT_ACCEPT = ".txt,.csv,.tsv,.json,.md,.xlsx,.xls,.pdf";
-export const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp";
-const imageExtensions = [".png", ".jpg", ".jpeg", ".webp"];
+import { DOCUMENT_ACCEPT, uploadedFileMimeType } from "./file-types";
 
 const MAX_TEXT_CHARS = 24_000;
 const MAX_PDF_PAGES = 20;
@@ -10,7 +8,7 @@ export type CodexAttachment = { name: string; truncated: boolean } & (
 );
 
 export function isCodexImage(file: File) {
-  return imageExtensions.some((extension) => file.name.toLowerCase().endsWith(extension)) || IMAGE_ACCEPT.split(",").includes(file.type);
+  return uploadedFileMimeType(file.name)?.startsWith("image/") ?? false;
 }
 
 export class AttachmentError extends Error {
@@ -106,7 +104,7 @@ function compressCanvasToDataUrl(canvas: HTMLCanvasElement, source: CanvasImageS
  * 压缩图片并返回 JPEG data URL（最长边 ≤2048、编码后 ≤2 MiB）。
  * 透明区域以白底填充，避免 JPEG 编码后变黑。
  */
-async function compressImageToDataUrl(file: File): Promise<string> {
+export async function compressImageToDataUrl(file: File): Promise<string> {
   const image = await loadImage(file);
   try {
     const canvas = document.createElement("canvas");
@@ -118,7 +116,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
 
 type PdfJs = typeof import("pdfjs-dist");
 
-async function extractPdfAttachments(file: File, name: string, maxImages: number): Promise<CodexAttachment[]> {
+async function extractPdfAttachments(file: File, name: string, maxImages: number, renderOnly = false): Promise<CodexAttachment[]> {
   // Load the UMD build as a static asset so the browser bundle excludes its Node canvas dependency.
   const scope = globalThis as typeof globalThis & { pdfjsLib?: PdfJs };
   if (!scope.pdfjsLib) {
@@ -133,7 +131,7 @@ async function extractPdfAttachments(file: File, name: string, maxImages: number
     const document = await task.promise;
     const pages = Math.min(document.numPages, MAX_PDF_PAGES);
     let content = "";
-    for (let index = 1; index <= pages; index++) {
+    for (let index = 1; !renderOnly && index <= pages; index++) {
       const page = await document.getPage(index);
       const { items } = await page.getTextContent();
       let lastY: number | undefined;
@@ -182,6 +180,11 @@ async function extractPdfAttachments(file: File, name: string, maxImages: number
   } finally {
     await task.destroy().catch(() => {});
   }
+}
+
+export async function renderScannedPdf(file: File, maxPages: number) {
+  const pages = await extractPdfAttachments(file, file.name, maxPages, true);
+  return pages.flatMap((page) => page.kind === "image" ? [page.dataUrl] : []);
 }
 
 export async function readCodexFileAttachments(file: File, maxImages = 4): Promise<CodexAttachment[]> {

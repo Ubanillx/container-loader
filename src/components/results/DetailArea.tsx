@@ -12,6 +12,7 @@ export function DetailArea({ onSelectGood }: { onSelectGood: (id: number) => voi
   const { t } = useT();
   const result = useAppStore((s) => s.result);
   const activeContainer = useAppStore((s) => s.activeContainer);
+  const isOverview = useAppStore((s) => s.viewScope === "all" && (s.result?.containers.length ?? 0) > 1);
   const detailCollapsed = useAppStore((s) => s.detailCollapsed);
   const isMobile = useAppStore((s) => s.isMobile);
   const selection = useAppStore((s) => s.selection);
@@ -24,13 +25,13 @@ export function DetailArea({ onSelectGood }: { onSelectGood: (id: number) => voi
     if (useAppStore.getState().goods.some((good) => good.id === id)) onSelectGood(id);
   };
 
-  const locate = (itemIdx: number) => {
+  const locate = (itemIdx: number, containerIdx = activeContainer) => {
     // 旧版 gt()：qe=idx → 重绘明细/3D → 浮层；移动端先切「3D 预览」页签
-    setSelection({ containerIdx: activeContainer, itemIdx });
+    setSelection({ containerIdx, itemIdx });
     if (isMobile) {
       setMobilePanel("preview");
     }
-    requestFocus({ containerIdx: activeContainer, itemIdx });
+    requestFocus({ containerIdx, itemIdx });
   };
 
   return (
@@ -38,8 +39,10 @@ export function DetailArea({ onSelectGood }: { onSelectGood: (id: number) => voi
       <div className="sec-head">
         <h2>{t("results.detailTitle")}</h2>
       </div>
-      {container?.items.length ? <DetailTable
+      {(isOverview ? result?.containers.some(({ items }) => items.length) : container?.items.length) ? <DetailTable
         container={container}
+        containers={result?.containers}
+        overview={isOverview}
         activeContainer={activeContainer}
         selection={selection}
         collapsed={detailCollapsed}

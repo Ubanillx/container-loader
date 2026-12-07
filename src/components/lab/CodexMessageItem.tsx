@@ -92,9 +92,11 @@ export function CodexWorkingMessage({ startedAt }: { startedAt: number }) {
     return () => clearInterval(timer);
   }, [startedAt]);
   return <div className="codex-working">
-    <p className="codex-pending"><LoaderCircle size={15} aria-hidden="true" /><span role="status">{t("lab.working")}</span>
-      {seconds >= 5 && <span className="codex-muted">{t("lab.waited", { n: seconds })}</span>}
+    <p className="codex-pending">
+      <LoaderCircle className="codex-pending-icon" size={15} aria-hidden="true" />
+      <span className="codex-pending-label" role="status">{t("lab.working")}</span>
+      {seconds >= 5 && <span className="codex-pending-time">{t("lab.waited", { n: seconds })}</span>}
     </p>
-    {seconds >= 30 && <p className="codex-muted codex-step-summary">{t("lab.waitingLong")}</p>}
+    {seconds >= 30 && <p className="codex-working-note">{t("lab.waitingLong")}</p>}
   </div>;
 }

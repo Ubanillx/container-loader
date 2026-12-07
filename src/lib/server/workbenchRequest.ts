@@ -46,7 +46,7 @@ export class RequestInputError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-export async function readJson(req: Request, limit: number): Promise<unknown> {
+export async function readRequestBytes(req: Request, limit: number) {
   if (Number(req.headers.get("content-length")) > limit) throw new RequestInputError("请求体过大", 413);
   const reader = req.body?.getReader();
   if (!reader) throw new RequestInputError("请求体不能为空");
@@ -63,12 +63,18 @@ export async function readJson(req: Request, limit: number): Promise<unknown> {
       }
       chunks.push(value);
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    return Buffer.concat(chunks);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function readJson(req: Request, limit: number): Promise<unknown> {
+  try {
+    return JSON.parse((await readRequestBytes(req, limit)).toString("utf8")) as unknown;
   } catch (error) {
     if (error instanceof RequestInputError) throw error;
     throw new RequestInputError("请求格式错误：非法 JSON");
-  } finally {
-    reader.releaseLock();
   }
 }
 

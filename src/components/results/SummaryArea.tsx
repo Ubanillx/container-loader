@@ -2,6 +2,7 @@
 
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
+import { ArrowUpRight } from "lucide-react";
 import { BALANCE_LIMIT, barPercent, type deriveResultMetrics, describeCg, displayKg } from "./resultMetrics";
 
 function BalanceRow({ label, first, second, ratio }: { label: string; first: number; second: number; ratio: number }) {
@@ -35,13 +36,54 @@ function CgFootprintSvg({ x, y, warning }: { x: number; y: number; warning: bool
   );
 }
 
-export function SummaryArea({ metrics }: { metrics: ReturnType<typeof deriveResultMetrics> }) {
+export function SummaryArea({ metrics, isOverview = false, compact = false }: { metrics: ReturnType<typeof deriveResultMetrics>; isOverview?: boolean; compact?: boolean }) {
   const { t, lang } = useT();
   const result = useAppStore((s) => s.result);
   const activeContainer = useAppStore((s) => s.activeContainer);
+  const setActiveContainer = useAppStore((s) => s.setActiveContainer);
   const missing = metrics.activeMissingCount > 0;
   const stale = metrics.activeWeightOutdated;
   const active = result?.containers[activeContainer];
+  if (isOverview && result?.containers.length) {
+    const containers = result.containers;
+    const averageLoad = containers.reduce((sum, container) => sum + container.loadRate, 0) / containers.length;
+    const totalUnits = containers.reduce((sum, container) => sum + container.items.length, 0);
+    const totalBoxes = containers.reduce((sum, container) => sum + container.items.reduce((n, item) => n + item.count, 0), 0);
+    const stats = [
+      [t("results.fleetKnownWeight"), `${displayKg(metrics.knownWeight)} kg`, t("results.limitNote", { n: displayKg(metrics.maxWeight) })],
+      [t("results.fleetRemaining"), metrics.remainingWeight === null ? "—" : `${displayKg(metrics.remainingWeight)} kg`, undefined],
+      [t("results.fleetAverageLoad"), `${(averageLoad * 100).toFixed(1)}%`, undefined],
+      [t("results.fleetLoadedLabel"), totalBoxes.toLocaleString(lang), `${totalUnits.toLocaleString(lang)} ${t("results.statLoaded")}`],
+    ];
+    return <section id="summaryArea" className={`tool-card fleet-summary${compact ? " fleet-summary-compact" : ""}`}>
+      <div className="fleet-kpis">
+        {stats.slice(0, compact ? 2 : 4).map(([label, value, note]) => <div className="stat-tile" key={label}>
+          <span className="stat-label">{label}</span><strong className="stat-value">{value}</strong>{note ? <span className="stat-note">{note}</span> : null}
+        </div>)}
+      </div>
+      <div className="fleet-matrix">
+        {!compact && <>
+          <h3>{t("results.fleetPerContainer")}</h3>
+          <div className="fleet-matrix-head" aria-hidden="true">
+            <span>{t("results.detailContainer")}</span><span>{t("results.xlsSumLoadRate")}</span><span />
+            <span>{t("results.loadedQuantity")}</span><span>{t("results.knownWeight")}</span>
+            <span>{t("results.fleetBalance")}</span><span>{t("results.fleetWarningCount")}</span><span />
+          </div>
+        </>}
+        {containers.map((container, index) => <button type="button" className="fleet-matrix-row" key={index}
+          onClick={() => setActiveContainer(index)} title={t("results.fleetViewContainer")}>
+          <span>{t("results.containerNumber", { n: (index + 1).toLocaleString(lang) })} · {container.spec.name || t("viewer.hudCustom")}</span>
+          <span className="metric-track"><span className="metric-fill" style={{ width: barPercent(container.loadRate) }} /></span>
+          <strong>{(container.loadRate * 100).toFixed(1)}%</strong>
+          {!compact && <span>{container.items.reduce((sum, item) => sum + item.count, 0).toLocaleString(lang)} {t("viewer.hudBoxUnit")}</span>}
+          {!compact && <span>{displayKg(container.usedWeight)} / {displayKg(container.maxLoad ?? container.spec.maxLoad)} kg</span>}
+          {!compact && <span>{container.weightBalance ? `${(Math.max(container.weightBalance.lengthRatio, container.weightBalance.widthRatio) * 100).toFixed(1)}% · ${Math.round(container.weightBalance.cg.x - container.spec.l / 2).toLocaleString(lang)} / ${Math.round(container.weightBalance.cg.y - container.spec.w / 2).toLocaleString(lang)} mm` : "—"}</span>}
+          {!compact && <span>{container.warnings.length.toLocaleString(lang)}</span>}
+          {!compact && <ArrowUpRight size={14} aria-hidden="true" />}
+        </button>)}
+      </div>
+    </section>;
+  }
   const balance = active?.weightBalance;
   const cg = active && balance && metrics.activeWeight > 0 ? describeCg(balance, active.spec, lang) : null;
   // 柜队方案里各柜型不同，限重必须取当前柜自己的 spec，不能用结果顶层的基准柜型

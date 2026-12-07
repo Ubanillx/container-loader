@@ -6,7 +6,7 @@ import type { CodexModel, CodexStatus } from "./types";
 interface Page<T> { data: T[]; nextCursor?: string | null }
 interface McpStatus { name: string; tools?: object; runtimeStatus?: string | null; serverCapabilities?: object | null; toolsError?: string | null }
 interface AccountStatus { account: unknown; requiresOpenaiAuth: boolean }
-interface RuntimeConfig { model?: string; mcp_servers?: Record<string, unknown> }
+interface RuntimeConfig { model?: string; model_reasoning_effort?: string; mcp_servers?: Record<string, unknown> }
 
 class ProcessManager {
   private current?: { url: string; client: CodexClient; ready: Promise<CodexClient>; status?: Promise<CodexStatus>; checkedAt?: number };
@@ -49,8 +49,8 @@ class ProcessManager {
     let cursor: string | null | undefined;
     do {
       const page: Page<CodexModel> = await client.request("model/list", { cursor, includeHidden: false, limit: 100 }, 10_000);
-      for (const { id, model, displayName, isDefault, hidden, inputModalities, supportedReasoningEfforts } of page.data) {
-        if (!hidden && !models.some((entry) => entry.model === model)) models.push({ id, model, displayName, isDefault, hidden, inputModalities, supportedReasoningEfforts });
+      for (const { id, model, displayName, isDefault, hidden, inputModalities, supportedReasoningEfforts, defaultReasoningEffort } of page.data) {
+        if (!hidden && !models.some((entry) => entry.model === model)) models.push({ id, model, displayName, isDefault, hidden, inputModalities, supportedReasoningEfforts, defaultReasoningEffort });
       }
       cursor = page.nextCursor;
       if (cursor && seen.has(cursor)) break;
@@ -82,7 +82,7 @@ class ProcessManager {
   private async probe(mcpUrl: string, ready: Promise<CodexClient>, child: CodexClient): Promise<CodexStatus> {
     const base: CodexStatus = {
       runtime: "codex-app-server", connected: false, configured: false, version: null, model: null,
-      visionModel: null, models: [], mcpConnected: false, mcpToolCount: 0, mcpUrl,
+      defaultEffort: null, visionModel: null, models: [], mcpConnected: false, mcpToolCount: 0, mcpUrl,
     };
     try {
       const client = await ready;
@@ -96,13 +96,15 @@ class ProcessManager {
       const candidate = mcp.status === "fulfilled" ? mcp.value.data.find(({ name }) => name === "container_loader") : undefined;
       const mcpToolCount = Object.keys(candidate?.tools ?? {}).length;
       const mcpConnected = candidate?.runtimeStatus === "connected" || Boolean(candidate && !candidate.toolsError && mcpToolCount);
-      const configuredModel = config.status === "fulfilled" ? config.value.model : undefined;
-      const model = configuredModel || catalog.find((entry) => entry.isDefault)?.model || catalog[0]?.model || null;
+      const runtime = config.status === "fulfilled" ? config.value : undefined;
+      const model = runtime?.model || catalog.find((entry) => entry.isDefault)?.model || catalog[0]?.model || null;
+      const defaultModel = catalog.find((entry) => entry.model === model);
+      const defaultEffort = runtime?.model_reasoning_effort || defaultModel?.defaultReasoningEffort || null;
       const picture = (entry: CodexModel) => entry.inputModalities?.includes("image");
       const visionModel = (catalog.find((entry) => entry.model === model && picture(entry)) ?? catalog.find(picture))?.model ?? null;
       const authenticated = account.status !== "fulfilled" || !account.value.requiresOpenaiAuth || Boolean(account.value.account);
       return { ...base, connected: client.connected, configured: Boolean(client.connected && model && authenticated), version: client.version,
-        model, visionModel, models: catalog, mcpConnected, mcpToolCount, diagnostics: client.diagnostics,
+        model, defaultEffort, visionModel, models: catalog, mcpConnected, mcpToolCount, diagnostics: client.diagnostics,
         ...(!authenticated ? { error: "Codex 登录已失效或尚未登录" } : models.status === "rejected" ? { error: safeCodexError(models.reason) } :
           !mcpConnected ? { error: "Codex 已启动，工作台 MCP 尚未连接" } : {}) };
     } catch (error) {

@@ -35,7 +35,7 @@ npm test             # Vitest（含新旧引擎等价性）
 
 打开工作台右上角的 Codex 助手即可发送指令。自动配柜和分析使用本地装柜引擎。多柜演示会替换当前货物清单及柜源，现有方案可先通过历史功能保存。
 
-装箱单或报价单可通过输入框旁的回形针上传。支持 TXT、CSV、Markdown、首个 Excel 工作表、文字版 PDF 和 PNG/JPG/WebP。只发送附件时，Codex 会尝试导入清单，默认替换当前货物。需要追加或先查看时，可在同一条消息中说明。导入统一走 MCP 的 `import_cargo_document`。独立「AI 读单」按钮与 `/api/ai/*` 接口已移除。
+装箱单或报价单可通过输入框旁的回形针上传。每条消息最多附带 2 份文档和 4 张图片，单文件上限为 25 MiB。服务端保存原文件，支持 TXT、CSV、TSV、JSON、Markdown、整本 Excel、DOCX、PDF 和 PNG/JPG/WebP。扫描 PDF 附带前 4 页的页图，用支持图片的模型识别。只发送附件时，Codex 会尝试导入清单，默认替换当前货物。需要追加或先查看时，可在同一条消息中说明。MCP 可用 `import_cargo_document` 导入原始文件，用 `read_uploaded_file` 分段阅读提取文本。
 
 外部 MCP 客户端可连接 `http://127.0.0.1:3000/api/mcp`。使用 stdio 的客户端可将以下命令配置为 MCP 服务，工作目录设为本项目目录。
 

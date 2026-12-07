@@ -17,6 +17,7 @@ type CargoDraft = Pick<Goods, "name" | "l" | "w" | "h" | "weight"> & { qty: numb
 export interface CargoDocumentInput {
   content?: string;
   spreadsheetBase64?: string;
+  workbook?: XLSX.WorkBook;
   filename?: string;
   defaultUnit?: DimensionUnit;
 }
@@ -142,8 +143,8 @@ function* parseRows(rows: unknown[][], defaultUnit: DimensionUnit) {
   }
 }
 
-function firstSheet(workbook: XLSX.WorkBook): unknown[][] {
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+function sheetRows(workbook: XLSX.WorkBook, name = workbook.SheetNames[0]): unknown[][] {
+  const sheet = workbook.Sheets[name];
   return sheet ? XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: false }) : [];
 }
 
@@ -154,7 +155,7 @@ function spreadsheetRows(base64: string, filename?: string): unknown[][] {
   const bytes = Buffer.from(base64, "base64");
   if (bytes.toString("base64") !== base64) throw new Error("spreadsheetBase64 格式无效");
   try {
-    return firstSheet(filename?.toLowerCase().endsWith(".csv")
+    return sheetRows(filename?.toLowerCase().endsWith(".csv")
       ? XLSX.read(new TextDecoder().decode(bytes).trimEnd(), { type: "string", raw: true, dense: true })
       : XLSX.read(bytes, { type: "buffer", raw: true, sheets: 0, dense: true, nodim: true }));
   } catch {
@@ -182,18 +183,23 @@ function* parseContent(content: string, defaultUnit: DimensionUnit) {
   }
   for (const delimiter of ["\t", ","]) {
     if (!lines.some((line) => line.includes(delimiter) && tableHeader(line.split(delimiter).map((cell) => cell.replace(/^\s*"|"\s*$/g, ""))))) continue;
-    const rows = firstSheet(XLSX.read(content, { type: "string", raw: true, FS: delimiter, dense: true }));
+    const rows = sheetRows(XLSX.read(content, { type: "string", raw: true, FS: delimiter, dense: true }));
     yield* parseRows(rows, defaultUnit);
     return;
   }
   for (const line of lines.map(text).filter(Boolean)) yield fromLine(line, defaultUnit);
 }
 
-export function parseCargoDocument({ content, spreadsheetBase64, filename, defaultUnit = "mm" }: CargoDocumentInput) {
+function* parseWorkbook(workbook: XLSX.WorkBook, unit: DimensionUnit) {
+  for (const name of workbook.SheetNames) yield* parseRows(sheetRows(workbook, name), unit);
+}
+
+export function parseCargoDocument({ content, spreadsheetBase64, workbook, filename, defaultUnit = "mm" }: CargoDocumentInput) {
   const goods: CargoDraft[] = [];
   let skippedCount = 0;
   let truncatedCount = 0;
-  const rows = spreadsheetBase64 ? parseRows(spreadsheetRows(spreadsheetBase64, filename), defaultUnit) : parseContent(content ?? "", defaultUnit);
+  const rows = workbook ? parseWorkbook(workbook, defaultUnit) : spreadsheetBase64
+    ? parseRows(spreadsheetRows(spreadsheetBase64, filename), defaultUnit) : parseContent(content ?? "", defaultUnit);
   for (const row of rows) {
     if (!row || summaryRow.test(row.name) || ![row.l, row.w, row.h].every((size) => Number.isFinite(size) && size > 0) ||
       !Number.isFinite(row.weight) || row.weight < 0 || !Number.isSafeInteger(row.qty) || row.qty < 0) {

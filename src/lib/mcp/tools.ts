@@ -1,11 +1,13 @@
 import "server-only";
 
+import { FILE_ID_PATTERN } from "@/lib/ai/file-types";
 import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, requiresFleetPacking, restoreFleetConfig, validateFleetConfig } from "@/lib/fleetConfig";
 import { createGoods, HANDLING_MARK_FIELDS, normalizeHandlingMarks, toggleHandlingMark, validateGoodsListForCompute } from "@/lib/goods";
 import { runPackingJob } from "@/lib/packing/engine";
 import { buildPackingJob } from "@/lib/packing/job";
 import { deriveSkuDistribution } from "@/components/results/skuDistribution";
 import { createHistoryRecord, getHistoryRecord, listHistorySummaries } from "@/lib/server/historyDb";
+import { extractUploadedFileContent, getUploadedFile } from "@/lib/server/uploadedFiles";
 import { summarizeSnapshot } from "@/lib/workspaceSummary";
 import type { WorkspaceSnapshot } from "@/lib/persistence";
 import type { ContainerFormState, FleetConfig } from "@/lib/store";
@@ -17,6 +19,8 @@ import { array, boolean, choice, integer, nullable, number, object, str, validat
 import { publishWorkspaceCommand, readWorkspace, resolveTargetClientId, writeWorkspace } from "./workspace-bridge";
 
 const clientId = { ...str(64), pattern: "^[a-zA-Z0-9_-]{1,64}$", description: "Codex 必须传入线程指令提供的 clientId。外部工具可省略以使用最近活跃的工作台。" };
+const fileId = { ...str(36), pattern: FILE_ID_PATTERN, description: "上传成功返回的 fileId，只能访问当前工作台的附件。" };
+const MAX_READ_CHARS = 24_000;
 const dim = number(1, 1_000_000);
 const weight = number(0, 1_000_000);
 const goodFields = {
@@ -62,12 +66,15 @@ export const mcpTools = [
   tool("list_history", "列出当前工作台的 SQLite 历史方案。", object({ clientId, query: str(120), limit: integer(1, 100) }), true),
   tool("save_history", "保存当前工作台为一条历史方案。", object({ clientId, title: str(120) })),
   tool("restore_history", "按历史方案 ID 恢复整个工作台。", object({ clientId, id: str(64) }, ["id"]), false, true),
-  tool("import_cargo_document", "从装箱单或报价单导入货物。支持 JSON、CSV、TSV、Markdown、逐行文本及 Base64 工作簿。缺省替换清单，dryRun 可预览；没有有效尺寸时不写入。", {
-    ...object({ clientId, mode: { ...choice("replace", "append"), default: "replace" }, content: str(MAX_DOCUMENT_CHARS),
+  tool("import_cargo_document", "通过 fileId 直接解析并导入已上传的整本 Excel、PDF、DOCX、CSV、TSV、JSON、Markdown 或文本。缺省替换清单，dryRun 可预览；没有有效尺寸时不写入。", {
+    ...object({ clientId, fileId, mode: { ...choice("replace", "append"), default: "replace" }, content: str(MAX_DOCUMENT_CHARS),
       spreadsheetBase64: { ...str(MAX_SPREADSHEET_BASE64), description: "XLSX、XLS 或 CSV 文件的标准 Base64 编码，解码后最多 6 MiB。与 content 同时提供时优先读取文件。" },
       filename: str(255), defaultUnit: { ...choice("mm", "cm", "m"), default: "mm" }, dryRun: boolean }),
-    anyOf: [{ type: "object", required: ["content"] }, { type: "object", required: ["spreadsheetBase64"] }],
+    anyOf: [{ type: "object", required: ["fileId"] }, { type: "object", required: ["content"] }, { type: "object", required: ["spreadsheetBase64"] }],
   }, false, true),
+  tool("read_uploaded_file", "分页读取服务端附件提取的文本。offset 从 0 开始，下一页使用返回的 nextOffset。PDF 最多提取前 20 页，扫描 PDF 请查看页图。", object({
+    clientId, fileId, offset: integer(0, Number.MAX_SAFE_INTEGER), limit: integer(1, MAX_READ_CHARS),
+  }, ["fileId"]), true),
 ];
 
 function summarizeResult(result: PackingResult | null) {
@@ -131,8 +138,22 @@ function containerIndex(args: Record<string, unknown>): number | undefined {
   return args.index as number | undefined ?? (args.containerNumber === undefined ? undefined : Number(args.containerNumber) - 1);
 }
 
-function executeTool(name: string, args: Record<string, unknown>, id: string): object {
+async function executeTool(name: string, args: Record<string, unknown>, id: string): Promise<object> {
   if (name === "list_history") return { items: listHistorySummaries(id, args.query as string | undefined, args.limit as number | undefined) };
+  let cargoInput: CargoDocumentInput = args;
+  if (name === "read_uploaded_file" || (name === "import_cargo_document" && typeof args.fileId === "string")) {
+    const record = getUploadedFile(id, String(args.fileId));
+    if (!record) throw new Error("附件不存在或已过期");
+    if (record.kind === "image" && name === "import_cargo_document") throw new Error("图片没有可提取的文字，请查看原图");
+    const { text, workbook, isScannedPdf, truncated } = await extractUploadedFileContent(record, name === "read_uploaded_file");
+    if (name === "read_uploaded_file") {
+      const offset = Math.min(args.offset as number | undefined ?? 0, text.length);
+      const end = Math.min(offset + (args.limit as number | undefined ?? 12_000), text.length);
+      return { fileId: record.fileId, name: record.name, sizeBytes: record.sizeBytes, mimeType: record.mimeType,
+        totalChars: text.length, offset, nextOffset: end, hasMore: end < text.length, text: text.slice(offset, end), scannedPdf: isScannedPdf, truncated };
+    }
+    cargoInput = { content: text, workbook, defaultUnit: args.defaultUnit as CargoDocumentInput["defaultUnit"] };
+  }
   const snapshot = currentSnapshot(id);
   const save = (updated: WorkspaceSnapshot, summary: string, uiCommands: WorkbenchCommand[] = []) =>
     writeWorkspace(id, updated, { sourceTool: name, summary, uiCommands });
@@ -154,7 +175,7 @@ function executeTool(name: string, args: Record<string, unknown>, id: string): o
     case "get_workspace_state": return { clientId: id, ...workspaceState(snapshot) };
     case "set_goods": return setGoods(args.goods as GoodPatch[], args.mode as "replace" | "append");
     case "import_cargo_document": {
-      const { goods, ...stats } = parseCargoDocument(args as CargoDocumentInput);
+      const { goods, ...stats } = parseCargoDocument(cargoInput);
       if (!stats.parsedCount) return { ...stats, applied: false, needsExtraction: true,
         hint: "未能直接从格式中提取标准长宽高，请从单据中提取 name/l/w/h/weight/qty 后调用 set_goods 写入" };
       if (args.dryRun === true) return { ...stats, goods, applied: false, needsExtraction: false };
@@ -243,7 +264,7 @@ function executeTool(name: string, args: Record<string, unknown>, id: string): o
   }
 }
 
-export function callMcpTool(name: string, args: unknown, boundClientId?: string) {
+export async function callMcpTool(name: string, args: unknown, boundClientId?: string) {
   try {
     const definition = mcpTools.find((entry) => entry.name === name);
     if (!definition) throw new Error(`未知工具 ${name}`);
@@ -252,7 +273,7 @@ export function callMcpTool(name: string, args: unknown, boundClientId?: string)
     const input = args as Record<string, unknown>;
     if (boundClientId && input.clientId !== undefined && input.clientId !== boundClientId) throw new Error("工具不能访问其他工作台");
     const id = resolveTargetClientId(boundClientId ?? input.clientId as string | undefined);
-    const result = executeTool(name, input, id);
+    const result = await executeTool(name, input, id);
     return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
   } catch (error) {
     return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "工具执行失败" }] };

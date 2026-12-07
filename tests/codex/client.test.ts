@@ -19,6 +19,7 @@ rl.on('line', (line) => {
   if (msg.method === 'rpcError') emit({id:msg.id,error:{code:-32005,message:'controlled failure'}});
   if (msg.method === 'exit') process.exit(4);
   if (msg.id === 'server-1' && msg.result) emit({method:'responseAccepted',params:msg.result});
+  if (msg.method === 'env') emit({id:msg.id,result:{originator:process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE}});
   if (msg.method === 'stderr') console.error('ERROR provider query authorization=do-not-return-this');
 });
 `;
@@ -82,5 +83,18 @@ describe("Codex App Server JSONL client", () => {
     await client.initialize();
     client.notify("stderr");
     await expect.poll(() => client.diagnostics).toEqual(["身份验证日志"]);
+  });
+
+  it("pins CODEX_INTERNAL_ORIGINATOR_OVERRIDE to container_loader regardless of parent env", async () => {
+    const previous = process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
+    process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE = "T3 Code";
+    try {
+      const client = makeClient();
+      await client.initialize();
+      expect(await client.request("env")).toEqual({ originator: "container_loader" });
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
+      else process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE = previous;
+    }
   });
 });

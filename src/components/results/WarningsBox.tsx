@@ -7,7 +7,7 @@ import type { PackingResult } from "@/lib/packing/types";
 import { useT } from "@/lib/i18n/useT";
 
 /** 告警列表（原 Pe 中 #warnings 段，app.deobf.js:1904-1910） */
-export function collectWarnings(result: PackingResult | null, activeIndex: number, t: ReturnType<typeof useT>["t"]) {
+export function collectWarnings(result: PackingResult | null, activeIndex: number, t: ReturnType<typeof useT>["t"], allContainers = false) {
   if (!result) return [];
   const missingWeightWarning = "部分货物未填写单重，重量与累计承重校验不完整，请装柜前补齐实测重量";
   // Fleet results also copy each container's warnings to the result root.
@@ -16,11 +16,13 @@ export function collectWarnings(result: PackingResult | null, activeIndex: numbe
   if (result.spec?.sameSkuStackOnly) {
     warnings.push(t("results.warnSameSku"));
   }
-  const active = result.containers[activeIndex];
+  const scopedContainers = allContainers ? result.containers.map((container, index) => ({ container, index }))
+    : result.containers[activeIndex] ? [{ container: result.containers[activeIndex], index: activeIndex }] : [];
   return [
     ...warnings.map((warning) => t("results.warningFleetScope", { warning })),
-    ...(active?.warnings ?? []).filter((warning) => warning !== missingWeightWarning)
-      .map((warning) => t("results.warningContainerScope", { n: activeIndex + 1, warning })),
+    ...scopedContainers.flatMap(({ container, index }) => (container.warnings ?? [])
+      .filter((warning) => warning !== missingWeightWarning)
+      .map((warning) => t("results.warningContainerScope", { n: index + 1, warning }))),
   ];
 }
 

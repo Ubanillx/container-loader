@@ -120,6 +120,7 @@ export const dict: Record<string, DictEntry> = {
   "viewer.preset.iso": { "zh-CN": "等轴测", en: "Iso", ja: "等角" },
   "viewer.preset.side": { "zh-CN": "侧视", en: "Side", ja: "側面" },
   "viewer.preset.door": { "zh-CN": "柜门视", en: "Door", ja: "ドア側" },
+  "viewer.preset.top": { "zh-CN": "俯视", en: "Top", ja: "上面" },
   "viewer.legendSku": { "zh-CN": "SKU 分色", en: "SKU colors", ja: "SKU 別配色" },
   "viewer.pickDims": { "zh-CN": "尺寸 {dims} mm · {kind}", en: "Size {dims} mm · {kind}", ja: "寸法 {dims} mm · {kind}" },
   "viewer.pickCoords": { "zh-CN": "坐标 ({coords})", en: "Position ({coords})", ja: "座標 ({coords})" },

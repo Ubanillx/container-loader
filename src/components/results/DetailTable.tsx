@@ -14,16 +14,18 @@ export function countDetailRows(container: ContainerResult | undefined, grouped:
   return grouped ? new Set(items.map((item) => item.refId)).size : items.length;
 }
 
-function detailRows(items: PackedItem[], groupBySku: boolean, selectedIndex: number | undefined) {
-  const groups = new Map<number, { item: PackedItem; index: number; count: number; positions: number; pallets: number; weight: number }>();
-  items.forEach((item, index) => {
-    const key = groupBySku ? item.refId : index;
-    const group = groups.get(key) ?? { item, index, count: 0, positions: 0, pallets: 0, weight: 0 };
+interface DetailItem { item: PackedItem; index: number; containerIdx: number }
+
+function detailRows(items: DetailItem[], groupBySku: boolean, selection: { containerIdx: number; itemIdx: number } | null) {
+  const groups = new Map<string, { item: PackedItem; index: number; containerIdx: number; count: number; positions: number; pallets: number; weight: number }>();
+  items.forEach(({ item, index, containerIdx }) => {
+    const key = groupBySku ? `${containerIdx}:${item.refId}` : `${containerIdx}:${index}`;
+    const group = groups.get(key) ?? { item, index, containerIdx, count: 0, positions: 0, pallets: 0, weight: 0 };
     group.count += item.count;
     group.positions += 1;
     group.pallets += Number(item.isPallet);
     group.weight += item.weight;
-    if (index === selectedIndex) {
+    if (selection?.containerIdx === containerIdx && index === selection.itemIdx) {
       group.item = item;
       group.index = index;
     }
@@ -32,22 +34,26 @@ function detailRows(items: PackedItem[], groupBySku: boolean, selectedIndex: num
   return [...groups.values()];
 }
 
-export function DetailTable({ container, activeContainer, selection, collapsed, onSelectGood, onLocate, isMobile }: {
+export function DetailTable({ container, containers, overview = false, activeContainer, selection, collapsed, onSelectGood, onLocate, isMobile }: {
   container: ContainerResult | undefined;
+  containers?: ContainerResult[];
+  overview?: boolean;
   activeContainer: number;
   selection: { containerIdx: number; itemIdx: number } | null;
   collapsed: boolean;
   onSelectGood: (id: number) => void;
-  onLocate: (itemIdx: number) => void;
+  onLocate: (itemIdx: number, containerIdx?: number) => void;
   isMobile: boolean;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const goods = useAppStore((s) => s.goods);
   const selectedGoodId = useAppStore((s) => s.selectedGoodId);
   const goodsById = new Map(goods.map((good) => [good.id, good]));
-  const selectedIndex = selection?.containerIdx === activeContainer ? selection.itemIdx : undefined;
   const grouped = isMobile || collapsed;
-  const rows = detailRows(container?.items ?? [], grouped, selectedIndex);
+  const entries: DetailItem[] = overview && containers
+    ? containers.flatMap((current, containerIdx) => current.items.map((item, index) => ({ item, index, containerIdx })))
+    : (container?.items ?? []).map((item, index) => ({ item, index, containerIdx: activeContainer }));
+  const rows = detailRows(entries, grouped, selection);
   const hasGroups = rows.some(({ item }) => Boolean(item.group?.trim()));
   const showCoords = !grouped;
   const groupFormat = (value: number) => Math.round(value).toLocaleString();
@@ -57,6 +63,7 @@ export function DetailTable({ container, activeContainer, selection, collapsed, 
       <table id="detailTable" data-coords={showCoords} data-groups={hasGroups}>
         <colgroup>
           <col />
+          {overview && <col className="detail-col-container" />}
           <col className="detail-col-spec" />
           {showCoords && <col className="detail-col-position" />}
           <col className="detail-col-quantity" />
@@ -68,6 +75,7 @@ export function DetailTable({ container, activeContainer, selection, collapsed, 
         <thead className="detail-thead">
           <tr>
             <th scope="col">{t("results.colName")}</th>
+            {overview && <th scope="col" className="detail-col-container">{t("results.detailContainer")}</th>}
             <th scope="col" className="detail-spec">{t("results.unitDimensions")}</th>
             {showCoords && <th scope="col" className="detail-position">{t("results.colPosition")}</th>}
             <th scope="col" className="detail-quantity">{t("results.loadedQuantity")}</th>
@@ -78,7 +86,7 @@ export function DetailTable({ container, activeContainer, selection, collapsed, 
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ item, index, count, positions, pallets, weight }) => {
+          {rows.map(({ item, index, containerIdx, count, positions, pallets, weight }) => {
             const good = goodsById.get(item.refId);
             const name = grouped ? good?.name ?? item.name : item.name;
             const dims = (good && grouped ? [good.l, good.w, good.h] : [item.L, item.W, item.H]).map(groupFormat).join(" × ");
@@ -88,11 +96,11 @@ export function DetailTable({ container, activeContainer, selection, collapsed, 
             const validationClass = missingWeight || weightChanged ? "validation-pending" : "validation-ok";
             const weightLabel = missingWeight ? t("results.weightMissingRow") : weightChanged ? t("results.weightRecalculate") : t("results.weightVerified", { kg: displayKg(weight) });
             const form = pallets ? t("results.palletCount", { n: pallets.toLocaleString() }) : t("results.looseCargo");
-            const selected = selectedIndex === index;
+            const selected = selection?.containerIdx === containerIdx && selection.itemIdx === index;
             const active = selectedGoodId === item.refId;
-            const locate = () => { onSelectGood(item.refId); onLocate(index); };
+            const locate = () => { onSelectGood(item.refId); onLocate(index, containerIdx); };
             return (
-              <tr key={index} className={`detail-row${selected ? " row-selected" : active ? " row-active" : ""}`} data-idx={index} data-detail-sku={item.refId}
+              <tr key={`${containerIdx}:${index}`} className={`detail-row${selected ? " row-selected" : active ? " row-active" : ""}`} data-idx={index} data-detail-sku={item.refId}
                 onClick={() => onSelectGood(item.refId)} onDoubleClick={isMobile ? undefined : locate}>
                 <td className="cell-name">
                   <button type="button" className="detail-good" title={name}>
@@ -100,6 +108,9 @@ export function DetailTable({ container, activeContainer, selection, collapsed, 
                     <span>{name}</span>
                   </button>
                 </td>
+                {overview && <td className="detail-col-container"><button type="button" className="result-chip" onClick={(event) => { event.stopPropagation(); useAppStore.getState().setActiveContainer(containerIdx); }}>
+                  {t("results.containerNumber", { n: (containerIdx + 1).toLocaleString(lang) })}
+                </button></td>}
                 <td className="detail-spec" title={`${positions > 1 ? t("results.representativePosition") + " " : ""}${coordinates}`}>
                   <span>{dims}<span className="mobile-dimension-unit"> mm <span className={`load-tag${pallets ? " load-tag-pallet" : ""}`}>{form}</span></span></span>
                 </td>

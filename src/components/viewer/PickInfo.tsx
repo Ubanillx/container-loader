@@ -1,6 +1,6 @@
 "use client";
 
-import { RotateCw, Trash2, X } from "lucide-react";
+import { ArrowUpRight, RotateCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
@@ -18,18 +18,21 @@ export function PickInfo({
   result,
   activeContainer,
   selection,
+  isOverview = false,
 }: {
   result: PackingResult;
   activeContainer: number;
   selection: SelectionRef | null;
+  isOverview?: boolean;
 }) {
   const { t } = useT();
   const setSelection = useAppStore((s) => s.setSelection);
   const setResult = useAppStore((s) => s.setResult);
   const goods = useAppStore((s) => s.goods);
   const computing = useAppStore((s) => s.computing);
+  const setActiveContainer = useAppStore((s) => s.setActiveContainer);
 
-  if (!selection || selection.containerIdx !== activeContainer) return null;
+  if (!selection || (!isOverview && selection.containerIdx !== activeContainer)) return null;
   const container = result.containers[selection.containerIdx];
   const item = container?.items[selection.itemIdx];
   if (!container || !item) return null;
@@ -105,6 +108,7 @@ export function PickInfo({
 
   return (
     <div id="pickInfo" className="info-pop">
+      {isOverview && <div className="pick-scope">{t("results.pickScope", { n: selection.containerIdx + 1, type: container.spec.name || t("viewer.hudCustom") })}</div>}
       <b>{item.name}</b>
       <br />
       {t("viewer.pickDims", {
@@ -118,6 +122,9 @@ export function PickInfo({
       {t("viewer.pickCount", { n: item.count.toLocaleString(), group: item.group || "—" })}
       {palletBlock}
       <div className="pop-btns mt-2">
+        {isOverview && <Button size="xs" variant="ghost" onClick={() => setActiveContainer(selection.containerIdx)}>
+          <ArrowUpRight size={12} aria-hidden="true" />{t("results.fleetViewContainer")}
+        </Button>}
         {item.allowRotate === false ? null : (
           <Button id="popRotate" size="xs" variant="ghost" onClick={handleRotate}>
             <RotateCw strokeWidth={1.75} size={12} aria-hidden="true" /> {t("viewer.pickRotate")}

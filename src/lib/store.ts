@@ -83,6 +83,7 @@ interface AppState {
   calcState: string;
   progress: { phase: string; completed: number; total: number } | null;
   activeContainer: number;
+  viewScope: "single" | "all";
   detailCollapsed: boolean;
   shade: boolean;
   hudCollapsed: boolean;
@@ -114,6 +115,7 @@ interface AppState {
   setCalcState: (text: string) => void;
   setProgress: (progress: AppState["progress"]) => void;
   setActiveContainer: (idx: number) => void;
+  setViewScope: (scope: "single" | "all") => void;
   setDetailCollapsed: (collapsed: boolean) => void;
   setShade: (shade: boolean) => void;
   setHudCollapsed: (collapsed: boolean) => void;
@@ -153,6 +155,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   calcState: "",
   progress: null,
   activeContainer: 0,
+  viewScope: "single",
   detailCollapsed: false,
   shade: true,
   hudCollapsed: false,
@@ -205,15 +208,29 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setManual: (manual) =>
     set((s) => ({ manual, manualSeq: Math.max(s.manualSeq, ...manual.map((m) => m.key), 0) })),
   setManualErrorKeys: (keys) => set({ manualErrorKeys: keys }),
-  setResult: (result) => set({ result }),
+  setResult: (result) => set((s) => ({
+    result,
+    ...(!result || result.containers.length <= 1 ? { viewScope: "single" as const } : {}),
+    ...(result && !result.containers[s.activeContainer] ? { activeContainer: 0 } : {}),
+  })),
   setLastAuto: (result) => set({ lastAuto: result }),
   setPlanIdx: (idx) => set({ planIdx: idx }),
   setComputing: (computing, calcState) =>
     set((s) => ({ computing, calcState: calcState ?? s.calcState })),
   setCalcState: (text) => set({ calcState: text }),
   setProgress: (progress) => set({ progress }),
-  setActiveContainer: (idx) => set((s) => idx === s.activeContainer || !s.result?.containers[idx] ? s : {
-    activeContainer: idx, selection: null, focus: null, skuFocus: null,
+  setActiveContainer: (idx) => set((s) => (idx === s.activeContainer && s.viewScope === "single") || !s.result?.containers[idx] ? s : {
+    activeContainer: idx, viewScope: "single", selection: null, focus: null, skuFocus: null,
+  }),
+  setViewScope: (scope) => set((s) => {
+    const nextScope = scope === "all" && (s.result?.containers.length ?? 0) <= 1 ? "single" : scope;
+    if (nextScope === s.viewScope) return s;
+    return {
+      viewScope: nextScope,
+      selection: nextScope === "single" && s.selection?.containerIdx !== s.activeContainer ? null : s.selection,
+      focus: null,
+      skuFocus: null,
+    };
   }),
   setDetailCollapsed: (collapsed) => set({ detailCollapsed: collapsed }),
   setShade: (shade) => set({ shade }),
@@ -232,7 +249,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   requestFocus: (sel) => set((s) => ({ focus: { ...sel, seq: (s.focus?.seq ?? 0) + 1 }, skuFocus: null })),
   clearFocus: () => set({ focus: null }),
   focusSkuInContainer: (idx, goodId) => set((s) => !s.result?.containers[idx] ? s : ({
-    activeContainer: idx, selectedGoodId: goodId, selection: null, focus: null, skuFocus: { containerIdx: idx, goodId },
+    activeContainer: idx, viewScope: "single", selectedGoodId: goodId, selection: null, focus: null, skuFocus: { containerIdx: idx, goodId },
   })),
   clearSkuFocus: () => set({ skuFocus: null }),
   resetAfterResult: (result) =>
@@ -240,6 +257,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
       result,
       resultSourceSignature: result ? containerSourceSignature(s) : null,
       activeContainer: 0,
+      viewScope: "single",
       selection: null,
       focus: null,
       skuFocus: null,

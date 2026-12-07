@@ -31,16 +31,18 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
   const result = useAppStore((s) => s.result);
   const goods = useAppStore((s) => s.goods);
   const activeContainer = useAppStore((s) => s.activeContainer);
+  const isOverview = useAppStore((s) => s.viewScope === "all" && (s.result?.containers.length ?? 0) > 1);
   const detailCollapsed = useAppStore((s) => s.detailCollapsed);
   const metrics = deriveResultMetrics(result, goods, activeContainer);
-  const warnings = collectWarnings(result, activeContainer, t);
+  const warnings = collectWarnings(result, activeContainer, t, isOverview);
   const weightIssue = metrics.resultWeightOutdated ? t("results.weightRecalculate") : metrics.missingCount > 0
     ? t("results.missingWeightStatus", { n: metrics.missingCount.toLocaleString(lang) }) : null;
   const weightNotice = weightIssue ? t("results.warningFleetScope", { warning: weightIssue }) : null;
   const active = result?.containers[activeContainer];
   const counts = {
     summary: 0,
-    detail: countDetailRows(active, detailCollapsed || isMobile),
+    detail: isOverview ? (result?.containers.reduce((sum, container) => sum + countDetailRows(container, detailCollapsed || isMobile), 0) ?? 0)
+      : countDetailRows(active, detailCollapsed || isMobile),
     unplaced: distribution.unplacedCount,
     warnings: warnings.length + Number(Boolean(weightNotice)),
     strategy: result?.orderComparison?.length || result?._plans?.length || 0,
@@ -54,9 +56,9 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
         <Collapsible.Content id="rightCol" className="evidence-content" data-overview={Boolean(active && tab === "detail")} forceMount hidden={collapsed && !isMobile}
           role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-result" : undefined}>
           {result && (tab !== "summary" || active) ? null : <p className="empty-result">{t("empty.title")}</p>}
-          {active && tab === "detail" && <SummaryArea metrics={metrics} />}
+          {active && tab === "detail" && <SummaryArea metrics={metrics} isOverview={isOverview} compact />}
           <Tabs.Content className="dock-pane dock-pane-summary" value="summary" forceMount>
-            {active && tab === "summary" ? <SummaryArea metrics={metrics} /> : null}
+            {active && tab === "summary" ? <SummaryArea metrics={metrics} isOverview={isOverview} /> : null}
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-detail" value="detail" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.detailTitle") : undefined}>

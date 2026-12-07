@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { useT } from "@/lib/i18n/useT";
 import type { DockTab } from "@/lib/layoutStore";
 import { useAppStore } from "@/lib/store";
+import { displayKg, percent } from "./resultMetrics";
 import { describeCg, type deriveResultMetrics } from "./resultMetrics";
 
 export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metrics, onToggle, onToggleMax }: {
@@ -21,6 +22,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
   const { t, lang } = useT();
   const result = useAppStore((s) => s.result);
   const activeContainer = useAppStore((s) => s.activeContainer);
+  const isOverview = useAppStore((s) => s.viewScope === "all" && (s.result?.containers.length ?? 0) > 1);
   const detailCollapsed = useAppStore((s) => s.detailCollapsed);
   const setDetailCollapsed = useAppStore((s) => s.setDetailCollapsed);
   const active = result?.containers[activeContainer];
@@ -35,7 +37,11 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
   const ToggleIcon = collapsed ? PanelBottomOpen : PanelBottomClose;
   const MaxIcon = maximized ? Minimize2 : Maximize2;
   const tabLabels = { summary: "results.xlsSheetSummary", detail: "results.tabDetail", unplaced: "results.tabUnplaced", warnings: "results.tabWarnings", strategy: "results.tabStrategy" } as const;
-  const scope = active ? `${t("results.containerNumber", { n: (activeContainer + 1).toLocaleString(lang) })} · ${active.spec.name || t("viewer.hudCustom")}` : null;
+  const scope = isOverview && result ? t("results.scopeAllCount", { n: result.containers.length.toLocaleString(lang) })
+    : active ? `${t("results.containerNumber", { n: (activeContainer + 1).toLocaleString(lang) })} · ${active.spec.name || t("viewer.hudCustom")}` : null;
+  const averageLoad = result?.containers.length ? result.containers.reduce((sum, container) => sum + container.loadRate, 0) / result.containers.length : 0;
+  const totalWeight = result?.containers.reduce((sum, container) => sum + container.usedWeight, 0) ?? 0;
+  const maxWeight = result?.containers.reduce((sum, container) => sum + (container.maxLoad ?? container.spec.maxLoad), 0) ?? 0;
 
   return (
     <div className="dock-head" onClick={(event) => {
@@ -55,11 +61,16 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
         })}
       </Tabs.List>
       <div className="dock-summary-bar" hidden={!collapsed}>
-        <span className={note ? "stat-warning" : undefined}>{note && <TriangleAlert size={12} aria-hidden="true" />}{t("results.barCg", { text: cgText })}</span>
-        <span>{t("results.barBalance", { a: total ? innerPercent : "—", b: total ? 100 - innerPercent : "—" })}</span>
+        {isOverview ? <>
+          <span>{t("results.fleetAverageLoad")} {percent(averageLoad)}</span>
+          <span>{t("results.fleetKnownWeight")} {displayKg(totalWeight)} / {displayKg(maxWeight)} kg</span>
+        </> : <>
+          <span className={note ? "stat-warning" : undefined}>{note && <TriangleAlert size={12} aria-hidden="true" />}{t("results.barCg", { text: cgText })}</span>
+          <span>{t("results.barBalance", { a: total ? innerPercent : "—", b: total ? 100 - innerPercent : "—" })}</span>
+        </>}
         <span className={counts.warnings ? "stat-warning" : undefined}>{counts.warnings > 0 && <TriangleAlert size={12} aria-hidden="true" />}{t("results.tabWarnings", { n: counts.warnings.toLocaleString(lang) })}</span>
         <span>{t("results.barRows", { n: counts.detail.toLocaleString(lang) })}</span>
-        <span className={metrics.activeMissingCount ? "stat-warning" : undefined}>{t("results.barMissingWeight", { n: metrics.activeMissingCount.toLocaleString(lang) })}</span>
+        <span className={metrics.activeMissingCount ? "stat-warning" : undefined}>{t("results.barMissingWeight", { n: (isOverview ? metrics.missingCount : metrics.activeMissingCount).toLocaleString(lang) })}</span>
       </div>
       <div className="dock-tools" data-tab={tab}>
         <Button id="btnDetailToggle" type="button" size="xs" variant="ghost" aria-expanded={!detailCollapsed}

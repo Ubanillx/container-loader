@@ -10,7 +10,7 @@ export function rpcError(id: string | number | null, code: number, message: stri
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
-export function handleMcpMessage(message: unknown, boundClientId?: string) {
+export async function handleMcpMessage(message: unknown, boundClientId?: string) {
   if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string" ||
     (message.id !== undefined && typeof message.id !== "string" && typeof message.id !== "number")) {
     return rpcError(null, -32600, "Invalid Request");
@@ -31,7 +31,7 @@ export function handleMcpMessage(message: unknown, boundClientId?: string) {
     case "tools/list": return result({ tools: mcpTools });
     case "tools/call":
       return typeof params.name === "string" && (params.arguments === undefined || isRecord(params.arguments))
-        ? result(callMcpTool(params.name, params.arguments ?? {}, boundClientId)) : rpcError(id, -32602, "Invalid tool params");
+        ? result(await callMcpTool(params.name, params.arguments ?? {}, boundClientId)) : rpcError(id, -32602, "Invalid tool params");
     case "resources/list": return result({ resources: [resource] });
     case "resources/templates/list": return result({ resourceTemplates: [] });
     case "resources/read": {

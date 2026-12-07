@@ -8,6 +8,7 @@ import { GET, POST } from "@/app/api/mcp/route";
 import { GET as eventsRoute } from "@/app/api/mcp/events/route";
 import { codexMcpScope } from "@/lib/mcp/scope";
 import { closeHistoryDb, getWorkspaceSession, saveWorkspaceSession } from "@/lib/server/historyDb";
+import { saveUploadedFile } from "@/lib/server/uploadedFiles";
 import { readWorkspace, subscribeWorkspaceEvents, writeWorkspace } from "@/lib/mcp/workspace-bridge";
 import type { WorkspaceEvent } from "@/lib/mcp/events";
 
@@ -26,7 +27,10 @@ async function tool(name: string, args: object = {}, headers?: Record<string, st
   return (await response.json()).result;
 }
 
-beforeAll(() => vi.stubEnv("HISTORY_DB_PATH", path.join(directory, "test.db")));
+beforeAll(() => {
+  vi.stubEnv("HISTORY_DB_PATH", path.join(directory, "test.db"));
+  vi.stubEnv("UPLOAD_DIR", path.join(directory, "uploads"));
+});
 afterAll(() => {
   closeHistoryDb();
   vi.unstubAllEnvs();
@@ -42,14 +46,47 @@ describe("Container Loader Streamable HTTP MCP", () => {
     const notice = new NextRequest(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
     expect((await POST(notice)).status).toBe(202);
     const { result } = await (await call("tools/list")).json();
-    expect(result.tools).toHaveLength(13);
+    expect(result.tools).toHaveLength(14);
     expect(result.tools).toContainEqual(expect.objectContaining({ name: "import_cargo_document",
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } }));
+    expect(result.tools).toContainEqual(expect.objectContaining({ name: "read_uploaded_file",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
     expect(result.tools.every((entry: { inputSchema: { additionalProperties: boolean } }) => entry.inputSchema.additionalProperties === false)).toBe(true);
     expect(await (await call("ping")).json()).toMatchObject({ result: {} });
     expect(await (await call("resources/list")).json()).toMatchObject({ result: { resources: [{ uri: "container-loader://workspace/current" }] } });
     expect(await (await call("resources/templates/list")).json()).toMatchObject({ result: { resourceTemplates: [] } });
     expect(GET().status).toBe(405);
+  });
+
+  it("reads original uploaded workbook and text files and imports cargo across all sheets", async () => {
+    const clientId = "uploaded-mcp-cargo";
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["Name", "Length (cm)", "Width (cm)", "Height (cm)", "Qty"], ["First crate", 60, 40, 30, 2]]), "First");
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([["Name", "Dimensions", "Weight", "Qty"], ["Last crate", "700 x 500 x 350 mm", "9 kg", 3]]), "Second");
+    const excel = saveUploadedFile(clientId, { name: "cargo.xlsx", mimeType: "", bytes: XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer });
+    const source = `\uFEFFText crate 800 x 400 x 350 mm 6 kg 4 pcs\n${"padding ".repeat(4000)}`;
+    const text = saveUploadedFile(clientId, { name: "cargo.txt", mimeType: "text/plain", bytes: Buffer.from(source) });
+    const scope = { "x-container-loader-scope": codexMcpScope(clientId) };
+    expect(await tool("read_uploaded_file", { clientId: "other-workspace", fileId: excel.fileId }, scope)).toMatchObject({ isError: true });
+    expect(await tool("import_cargo_document", { clientId: "other-workspace", fileId: excel.fileId })).toMatchObject({ isError: true });
+    expect(await tool("read_uploaded_file", { fileId: excel.fileId }, scope)).toMatchObject({ structuredContent: {
+      name: "cargo.xlsx", sizeBytes: excel.sizeBytes, mimeType: excel.mimeType, text: expect.stringContaining("Last crate"), hasMore: false,
+    } });
+    const first = await tool("read_uploaded_file", { fileId: text.fileId, limit: 24_000 }, scope);
+    expect(first.structuredContent).toMatchObject({ name: "cargo.txt", totalChars: source.length - 1, hasMore: true, nextOffset: 24_000 });
+    const last = await tool("read_uploaded_file", { fileId: text.fileId, offset: first.structuredContent.nextOffset }, scope);
+    expect(last.structuredContent.hasMore).toBe(false);
+    expect(first.structuredContent.text + last.structuredContent.text).toBe(source.slice(1));
+    expect(readWorkspace(clientId)).toBeNull();
+
+    expect(await tool("import_cargo_document", { fileId: excel.fileId, dryRun: true }, scope)).toMatchObject({ structuredContent: { applied: false, parsedCount: 2 } });
+    expect(await tool("import_cargo_document", { fileId: excel.fileId }, scope)).toMatchObject({ structuredContent: { applied: true, parsedCount: 2, goodsCount: 2 } });
+    expect(await tool("import_cargo_document", { fileId: text.fileId, mode: "append" }, scope)).toMatchObject({ structuredContent: { applied: true, parsedCount: 1, goodsCount: 3 } });
+    expect(readWorkspace(clientId)?.goods).toMatchObject([
+      { name: "First crate", l: 600, w: 400, h: 300, qty: 2 },
+      { name: "Last crate", l: 700, w: 500, h: 350, weight: 9, qty: 3 },
+      { name: "Text crate", l: 800, w: 400, h: 350, weight: 6, qty: 4 },
+    ]);
   });
 
   it("rejects stale or forged scope, cross-origin, and malformed tool inputs", async () => {

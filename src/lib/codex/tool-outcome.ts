@@ -40,6 +40,7 @@ export function describeToolOutcome(tool: string, result: unknown): CodexToolSte
       if (result.applied === true) return countOutcome("imported", result.parsedCount);
       if (result.applied === false) return countOutcome("previewed", result.parsedCount);
       return;
+    case "read_uploaded_file": return countOutcome("readUploadedFile", typeof result.text === "string" ? result.text.length : undefined);
     case "configure_fleet": return countOutcome("fleet", Array.isArray(result.fleet) ? result.fleet.length : undefined);
     case "select_container": return countOutcome("container", result.containerNumber);
     case "list_history": return countOutcome("history", Array.isArray(result.items) ? result.items.length : undefined);

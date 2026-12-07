@@ -56,6 +56,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
   const isMobile = useAppStore((s) => s.isMobile);
   const activeContainer = useAppStore((s) => s.activeContainer);
   const containerCount = useAppStore((s) => s.result?.containers.length ?? 0);
+  const isOverview = useAppStore((s) => s.viewScope === "all" && (s.result?.containers.length ?? 0) > 1);
   const hasResult = useAppStore((s) => Boolean(s.result));
   const [filter, setFilter] = useState<"all" | "current">("all");
   const listRatio = useLayoutStore((s) => s.listRatio);
@@ -97,7 +98,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
 
   const activeGood = goods.find((good) => good.id === selectedGoodId) ?? goods[0];
   const activeId = activeGood?.id;
-  const currentOnly = containerCount > 1 && filter === "current";
+  const currentOnly = !isOverview && containerCount > 1 && filter === "current";
   const visibleGoods = currentOnly ? goods.filter((good) => distribution.get(good.id)?.containers.has(activeContainer)) : goods;
 
   useEffect(() => {
@@ -135,7 +136,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
         </div>
 
         <GoodsToolbar />
-        {containerCount > 1 && <SegmentedControl value={filter} onValueChange={setFilter} listClassName="sku-filter"
+        {containerCount > 1 && !isOverview && <SegmentedControl value={filter} onValueChange={setFilter} listClassName="sku-filter"
           ariaLabel={t("goods.filterContainer")} items={[{ value: "all", label: t("goods.filterAll") }, { value: "current", label: t("goods.filterCurrent") }]} />}
       </div>
 
@@ -149,12 +150,13 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
               const chipLabel = (index: number, count: number) => t("goods.containerChip", {
                 n: (index + 1).toLocaleString(lang), count: count.toLocaleString(lang),
               });
-              const quantity = countHere && sku && containerCount > 1
+              const quantity = !isOverview && countHere && sku && containerCount > 1
                 ? t("goods.currentVsTotal", { current: countHere.toLocaleString(lang), total: (sku.loaded + sku.unplaced).toLocaleString(lang) })
+                : isOverview && sku ? t("goods.boxCount", { n: (sku.loaded + sku.unplaced).toLocaleString(lang) })
                 : good.qty ? t("goods.boxCount", { n: good.qty.toLocaleString(lang) }) : t("common.auto");
               return (
                 <div className="sku-entry" data-good-row={good.id} data-selected={good.id === activeId}
-                  data-outside={containerCount > 1 && !countHere} key={good.id}>
+                  data-outside={!isOverview && containerCount > 1 && !countHere} key={good.id}>
                   <button type="button" className="sku-row" aria-pressed={good.id === activeId} onClick={() => setSelectedGoodId(good.id)}>
                     <span className="sku-color" style={{ backgroundColor: colorForGood(good.id) }} aria-hidden="true" />
                     <span className="sku-row-body">
@@ -175,7 +177,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
                     </span>
                   </button>
                   {hasResult && (positions.length > 0 || Boolean(sku?.unplaced)) && <div className="sku-distribution">
-                    {positions.slice(0, 2).map(([index, count]) => <button type="button" key={index} className="result-chip" aria-pressed={index === activeContainer}
+                    {positions.slice(0, 2).map(([index, count]) => <button type="button" key={index} className="result-chip" aria-pressed={!isOverview && index === activeContainer}
                       onClick={(event) => { event.stopPropagation(); onShowContainer(good.id, index); }}>{chipLabel(index, count)}</button>)}
                     {positions.length > 2 && <Popover.Root>
                       <Popover.Trigger asChild><button type="button" className="result-chip" aria-label={t("goods.distributionLabel", { name: good.name })}
@@ -184,7 +186,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
                         aria-label={t("goods.distributionLabel", { name: good.name })}>
                         <div className="result-picker-list">
                           {positions.map(([index, count]) => <Popover.Close asChild key={index}>
-                            <button type="button" className="result-picker-option" aria-current={index === activeContainer || undefined}
+                            <button type="button" className="result-picker-option" aria-current={!isOverview && index === activeContainer || undefined}
                               onClick={(event) => { event.stopPropagation(); onShowContainer(good.id, index); }}>{chipLabel(index, count)}</button>
                           </Popover.Close>)}
                         </div>

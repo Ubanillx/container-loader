@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   try {
     // A 6 MiB workbook uses 8 MiB in Base64 before JSON framing or accompanying text.
     const body = await readJson(req, 10 * 1024 * 1024);
-    const reply = handleMcpMessage(body, scope ?? undefined);
+    const reply = await handleMcpMessage(body, scope ?? undefined);
     return reply ? Response.json(reply) : new Response(null, { status: 202 });
   } catch (error) {
     const status = error instanceof RequestInputError ? error.status : 500;

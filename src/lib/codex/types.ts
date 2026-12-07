@@ -14,6 +14,7 @@ export interface CodexModel {
   hidden: boolean;
   inputModalities?: string[];
   supportedReasoningEfforts?: Array<{ reasoningEffort: string }>;
+  defaultReasoningEffort?: string | null;
 }
 export interface CodexStatus {
   runtime: "codex-app-server";
@@ -21,6 +22,7 @@ export interface CodexStatus {
   configured: boolean;
   version: string | null;
   model: string | null;
+  defaultEffort?: string | null;
   visionModel: string | null;
   models: CodexModel[];
   mcpConnected: boolean;
@@ -32,6 +34,31 @@ export interface CodexStatus {
 }
 export type TurnStatus = "completed" | "interrupted" | "failed" | "inProgress";
 export interface CodexThread { id: string; model: string }
+export interface CodexThreadSummary {
+  id: string;
+  name: string | null;
+  preview: string;
+  model: string | null;
+  reasoningEffort: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+export interface CodexHistoryAttachment {
+  kind: "file" | "image";
+  name: string;
+  fileId?: string;
+  sizeBytes?: number;
+  url?: string;
+}
+export interface CodexHistoryTurn {
+  id: string;
+  prompt: string;
+  startedAt: number;
+  attachments: CodexHistoryAttachment[];
+  items: ({ kind: "reply"; id: string; text: string } | { kind: "tool"; id: string; step: CodexToolStep })[];
+  status: TurnStatus;
+  failed?: string;
+}
 export interface CodexTurn {
   id: string;
   status: TurnStatus;

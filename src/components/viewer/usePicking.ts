@@ -17,17 +17,18 @@ export interface UsePickingOptions {
   controllerRef: RefObject<ViewerSceneController | null>;
   activeContainer: number;
   setSelection: (selection: SelectionRef | null) => void;
+  onPickContainer?: (containerIdx: number) => void;
 }
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
-function pickBoxIndex(
+function pickObject(
   controller: ViewerSceneController,
   canvas: HTMLCanvasElement,
   clientX: number,
   clientY: number
-): number | null {
+): { boxIdx?: number; containerIdx?: number; part?: string } | null {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
   pointer.set(
@@ -37,8 +38,8 @@ function pickBoxIndex(
   raycaster.setFromCamera(pointer, controller.camera);
   const hits = raycaster.intersectObjects(controller.scene.children, true);
   for (const hit of hits) {
-    const boxIdx = hit.object.userData?.boxIdx;
-    if (boxIdx !== undefined) return boxIdx as number;
+    const { boxIdx, containerIdx, part } = hit.object.userData ?? {};
+    if (boxIdx !== undefined || part === "containerBadge") return { boxIdx, containerIdx, part };
   }
   return null;
 }
@@ -48,6 +49,7 @@ export function usePicking({
   controllerRef,
   activeContainer,
   setSelection,
+  onPickContainer,
 }: UsePickingOptions): void {
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -65,11 +67,13 @@ export function usePicking({
       if (Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) > 10) return;
       const controller = controllerRef.current;
       if (!controller) return;
-      const index = pickBoxIndex(controller, canvas, event.clientX, event.clientY);
-      if (index === null) {
+      const hit = pickObject(controller, canvas, event.clientX, event.clientY);
+      if (hit?.part === "containerBadge" && hit.containerIdx !== undefined) {
+        onPickContainer?.(hit.containerIdx);
+      } else if (hit?.boxIdx === undefined) {
         setSelection(null);
       } else {
-        setSelection({ containerIdx: activeContainer, itemIdx: index });
+        setSelection({ containerIdx: hit.containerIdx ?? activeContainer, itemIdx: hit.boxIdx });
       }
     };
 
@@ -80,8 +84,8 @@ export function usePicking({
       const now = performance.now();
       if (now - lastHover < 50) return;
       lastHover = now;
-      const index = pickBoxIndex(controller, canvas, event.clientX, event.clientY);
-      canvas.style.cursor = index === null ? "" : "pointer";
+      const hit = pickObject(controller, canvas, event.clientX, event.clientY);
+      canvas.style.cursor = hit ? "pointer" : "";
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -93,5 +97,5 @@ export function usePicking({
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.style.cursor = "";
     };
-  }, [canvasRef, controllerRef, activeContainer, setSelection]);
+  }, [canvasRef, controllerRef, activeContainer, setSelection, onPickContainer]);
 }

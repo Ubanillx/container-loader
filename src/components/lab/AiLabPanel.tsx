@@ -1,19 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, ChevronDown, CircleAlert, MessageSquare, PanelRightClose, Plug, Sparkles, SquarePen } from "lucide-react";
+import { ArrowUpRight, ChevronDown, CircleAlert, History, MessageSquare, PanelRightClose, Plug, SquarePen } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { Splitter } from "@/components/ui/Splitter";
-import { AttachmentError, isCodexImage, readCodexFileAttachments } from "@/lib/ai/attachment";
-import { fetchCodexStatus, interruptCodexTurn, resetCodexThread, streamCodexChat, type CodexStatus, type CodexToolStep } from "@/lib/ai/client";
+import { compressImageToDataUrl, isCodexImage, renderScannedPdf } from "@/lib/ai/attachment";
+import { CodexHttpError, deleteCodexFile, deleteCodexThreads, fetchCodexStatus, fetchCodexThreads, interruptCodexTurn, openCodexThread, resetCodexThread, streamCodexChat, uploadCodexFile, type CodexStatus, type CodexThreadSummary, type CodexToolStep } from "@/lib/ai/client";
+import { MAX_DOCUMENTS, MAX_IMAGES, MAX_SCAN_PAGES, MAX_UPLOAD_BYTES, MAX_VISION_BYTES, uploadedFileMimeType } from "@/lib/ai/file-types";
+import { modelReasoning } from "@/lib/ai/reasoning";
+import { dict as labLabels } from "@/lib/i18n/modules/lab";
 import { useT } from "@/lib/i18n/useT";
 import { clamp } from "@/lib/layoutStore";
 import { acceptWorkspaceEvent } from "@/lib/mcp/useMcpWorkbenchSync";
 import { buildWorkspaceSnapshot, getClientId } from "@/lib/persistence";
 import { useAppStore } from "@/lib/store";
-import { CodexAttachmentPreview, CodexComposer, efforts, type AttachmentPreview, type ChatAttachment, type Effort } from "./CodexComposer";
+import { CodexAttachmentPreview, CodexComposer, type AttachmentPreview, type ChatAttachment } from "./CodexComposer";
 import { CodexConnection } from "./CodexConnection";
+import { CodexIcon } from "./CodexIcon";
+import { CodexHistoryView } from "./CodexHistoryView";
 import { CodexMessageText, CodexToolRow, CodexWorkingMessage } from "./CodexMessageItem";
 import { codexDemoPrompt } from "./codexDemo";
 
@@ -33,7 +38,6 @@ const EFFORT_KEY = "cl-codex-effort";
 const MIN_WIDTH = 360;
 const MAX_WIDTH = 640;
 const DEFAULT_WIDTH = 420;
-const MAX_IMAGES = 4;
 
 function readPreference(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -41,6 +45,10 @@ function readPreference(key: string) {
 
 function savePreference(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* The current choice still applies. */ }
+}
+
+function forgetPreference(key: string) {
+  try { localStorage.removeItem(key); } catch { /* The current session remains usable. */ }
 }
 
 const quickActions = ["calculate", "explain", "optimize", "demo"] as const;
@@ -60,9 +68,10 @@ export function AiLabPanel() {
   const [statusFailed, setStatusFailed] = useState(false);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [model, setModel] = useState("");
-  const [effort, setEffort] = useState<Effort>("low");
+  const [effortPreference, setEffortPreference] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<AttachmentPreview[]>([]);
   const [readingAttachment, setReadingAttachment] = useState(false);
   const [attachmentError, setAttachmentError] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -70,6 +79,12 @@ export function AiLabPanel() {
   const [stopping, setStopping] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState("");
+  const [threads, setThreads] = useState<CodexThreadSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [currentThreadId, setCurrentThreadId] = useState<string>();
+  const historyRequest = useRef(0);
+  const restoreAttempted = useRef(false);
   const turnCounter = useRef(0);
   const stream = useRef<AbortController | null>(null);
   const stopRequested = useRef(false);
@@ -83,6 +98,72 @@ export function AiLabPanel() {
   const scrollTop = useRef(0);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const selectedModel = model && (!status?.models.length || status.models.some((entry) => entry.model === model)) ? model : status?.model ?? "";
+  const { effort, efforts } = modelReasoning(status, selectedModel, effortPreference);
+
+  const rememberThread = useCallback((threadId?: string) => {
+    ids.current = { threadId };
+    setCurrentThreadId(threadId);
+    const key = `cl-codex-thread:${getClientId()}`;
+    if (threadId) savePreference(key, threadId);
+    else forgetPreference(key);
+  }, []);
+
+  const refreshHistory = useCallback(async (clearError = true) => {
+    const request = ++historyRequest.current;
+    setHistoryLoading(true);
+    try {
+      const result = await fetchCodexThreads();
+      if (request !== historyRequest.current) return;
+      setThreads(result);
+      if (clearError) setHistoryError("");
+    } catch (failure) {
+      if (request === historyRequest.current) setHistoryError(failure instanceof Error ? failure.message : "");
+    } finally {
+      if (request === historyRequest.current) setHistoryLoading(false);
+    }
+  }, []);
+
+  const resumeThread = useCallback(async (threadId: string, silent = false) => {
+    if (stream.current || resettingRef.current || readingRef.current) return;
+    resettingRef.current = true;
+    setResetting(true);
+    try {
+      const result = await openCodexThread(getClientId(), threadId, selectedModel || undefined);
+      rememberThread(result.thread.id);
+      setTurns(result.turns.map((turn) => ({
+        id: ++turnCounter.current, prompt: turn.prompt, startedAt: turn.startedAt * 1000,
+        attachments: turn.attachments.map((file) => ({ name: file.name, kind: file.kind, bytes: file.sizeBytes, dataUrl: file.url })),
+        items: turn.items, failed: turn.failed, interrupted: turn.status === "interrupted",
+      })));
+      setHistoryError("");
+      setError("");
+      if (!silent) setView("chat");
+      stickToBottom.current = true;
+      scrollTop.current = 0;
+      requestAnimationFrame(() => {
+        if (log.current) log.current.scrollTop = log.current.scrollHeight;
+        if (!silent) textarea.current?.focus();
+      });
+    } catch (failure) {
+      if (silent) {
+        if (failure instanceof CodexHttpError && (failure.status === 404 || failure.status === 400)) rememberThread();
+      } else setHistoryError(failure instanceof Error ? failure.message : t("lab.requestFailed"));
+    } finally {
+      resettingRef.current = false;
+      setResetting(false);
+    }
+  }, [rememberThread, selectedModel, t]);
+
+  useEffect(() => {
+    if (open && status?.connected) void refreshHistory();
+  }, [open, view, status?.connected, refreshHistory]);
+
+  useEffect(() => {
+    if (!open || !status?.connected || restoreAttempted.current || turns.length || ids.current.threadId) return;
+    restoreAttempted.current = true;
+    const threadId = readPreference(`cl-codex-thread:${getClientId()}`);
+    if (threadId) void resumeThread(threadId, true);
+  }, [open, status?.connected, turns.length, resumeThread]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -107,6 +188,10 @@ export function AiLabPanel() {
     resizeTarget.current.style.setProperty("--codex-w", `${width}px`);
   }, [open, width]);
 
+  useLayoutEffect(() => {
+    if (open && view === "chat" && stickToBottom.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [open, view, turns.length]);
+
   const observeLog = useCallback((content: HTMLDivElement | null) => {
     const node = content?.parentElement;
     if (!content || !node) return;
@@ -128,9 +213,7 @@ export function AiLabPanel() {
       const parsedWidth = storedWidth === null ? DEFAULT_WIDTH : Number(storedWidth);
       setWidth(Number.isFinite(parsedWidth) ? clamp(parsedWidth, MIN_WIDTH, MAX_WIDTH) : DEFAULT_WIDTH);
       setModel(readPreference(MODEL_KEY) ?? "");
-      const preference = readPreference(EFFORT_KEY);
-      const storedEffort = efforts.find((value) => value === preference);
-      setEffort(storedEffort ?? "low");
+      setEffortPreference(readPreference(EFFORT_KEY));
     }
     setOpen(next);
   }
@@ -165,15 +248,18 @@ export function AiLabPanel() {
     setBusy(true);
     ids.current.turnId = undefined;
     try {
-      const document = attached.find((file) => file.kind === "text");
-      const images = attached.flatMap((file) => file.kind === "image" ? [file.dataUrl] : []);
+      const images = attached.flatMap((file) => file.scanPages ?? []);
+      const imagePreviews = Object.fromEntries(attached.flatMap((file) =>
+        file.kind === "image" && file.bytes > MAX_VISION_BYTES && file.dataUrl ? [[file.fileId, file.dataUrl]] : []));
       await streamCodexChat({ clientId: getClientId(), threadId: ids.current.threadId, prompt: message.trim(),
         model: selectedModel || undefined, effort, workspace: buildWorkspaceSnapshot(),
-        ...(document ? { attachment: { name: document.name, content: document.content } } : {}),
+        ...(attached.length ? { fileIds: attached.map((file) => file.fileId) } : {}),
+        ...(Object.keys(imagePreviews).length ? { imagePreviews } : {}),
         ...(images.length ? { images } : {}),
       }, (event) => {
         switch (event.type) {
           case "meta":
+            rememberThread(event.threadId);
             ids.current = { threadId: event.threadId, turnId: event.turnId };
             break;
           case "delta": updateTurn(id, (turn) => {
@@ -209,34 +295,72 @@ export function AiLabPanel() {
       ids.current.turnId = undefined;
       setBusy(false);
       setStopping(false);
+      void refreshHistory();
     }
   }
 
   async function addFiles(files: File[]) {
     if (!files.length || stream.current || resettingRef.current || readingRef.current) return;
+    if (files.some((file) => !uploadedFileMimeType(file.name))) return setAttachmentError(t("lab.attachment.unsupported"));
+    if (files.some((file) => !file.size)) return setAttachmentError(t("lab.attachment.empty"));
+    if (files.some((file) => file.size > MAX_UPLOAD_BYTES)) return setAttachmentError(t("lab.attachment.size"));
     const incomingImages = files.filter(isCodexImage).length;
     const existingImages = attachments.filter((file) => file.kind === "image").length;
-    if (existingImages + incomingImages > MAX_IMAGES || files.length - incomingImages > 1) {
+    const existingDocuments = attachments.length - existingImages;
+    if (existingImages + incomingImages > MAX_IMAGES || existingDocuments + files.length - incomingImages > MAX_DOCUMENTS) {
       setAttachmentError(t("lab.attachment.limit"));
       return;
     }
     readingRef.current = true;
     setAttachmentError("");
     setReadingAttachment(true);
+    const clientId = getClientId();
+    const pending = files.map((file): AttachmentPreview => ({ name: file.name, bytes: file.size, kind: isCodexImage(file) ? "image" : "file" }));
+    setPendingAttachments(pending);
+    let failed = false;
     try {
-      const added: ChatAttachment[] = [];
-      let imageSlots = MAX_IMAGES - existingImages - incomingImages;
-      for (const file of files) {
-        const items = await readCodexFileAttachments(file, isCodexImage(file) ? 1 : Math.max(0, imageSlots));
-        if (!isCodexImage(file)) {
-          imageSlots -= items.filter((item) => item.kind === "image").length;
+      for (const [index, file] of files.entries()) {
+        try {
+          const uploaded = await uploadCodexFile(clientId, file);
+          const attachment: ChatAttachment = { fileId: uploaded.fileId, name: uploaded.name, bytes: uploaded.sizeBytes, kind: uploaded.kind };
+          try {
+            if (uploaded.kind === "image") attachment.dataUrl = await compressImageToDataUrl(file);
+            if (uploaded.scannedPdf) attachment.scanPages = await renderScannedPdf(file, MAX_SCAN_PAGES);
+          } catch (failure) {
+            if (uploaded.kind === "image" && uploaded.sizeBytes <= MAX_VISION_BYTES) {
+              attachment.dataUrl = `/api/codex/files/${uploaded.fileId}?${new URLSearchParams({ clientId })}`;
+            } else if (uploaded.scannedPdf) {
+              failed = true;
+            } else {
+              await deleteCodexFile(clientId, uploaded.fileId).catch(() => {});
+              throw failure;
+            }
+          }
+          setAttachments((current) => [...current, attachment]);
+        } catch {
+          failed = true;
+        } finally {
+          setPendingAttachments(pending.slice(index + 1));
         }
-        for (const item of items) added.push({ ...item, bytes: file.size });
       }
-      const replacingDocument = added.some((item) => item.kind === "text");
-      setAttachments((current) => [...current.filter((file) => !replacingDocument || file.kind === "image"), ...added]);
-    } catch (failure) {
-      setAttachmentError(t(`lab.attachment.${failure instanceof AttachmentError ? failure.reason : "unreadable"}`));
+    } finally {
+      readingRef.current = false;
+      setReadingAttachment(false);
+      if (failed) setAttachmentError(t("lab.attachment.unreadable"));
+    }
+  }
+
+  async function removeFile(index: number) {
+    const file = attachments[index];
+    if (!file || readingRef.current || stream.current || resettingRef.current) return;
+    readingRef.current = true;
+    setReadingAttachment(true);
+    setAttachmentError("");
+    try {
+      await deleteCodexFile(getClientId(), file.fileId);
+      setAttachments((current) => current.filter((item) => item.fileId !== file.fileId));
+    } catch {
+      setAttachmentError(t("lab.attachment.removeFailed"));
     } finally {
       readingRef.current = false;
       setReadingAttachment(false);
@@ -246,7 +370,7 @@ export function AiLabPanel() {
   function submit() {
     if ((!prompt.trim() && !attachments.length) || stream.current || resettingRef.current || readingRef.current) return;
     const modalities = status?.models.find((entry) => entry.model === selectedModel)?.inputModalities;
-    if (attachments.some((file) => file.kind === "image") && modalities && !modalities.includes("image")) {
+    if (attachments.some((file) => file.kind === "image" || file.scanPages?.length) && modalities && !modalities.includes("image")) {
       setAttachmentError(t("lab.attachment.visionRequired"));
       return;
     }
@@ -284,21 +408,56 @@ export function AiLabPanel() {
     setResetting(true);
     setError("");
     try {
-      const next = await resetCodexThread(getClientId(), selectedModel || undefined);
-      ids.current = { threadId: next.threadId };
+      const clientId = getClientId();
+      await resetCodexThread(clientId, selectedModel || undefined);
+      const cleanup = await Promise.allSettled(attachments.map((file) => deleteCodexFile(clientId, file.fileId)));
+      rememberThread();
+      restoreAttempted.current = true;
       setTurns([]);
       setPrompt("");
       setAttachments([]);
-      setAttachmentError("");
+      setAttachmentError(cleanup.some((result) => result.status === "rejected") ? t("lab.attachment.removeFailed") : "");
       setView("chat");
       stickToBottom.current = true;
       scrollTop.current = 0;
       requestAnimationFrame(() => textarea.current?.focus());
+      void refreshHistory();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("lab.requestFailed"));
     } finally {
       resettingRef.current = false;
       setResetting(false);
+    }
+  }
+
+  function discardDeletedThreads(deleted: string[]) {
+    setThreads((current) => current.filter(({ id }) => !deleted.includes(id)));
+    if (ids.current.threadId && deleted.includes(ids.current.threadId)) {
+      rememberThread();
+      setTurns([]);
+      setView("chat");
+      setError("");
+      stickToBottom.current = true;
+      scrollTop.current = 0;
+      requestAnimationFrame(() => textarea.current?.focus());
+    }
+  }
+
+  async function removeThreads(threadIds: string[]) {
+    if (stream.current || resettingRef.current || readingRef.current) return;
+    resettingRef.current = true;
+    setResetting(true);
+    setHistoryError("");
+    try {
+      const deleted = await deleteCodexThreads(getClientId(), threadIds);
+      discardDeletedThreads(deleted);
+    } catch (failure) {
+      if (failure instanceof CodexHttpError) discardDeletedThreads(failure.deleted);
+      setHistoryError(failure instanceof Error ? failure.message : t("lab.requestFailed"));
+    } finally {
+      resettingRef.current = false;
+      setResetting(false);
+      void refreshHistory(false);
     }
   }
 
@@ -311,7 +470,7 @@ export function AiLabPanel() {
     <Dialog.Trigger asChild>
       <Button className="workspace-icon codex-trigger" variant="ghost" size="xs" title={`${t("lab.cardTitle")} · ${t(`lab.state.${state}`)}`}
         aria-label={t("lab.cardTitle")}>
-        <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+        <CodexIcon size={16} />
         <span className="codex-state-dot" data-state={state} aria-hidden="true" />
       </Button>
     </Dialog.Trigger>
@@ -333,13 +492,16 @@ export function AiLabPanel() {
         <Tabs.Root id="codex-panel" className="codex-tabs" value={view} onValueChange={setView}>
           <div className="codex-head">
             <Dialog.Title className="codex-title">
-              <Sparkles size={15} strokeWidth={1.85} aria-hidden="true" />
+              <CodexIcon size={15} />
               <span className="codex-state-dot" data-state={state} role="img" aria-label={t(`lab.state.${state}`)} title={t(`lab.state.${state}`)} />
               <span>{t("lab.cardTitle")}</span>
             </Dialog.Title>
             <Tabs.List className="codex-tab-list" aria-label={t("lab.views")}>
               <Tabs.Trigger value="chat" asChild><Button variant="ghost" className="codex-tab" aria-label={t("lab.chatTab")} title={t("lab.chatTab")}>
                 <MessageSquare size={16} aria-hidden="true" />
+              </Button></Tabs.Trigger>
+              <Tabs.Trigger value="history" asChild><Button variant="ghost" className="codex-tab" aria-label={t("lab.historyTab")} title={t("lab.historyTab")}>
+                <History size={16} aria-hidden="true" />
               </Button></Tabs.Trigger>
               <Tabs.Trigger value="connection" asChild><Button variant="ghost" className="codex-tab" aria-label={t("lab.connectionTab")} title={t("lab.connectionTab")}>
                 <Plug size={16} aria-hidden="true" />
@@ -355,6 +517,11 @@ export function AiLabPanel() {
               </Button></Dialog.Close>
             </div>
           </div>
+          <Tabs.Content className="codex-view" value="history">
+            <CodexHistoryView threads={threads} activeThreadId={currentThreadId} loading={historyLoading} busy={busy || resetting || readingAttachment}
+              connected={Boolean(status?.connected)} error={historyError} onRefresh={() => void refreshHistory()} onNewThread={() => void newThread()}
+              onOpenThread={(id) => void resumeThread(id)} onDeleteThreads={(threadIds) => void removeThreads(threadIds)} />
+          </Tabs.Content>
           <Tabs.Content className="codex-view" value="connection">
             <CodexConnection status={status} failed={statusFailed} />
             {error && <p className="codex-view-error codex-error" role="alert"><CircleAlert size={15} aria-hidden="true" />{error}</p>}
@@ -411,17 +578,15 @@ export function AiLabPanel() {
                   setShowScrollButton(false);
                 }}><ChevronDown size={16} aria-hidden="true" /></Button>}
             </div>
-            <CodexComposer textarea={textarea} prompt={prompt} setPrompt={setPrompt} attachments={attachments}
-              addFiles={(files) => void addFiles(files)} removeFile={(index) => {
-                setAttachments((current) => current.filter((_, position) => position !== index));
-                setAttachmentError("");
-              }} reading={readingAttachment} error={attachmentError || error || status?.error || (statusFailed ? t("lab.statusFailed") : "")}
+            <CodexComposer textarea={textarea} prompt={prompt} setPrompt={setPrompt} attachments={attachments} pending={pendingAttachments}
+              addFiles={(files) => void addFiles(files)} removeFile={(index) => void removeFile(index)}
+              reading={readingAttachment} error={attachmentError || error || status?.error || (statusFailed ? t("lab.statusFailed") : "")}
               busy={busy} stopping={stopping} resetting={resetting} model={selectedModel} models={options} setModel={(value) => {
                 setModel(value);
                 savePreference(MODEL_KEY, value);
                 setAttachmentError("");
-              }} effort={effort} setEffort={(value) => {
-                setEffort(value);
+              }} effort={effort} efforts={efforts.map((value) => ({ value, label: labLabels[`lab.effort.${value}`]?.[lang] ?? value }))} setEffort={(value) => {
+                setEffortPreference(value);
                 savePreference(EFFORT_KEY, value);
               }} submit={submit} stop={() => void stop()} />
           </Tabs.Content>
