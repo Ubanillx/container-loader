@@ -41,9 +41,10 @@ export function UnplacedList({ skus, target, onEditGood }: {
             <span className="sku-dot" style={{ backgroundColor: colorForGood(id) }} aria-hidden="true" />
             <strong>{name}</strong><span className="result-chip result-chip-danger">{t("goods.unplacedChip", { n: sku.unplaced.toLocaleString(lang) })}</span>
           </div>
-          <ul className="unplaced-reasons">{[...sku.reasons].map(([reason, count]) => <li key={reason}>
-            {sku.reasons.size > 1 && <span>{t("goods.boxCount", { n: count.toLocaleString(lang) })} · </span>}
-            {reason || t("results.unplacedNoReason")}
+          <ul className="unplaced-reasons">{sku.reasonDetails.map((detail) => <li key={`${detail.code}:${detail.reason}`}>
+            <span className={`unplaced-code-tag is-${detail.code}`}>{t(`results.unplacedCode.${detail.code}`)}</span>
+            {sku.reasonDetails.length > 1 && <span className="unplaced-reason-count">{t("goods.boxCount", { n: detail.count.toLocaleString(lang) })} · </span>}
+            <span>{detail.reason || t("results.unplacedNoReason")}</span>
           </li>)}</ul>
           {good && <Button size="xs" variant="ghost" onClick={() => onEditGood(id)} aria-label={t("results.editSkuName", { name })}>{t("results.editSku")}</Button>}
         </li>;

@@ -259,4 +259,11 @@ export const dict: Record<string, DictEntry> = {
   },
   "results.xlsStatusNormal": { "zh-CN": "正常", en: "Normal", ja: "正常" },
   "results.xlsStatusReview": { "zh-CN": "需复核", en: "Review", ja: "要確認" },
+  "results.unplacedCode.exceeds_dimensions": { "zh-CN": "超柜体尺寸", en: "Oversized", ja: "寸法超過" },
+  "results.unplacedCode.exceeds_door": { "zh-CN": "超柜门尺寸", en: "Door limit", ja: "ドア超過" },
+  "results.unplacedCode.exceeds_weight": { "zh-CN": "超单柜限重", en: "Overweight", ja: "重量超過" },
+  "results.unplacedCode.fleet_limit": { "zh-CN": "柜数上限", en: "Container limit", ja: "本数上限" },
+  "results.unplacedCode.pallet_invalid": { "zh-CN": "托盘规格无效", en: "Invalid pallet", ja: "パレット無効" },
+  "results.unplacedCode.timeout": { "zh-CN": "计算超时", en: "Timed out", ja: "時間上限" },
+  "results.unplacedCode.no_space": { "zh-CN": "空间/约束不足", en: "No fit", ja: "配置不可" },
 };

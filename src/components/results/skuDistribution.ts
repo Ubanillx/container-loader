@@ -1,4 +1,11 @@
-import type { PackingResult } from "@/lib/packing/types";
+import type { PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
+import { classifyUnplacedReason } from "@/lib/packing/unplacedReason";
+
+export interface UnplacedReasonEntry {
+  code: UnplacedReasonCode;
+  reason: string;
+  count: number;
+}
 
 export interface SkuDistribution {
   containers: Map<number, number>;
@@ -6,14 +13,16 @@ export interface SkuDistribution {
   unplaced: number;
   name: string;
   reasons: Map<string, number>;
+  reasonDetails: UnplacedReasonEntry[];
 }
 
 export function deriveSkuDistribution(result: PackingResult | null) {
   const skus = new Map<number, SkuDistribution>();
+  const detailMaps = new Map<number, Map<string, UnplacedReasonEntry>>();
   const entry = (id: number, name: string) => {
     let sku = skus.get(id);
     if (!sku) {
-      sku = { containers: new Map(), loaded: 0, unplaced: 0, name, reasons: new Map() };
+      sku = { containers: new Map(), loaded: 0, unplaced: 0, name, reasons: new Map(), reasonDetails: [] };
       skus.set(id, sku);
     }
     return sku;
@@ -29,9 +38,27 @@ export function deriveSkuDistribution(result: PackingResult | null) {
   for (const item of result?.unplaced ?? []) {
     const sku = entry(item.refId, item.name);
     const count = Number(item.count) || 1;
+    const code = classifyUnplacedReason(item);
+    const reason = item.reason || "";
     sku.unplaced += count;
     unplacedCount += count;
-    sku.reasons.set(item.reason, (sku.reasons.get(item.reason) ?? 0) + count);
+    sku.reasons.set(reason, (sku.reasons.get(reason) ?? 0) + count);
+    let dMap = detailMaps.get(item.refId);
+    if (!dMap) {
+      dMap = new Map();
+      detailMaps.set(item.refId, dMap);
+    }
+    const key = `${code}|${reason}`;
+    const existing = dMap.get(key);
+    if (existing) {
+      existing.count += count;
+    } else {
+      dMap.set(key, { code, reason, count });
+    }
+  }
+  for (const [id, dMap] of detailMaps) {
+    const sku = skus.get(id);
+    if (sku) sku.reasonDetails = [...dMap.values()];
   }
   return { skus, unplacedCount };
 }

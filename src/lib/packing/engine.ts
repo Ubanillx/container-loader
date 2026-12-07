@@ -22,6 +22,7 @@ import type {
   UnplacedItem,
 } from "./types";
 import { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
+import { diagnoseFleetUnplaced } from "./unplacedReason";
 import {
   SpatialHash,
   type SupportLink,
@@ -1615,21 +1616,60 @@ export function packFleet(job: PackingJob): PackingResult {
     const leftovers = fixed.flatMap((good, i) => winner.remaining[i] ? [{ ...good, qty: winner.remaining[i] }] : []);
     const unplaced: UnplacedItem[] = leftovers.flatMap((good) => {
       const items = buildItems([{ ...good }], job.spec);
-      return items.length
-        ? items.map((item) => ({ ...item, reason: "未找到可用货柜或装载位置" }))
-        : [{
-          refId: good.id,
-          name: good.name,
-          count: toCount(good.qty),
-          weight: toGrams(good.weight) * toCount(good.qty),
-          reason: "未找到可用货柜或装载位置",
-        }];
+      if (items.length) {
+        const diag = diagnoseFleetUnplaced({
+          item: items[0],
+          good,
+          options,
+          counts: winner.counts,
+          fleetMaxTotal: job.fleetMaxTotal,
+          gap: job.gap,
+          exhausted,
+          lang: job.lang,
+        });
+        return items.map((item) => ({ ...item, reason: diag.reason, reasonCode: diag.reasonCode }));
+      }
+      const diag = diagnoseFleetUnplaced({
+        item: null,
+        good,
+        options,
+        counts: winner.counts,
+        fleetMaxTotal: job.fleetMaxTotal,
+        gap: job.gap,
+        exhausted,
+        lang: job.lang,
+      });
+      return [{
+        refId: good.id,
+        name: good.name,
+        count: toCount(good.qty),
+        weight: toGrams(good.weight) * toCount(good.qty),
+        reason: diag.reason,
+        reasonCode: diag.reasonCode,
+      }];
     });
     if (auto.length && !winner.autoQty) {
-      const item = buildItems([{ ...auto[0], qty: 1 }], job.spec)[0];
+      const item = buildItems([{ ...auto[0], qty: 1 }], job.spec)[0] ?? null;
+      const diag = diagnoseFleetUnplaced({
+        item,
+        good: auto[0],
+        options,
+        counts: winner.counts,
+        fleetMaxTotal: job.fleetMaxTotal,
+        gap: job.gap,
+        exhausted,
+        lang: job.lang,
+      });
       unplaced.push(item
-        ? { ...item, reason: "未找到可用货柜或装载位置" }
-        : { refId: auto[0].id, name: auto[0].name, count: 1, weight: toGrams(auto[0].weight), reason: "未找到可用货柜或装载位置" });
+        ? { ...item, reason: diag.reason, reasonCode: diag.reasonCode }
+        : {
+          refId: auto[0].id,
+          name: auto[0].name,
+          count: 1,
+          weight: toGrams(auto[0].weight),
+          reason: diag.reason,
+          reasonCode: diag.reasonCode,
+        });
     }
     const warnings = [...winner.warnings];
     if (unplaced.length) {

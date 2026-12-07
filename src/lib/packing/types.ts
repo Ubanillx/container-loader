@@ -205,6 +205,15 @@ export interface ContainerResult {
   [key: string]: unknown;
 }
 
+export type UnplacedReasonCode =
+  | "exceeds_dimensions"
+  | "exceeds_door"
+  | "exceeds_weight"
+  | "fleet_limit"
+  | "pallet_invalid"
+  | "timeout"
+  | "no_space";
+
 /** 未装载项：聚合 item + 原因（可能包含被手动删除的已装项，带 x/y/z） */
 export interface UnplacedItem extends Partial<PackedItem> {
   name: string;
@@ -213,6 +222,7 @@ export interface UnplacedItem extends Partial<PackedItem> {
   weight: number;
   count: number;
   reason: string;
+  reasonCode?: UnplacedReasonCode;
 }
 
 export interface OrderComparisonRow {

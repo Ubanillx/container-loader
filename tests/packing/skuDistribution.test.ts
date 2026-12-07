@@ -30,6 +30,10 @@ describe("SKU distribution and focus", () => {
     expect(skus.get(4)).toEqual({
       name: "Shared name", containers: new Map([[0, 5], [1, 1]]), loaded: 6, unplaced: 4,
       reasons: new Map([["no location", 3], ["removed", 1]]),
+      reasonDetails: [
+        { code: "no_space", reason: "no location", count: 3 },
+        { code: "no_space", reason: "removed", count: 1 },
+      ],
     });
     expect(skus.get(5)?.containers).toEqual(new Map([[1, 1]]));
   });
