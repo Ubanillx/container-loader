@@ -1,279 +1,247 @@
 "use client";
 
-import { Calculator, MessageSquare, Clock, Sparkles, CircleAlert } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Bot, CircleAlert, LoaderCircle, MessageSquarePlus, Send, Square, X } from "lucide-react";
+import { Dialog } from "radix-ui";
 import { Button } from "@/components/ui/Button";
-import { stripLeadingEmoji } from "@/components/ui/uiText";
-
-/**
- * AI 实验室卡（启用态）：AI 智能计算 / AI 方案解读。
- * 旧版逻辑见 app.deobf.js:4099-4190；卡片常态可见，无 labToggle / badge / 维护公告。
- * 两个入口都只在用户点击时请求，失败不影响本地计算、3D 与导出。
- */
-
-import { useEffect, useState } from "react";
-import { WorkspaceDialog } from "@/components/app/WorkspaceDialog";
+import { SelectField } from "@/components/ui/SelectField";
+import { fetchCodexStatus, interruptCodexTurn, resetCodexThread, streamCodexChat, type CodexStatus, type CodexToolStep } from "@/lib/ai/client";
 import { useT } from "@/lib/i18n/useT";
-import { count, gramsToKg, num } from "@/lib/format";
-import { isValidGoodSize } from "@/lib/goods";
-import type { UnplacedItem } from "@/lib/packing/types";
+import { acceptWorkspaceEvent } from "@/lib/mcp/useMcpWorkbenchSync";
+import { buildWorkspaceSnapshot, getClientId } from "@/lib/persistence";
 import { useAppStore } from "@/lib/store";
-import { aiChat, fetchAiStatus } from "@/lib/ai/client";
-import { buildAdvicePrompt, buildCalcPrompt } from "@/lib/ai/prompts";
+import { CodexMessageText, CodexToolCard } from "./CodexMessageItem";
+import { McpInfoPopover } from "./McpInfoPopover";
+import { codexDemoPrompt } from "./codexDemo";
 
-interface RunStatus {
-  tone: "loading" | "error";
-  text: string;
+interface ChatTurn {
+  id: number;
+  prompt: string;
+  replies: { id: string; text: string }[];
+  tools: CodexToolStep[];
+  failed?: string;
+  interrupted?: boolean;
 }
 
-const AI_TIMEOUT_MS = 240_000;
-
-/** 未装载聚合（对应旧版 Be()：按 refId+reason 合并件数与重量）。 */
-function aggregateUnplaced(unplaced: UnplacedItem[]) {
-  const map = new Map<string, { name: string; reason: string; count: number; weight: number }>();
-  for (const item of unplaced) {
-    const key = (item.refId || item.name) + "|" + item.reason;
-    let row = map.get(key);
-    if (!row) {
-      row = { name: item.name, reason: item.reason, count: 0, weight: 0 };
-      map.set(key, row);
-    }
-    row.count += +item.count || 1;
-    row.weight += +item.weight || 0;
-  }
-  return [...map.values()];
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : String(error);
-}
+const quickActions = ["calculate", "explain", "optimize", "demo"] as const;
+const quickPrompts = {
+  calculate: "读取当前货物和可用柜源。根据体积、限重和柜门条件配柜，保留可用库存和总开柜上限，调用 run_packing 生成 3D 装柜方案。比较各柜装载率和未装载情况。",
+  explain: "读取当前工作台的实际装柜结果。按货柜解读装载率、重量、SKU 分布、告警和未装载原因。保留当前货物和配置。",
+  optimize: "读取当前装柜方案，分析未装货的结构化原因。在保留货物数据和库存上限的前提下，调整可行的配柜及装柜选项，并调用 run_packing 重新计算。对比原有与新方案，说明仍未装载的货物。",
+  demo: codexDemoPrompt,
+};
 
 export function AiLabPanel() {
-  const { t } = useT();
+  const { t, lang } = useT();
+  const isMobile = useAppStore((s) => s.isMobile);
   const setAiStatus = useAppStore((s) => s.setAiStatus);
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<CodexStatus | null>(null);
+  const [model, setModel] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState("");
+  const turnCounter = useRef(0);
+  const stream = useRef<AbortController | null>(null);
+  const stopRequested = useRef(false);
+  const resettingRef = useRef(false);
+  const ids = useRef<{ threadId?: string; turnId?: string }>({});
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const selectedModel = model || status?.model || "";
 
-  const [calcBusy, setCalcBusy] = useState(false);
-  const [adviceBusy, setAdviceBusy] = useState(false);
-  const [calcStatus, setCalcStatus] = useState<RunStatus | null>(null);
-  const [adviceStatus, setAdviceStatus] = useState<RunStatus | null>(null);
-  const [calcResult, setCalcResult] = useState("");
-  const [adviceResult, setAdviceResult] = useState("");
-
-  // 挂载时探测一次配置；失败保持 null，点击时再重试。
   useEffect(() => {
-    let alive = true;
-    fetchAiStatus()
-      .then((info) => {
-        if (alive) setAiStatus(info.configured, info.model);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [setAiStatus]);
+    const abort = new AbortController();
+    const refresh = () => void fetchCodexStatus(abort.signal).then((value) => {
+      if (abort.signal.aborted) return;
+      setStatus(value);
+      setAiStatus(value.configured, value.model);
+    }).catch(() => {
+      if (!abort.signal.aborted) setStatus(null);
+    });
+    refresh();
+    const interval = open ? setInterval(refresh, 30_000) : undefined;
+    return () => { clearInterval(interval); abort.abort(); };
+  }, [open, setAiStatus]);
 
-  /** false → 已弹出未配置提示；true/null → 可继续请求（null 且状态接口失败时放行）。 */
-  const ensureConfigured = async (show: (text: string) => void): Promise<boolean> => {
-    const { aiConfigured } = useAppStore.getState();
-    if (aiConfigured === false) {
-      show(t("lab.notConfigured"));
-      return false;
-    }
-    if (aiConfigured === null) {
-      try {
-        const info = await fetchAiStatus();
-        useAppStore.getState().setAiStatus(info.configured, info.model);
-        if (!info.configured) {
-          show(t("lab.notConfigured"));
-          return false;
+  useEffect(() => () => stream.current?.abort(), []);
+  useEffect(() => {
+    if (stickToBottom.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [turns, busy, open]);
+
+  function updateTurn(id: number, update: (turn: ChatTurn) => ChatTurn) {
+    setTurns((current) => current.map((turn) => turn.id === id ? update(turn) : turn));
+  }
+
+  async function send(message: string, display = message) {
+    if (stream.current || resettingRef.current || !message.trim()) return;
+    setError("");
+    const controller = new AbortController();
+    stream.current = controller;
+    stopRequested.current = false;
+    stickToBottom.current = true;
+    const id = ++turnCounter.current;
+    setTurns((current) => [...current, { id, prompt: display.trim(), replies: [], tools: [] }]);
+    setBusy(true);
+    ids.current.turnId = undefined;
+    try {
+      await streamCodexChat({ clientId: getClientId(), threadId: ids.current.threadId, prompt: message.trim(),
+        model: selectedModel || undefined, workspace: buildWorkspaceSnapshot() }, (event) => {
+        switch (event.type) {
+          case "meta":
+            ids.current = { threadId: event.threadId, turnId: event.turnId };
+            break;
+          case "delta": updateTurn(id, (turn) => {
+            const existing = turn.replies.some((reply) => reply.id === event.itemId);
+            const replies = existing ? turn.replies.map((reply) => reply.id === event.itemId ? { ...reply, text: reply.text + event.delta } : reply)
+              : [...turn.replies, { id: event.itemId, text: event.delta }];
+            return { ...turn, replies };
+          }); break;
+          case "tool_started":
+          case "tool_completed": updateTurn(id, (turn) => {
+            const previous = turn.tools.findIndex((tool) => tool.id === event.id);
+            const tools = [...turn.tools];
+            if (previous === -1) tools.push(event);
+            else tools[previous] = { ...tools[previous], ...event, arguments: event.arguments ?? tools[previous].arguments };
+            return { ...turn, tools };
+          }); break;
+          case "workspace_sync":
+          case "ui_command": acceptWorkspaceEvent(event); break;
+          case "turn_completed":
+            if (event.status === "interrupted") updateTurn(id, (turn) => ({ ...turn, interrupted: true }));
+            break;
+          case "error": updateTurn(id, (turn) => ({ ...turn, failed: event.error })); break;
         }
-      } catch {
-        // 状态接口不可用时放行，由聊天接口返回具体错误。
+      }, controller.signal);
+    } catch (failure) {
+      if (stopRequested.current) updateTurn(id, (turn) => ({ ...turn, interrupted: true }));
+      else if (!controller.signal.aborted) updateTurn(id, (turn) => ({ ...turn, failed: failure instanceof Error ? failure.message : t("lab.requestFailed") }));
+    } finally {
+      stream.current = null;
+      ids.current.turnId = undefined;
+      setBusy(false);
+      setStopping(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!prompt.trim() || busy || resetting) return;
+    setPrompt("");
+    void send(prompt);
+  }
+
+  async function stop() {
+    const controller = stream.current;
+    if (!controller || stopRequested.current) return;
+    stopRequested.current = true;
+    setStopping(true);
+    setError("");
+    try {
+      const { threadId, turnId } = ids.current;
+      const interrupted = await interruptCodexTurn(getClientId(), turnId ? threadId : undefined, turnId);
+      if (!interrupted && stream.current === controller) {
+        controller.abort();
+        updateTurn(turnCounter.current, (turn) => ({ ...turn, interrupted: true }));
       }
+    } catch (failure) {
+      if (stream.current !== controller) return;
+      stopRequested.current = false;
+      setError(failure instanceof Error ? failure.message : t("lab.requestFailed"));
+      setStopping(false);
     }
-    return true;
-  };
+  }
 
-  const handleCalc = async () => {
-    if (calcBusy) return;
-
-    const before = useAppStore.getState();
-    const hasGoods = before.goods.some((g) => isValidGoodSize(g));
-    if (!hasGoods) {
-      alert(t("lab.enterCargoFirst"));
-      return;
-    }
-
-    const configured = await ensureConfigured((text) => setCalcStatus({ tone: "error", text }));
-    if (!configured) return;
-
-    const state = useAppStore.getState();
-    const goodsPayload = state.goods.filter(isValidGoodSize).map((g) => ({
-      名称: g.name,
-      长: num(g.l),
-      宽: num(g.w),
-      高: num(g.h),
-      单重kg: Math.max(0, Number(g.weight) || 0),
-      数量: count(g.qty),
-      是否托盘: !!g.isPallet,
-      向上: !!g.thisWayUp,
-      禁止堆叠: !!g.doNotStack,
-      禁止翻滚: !!g.doNotRoll,
-      顶层可侧放: !!g.sideTopOnly && !g.doNotRoll,
-    }));
-    const c = state.container;
-    const containerPayload = {
-      柜型: c.ctype,
-      内长mm: num(c.cl),
-      内宽mm: num(c.cw),
-      内高mm: num(c.ch),
-      柜门宽mm: num(c.cdw),
-      柜门高mm: num(c.cdh),
-      最大承重kg: num(c.cm),
-      箱间隙mm: num(c.cgap),
-    };
-
-    setCalcBusy(true);
-    setCalcResult("");
-    setCalcStatus({ tone: "loading", text: t("lab.calcStatus") });
+  async function newThread() {
+    if (stream.current || resettingRef.current) return;
+    resettingRef.current = true;
+    setResetting(true);
+    setError("");
     try {
-      const text = await aiChat({
-        messages: [
-          {
-            role: "user",
-            content: buildCalcPrompt({ 集装箱: containerPayload, 货物清单: goodsPayload }),
-          },
-        ],
-        temperature: 0.3,
-        maxTokens: 1200,
-        timeoutMs: AI_TIMEOUT_MS,
-      });
-      setCalcResult(text);
-      setCalcStatus(null);
-    } catch (error) {
-      setCalcStatus({ tone: "error", text: errorMessage(error) });
+      const next = await resetCodexThread(getClientId(), selectedModel || undefined);
+      ids.current = { threadId: next.threadId };
+      setTurns([]);
+      setPrompt("");
+      textarea.current?.focus();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : t("lab.requestFailed"));
     } finally {
-      setCalcBusy(false);
+      resettingRef.current = false;
+      setResetting(false);
     }
-  };
+  }
 
-  const handleAdvice = async () => {
-    if (adviceBusy) return;
+  const online = Boolean(status?.connected && status?.mcpConnected);
+  const state = busy ? "running" : online ? "online" : "offline";
+  const options = status?.models.map((entry) => ({ value: entry.model, label: entry.displayName || entry.model })) ?? [];
+  if (selectedModel && !options.some(({ value }) => value === selectedModel)) options.unshift({ value: selectedModel, label: selectedModel });
 
-    if (!useAppStore.getState().result) {
-      alert("请先点「开始计算」生成方案");
-      return;
-    }
-
-    const configured = await ensureConfigured((text) => setAdviceStatus({ tone: "error", text }));
-    if (!configured) return;
-
-    const result = useAppStore.getState().result;
-    if (!result) {
-      alert("请先点「开始计算」生成方案");
-      return;
-    }
-
-    const payload = {
-      柜列表: result.containers.map((container) => ({
-        柜号: container.index + 1,
-        柜型: container.spec.name,
-        内尺寸mm: [container.spec.l, container.spec.w, container.spec.h],
-        限重kg: gramsToKg(container.spec.maxLoad),
-        件数: container.items.length,
-        体积装载率: (container.loadRate * 100).toFixed(1) + "%",
-        已用载重kg: Math.round(gramsToKg(container.usedWeight)),
-        告警: container.warnings,
-      })),
-      未装载: aggregateUnplaced(result.unplaced || []),
-      总告警: result.warnings || [],
-    };
-
-    setAdviceBusy(true);
-    setAdviceResult("");
-    setAdviceStatus({ tone: "loading", text: t("lab.adviceStatus") });
-    try {
-      const text = await aiChat({
-        messages: [{ role: "user", content: buildAdvicePrompt(payload) }],
-        temperature: 0.4,
-        maxTokens: 1000,
-        timeoutMs: AI_TIMEOUT_MS,
-      });
-      setAdviceResult(text);
-      setAdviceStatus(null);
-    } catch (error) {
-      setAdviceStatus({ tone: "error", text: `❌ ${errorMessage(error)}（不影响方案本身与导出）` });
-    } finally {
-      setAdviceBusy(false);
-    }
-  };
-
-  return (
-    <WorkspaceDialog icon={Sparkles} title={stripLeadingEmoji(t("lab.cardTitle"))}>
-      <section className="tool-card">
-      <Button
-        type="button"
-        id="btnAiCalc"
-        size="xs"
-        className="w-full"
-        aria-busy={calcBusy}
-        disabled={calcBusy}
-        onClick={handleCalc}
-      >
-        <Calculator strokeWidth={1.75} size={13} aria-hidden="true" />
-        {stripLeadingEmoji(t("lab.calcBtn"))}
+  return <Dialog.Root open={open} onOpenChange={setOpen} modal={isMobile}>
+    <Dialog.Trigger asChild>
+      <Button className="workspace-icon codex-trigger" variant="ghost" size="xs" title={`${t("lab.cardTitle")} · ${t(`lab.state.${state}`)}`}
+        aria-label={t("lab.cardTitle")}>
+        <Bot size={17} aria-hidden="true" />
+        <span className="codex-state-dot" data-state={state} aria-hidden="true" />
       </Button>
-      {calcStatus ? (
-        <div
-          id="aiCalcStatus"
-          role="status"
-          aria-live="polite"
-          className={`ai-status${calcStatus.tone === "error" ? " err" : ""}`}
-        >
-          {calcStatus.tone === "loading" ? <span className="ai-spin" /> : null}
-          {calcStatus.tone === "error" ? <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" /> : null}
-          {stripLeadingEmoji(calcStatus.text)}
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Content className="history-drawer codex-drawer" aria-describedby={undefined}
+        onInteractOutside={(event) => { if (!isMobile) event.preventDefault(); }}
+        onOpenAutoFocus={(event) => { event.preventDefault(); if (!isMobile) textarea.current?.focus(); }}>
+        <div className="history-drawer-head codex-head">
+          <Dialog.Title className="history-drawer-title"><Bot size={17} aria-hidden="true" />{t("lab.cardTitle")}</Dialog.Title>
+          <McpInfoPopover status={status} />
+          <SelectField className="codex-model" variant="compact" ariaLabel={t("lab.model")} placeholder={t("lab.model")}
+            value={selectedModel} options={options} onValueChange={setModel} disabled={busy || resetting || !options.length} />
+          <Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("lab.newThread")} title={t("lab.newThread")}
+            disabled={busy || resetting} onClick={() => void newThread()}><MessageSquarePlus size={16} aria-hidden="true" /></Button>
+          <Dialog.Close asChild><Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("lab.close")} title={t("lab.close")}>
+            <X size={17} aria-hidden="true" /></Button></Dialog.Close>
         </div>
-      ) : null}
-      {calcResult ? (
-        <div id="aiCalc" className="ai-result whitespace-pre-wrap">
-          {calcResult}
+        <div className="codex-quick" aria-label={t("lab.quickActions")}>
+          {quickActions.map((action) => <Button key={action} className="codex-quick-chip" size="xs" disabled={busy || resetting}
+            onClick={() => void send(quickPrompts[action] + `\nrun_packing 的 lang 参数使用 ${lang}。`, t(`lab.quick.${action}`))}>
+            {t(`lab.quick.${action}`)}
+          </Button>)}
         </div>
-      ) : null}
-
-      <div className="h-2"></div>
-
-      <Button
-        type="button"
-        id="btnAiAdvice"
-        size="xs"
-        className="w-full"
-        aria-busy={adviceBusy}
-        disabled={adviceBusy}
-        onClick={handleAdvice}
-      >
-        <MessageSquare strokeWidth={1.75} size={13} aria-hidden="true" />
-        {stripLeadingEmoji(t("lab.adviceBtn"))}
-      </Button>
-      {adviceStatus ? (
-        <div
-          id="aiAdviceStatus"
-          role="status"
-          aria-live="polite"
-          className={`ai-status${adviceStatus.tone === "error" ? " err" : ""}`}
-        >
-          {adviceStatus.tone === "loading" ? <span className="ai-spin" /> : null}
-          {adviceStatus.tone === "error" ? <CircleAlert strokeWidth={1.75} size={13} aria-hidden="true" /> : null}
-          {stripLeadingEmoji(adviceStatus.text)}
+        <div className="codex-log nice-scroll" role="log" aria-label={t("lab.conversation")} aria-live="off" ref={log}
+          onScroll={(event) => { const node = event.currentTarget; stickToBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}>
+          {!turns.length && <div className="codex-empty"><Bot size={22} aria-hidden="true" /><p>{t("lab.empty")}</p></div>}
+          {turns.map((turn, index) => <section className="codex-turn" key={turn.id}>
+            <div className="codex-user"><span className="sr-only">{t("lab.userMessage")}</span>{turn.prompt}</div>
+            <div className="codex-answer">
+              {turn.tools.map((tool) => <CodexToolCard step={tool} key={tool.id} />)}
+              {turn.replies.map((reply) => <CodexMessageText key={reply.id} text={reply.text} />)}
+              {turn.failed && <p className="codex-error" role="alert"><CircleAlert size={15} />{turn.failed}</p>}
+              {turn.interrupted && <p className="codex-muted">{t("lab.interrupted")}</p>}
+              {busy && index === turns.length - 1 && !turn.replies.length && !turn.tools.length && !turn.failed && !turn.interrupted &&
+                <p className="codex-pending" role="status"><LoaderCircle size={15} />{t("lab.state.running")}</p>}
+            </div>
+          </section>)}
         </div>
-      ) : null}
-      {adviceResult ? (
-        <div id="aiAdvice" className="ai-result whitespace-pre-wrap">
-          {adviceResult}
-        </div>
-      ) : null}
-
-      <div className="ai-hint"><Clock strokeWidth={1.75} size={13} aria-hidden="true" /> <span>{stripLeadingEmoji(t("lab.hint"))}</span></div>
-      </section>
-    </WorkspaceDialog>
-  );
+        <form className="codex-compose" onSubmit={submit}>
+          {(error || status?.error) && <p className="codex-error" role="alert"><CircleAlert size={14} />{error || status?.error}</p>}
+          <div className="codex-compose-row">
+            <textarea ref={textarea} className="codex-input" rows={2} value={prompt} aria-label={t("lab.input")}
+              placeholder={t("lab.input")} maxLength={30_000} onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  if (!busy) event.currentTarget.form?.requestSubmit();
+                }
+              }} />
+            {busy ? <Button type="button" variant="danger" onClick={() => void stop()} disabled={stopping}>
+              <Square size={14} aria-hidden="true" />{t(stopping ? "lab.stopping" : "lab.stop")}
+            </Button> : <Button type="submit" variant="primary" disabled={!prompt.trim() || resetting}>
+              <Send size={14} aria-hidden="true" />{t("lab.send")}
+            </Button>}
+          </div>
+        </form>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }

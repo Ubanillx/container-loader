@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getWorkspaceSession, sanitizeClientId, saveWorkspaceSession } from "@/lib/server/historyDb";
 import { isOriginAllowed } from "@/lib/server/requestOrigin";
+import { markWorkspaceActive } from "@/lib/mcp/workspace-bridge";
 
 export const runtime = "nodejs";
 
@@ -35,6 +36,7 @@ async function handleSave(req: NextRequest) {
     const clientId = sanitizeClientId(typeof body.clientId === "string" ? body.clientId : undefined);
     const updatedAt = Number(body.updatedAt) || Date.now();
     const saved = saveWorkspaceSession(clientId, updatedAt, body.payload ?? null);
+    markWorkspaceActive(clientId);
     return NextResponse.json({ updatedAt: saved.updatedAt, storage: "sqlite" });
   } catch (err) {
     return NextResponse.json(

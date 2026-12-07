@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { defaultContainer } from "./packing/job";
 import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, requiresFleetPacking } from "./fleetConfig";
 import type { Goods, Lang, ManualBox, PackOrder, PackingResult, Unit } from "./packing/types";
 
@@ -57,27 +58,6 @@ export interface SkuFocusRequest {
 }
 
 export type MobilePanel = "setup" | "preview" | "result";
-
-const defaultContainer: ContainerFormState = {
-  ctype: "40HQ",
-  cl: 12060,
-  cw: 2340,
-  ch: 2690,
-  cm: 28690,
-  cdw: 2340,
-  cdh: 2585,
-  cgap: 0,
-  advOpen: false,
-  balanceLength: true,
-  packOrder: "inside",
-  sameSkuStackOnly: false,
-  uniformOrientation: false,
-  zonePacking: false,
-  zoneOverlapMode: "auto",
-  zoneOverlapLen: 0,
-  noLooseOnPallet: false,
-  singleContainer: false,
-};
 
 interface AppState {
   lang: Lang;

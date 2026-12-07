@@ -62,14 +62,20 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 
 ## 5. API Route 契约
 
-### POST /api/ai/chat（E）
+### Codex 与 AI 读单
 
-- 请求：`{messages:[{role:'user'|'system', content:string, images?:string[]}], temperature?:number, maxTokens?:number(≤4000), timeoutMs?:number(≤240000)}`
-- 校验：body content-length ≤12MB（无 content-length 则读取上限同值，超限 413；12MB 仅自建 Node 生效，Vercel 平台约 4.5MB 由平台先拒）；images 仅 `^data:image/(png|jpeg|webp);base64,`，每消息 1 图、总共 ≤4 图、单图解 base64 后 ≤2MB、总 ≤8MB；role 白名单；同源校验基于「Origin/Referer 与请求 Host（含 X-Forwarded-Host/Proto；默认端口按 URL 语义归一化）推导源一致」或命中 `AI_ALLOWED_ORIGINS` 白名单，否则 403（`next start` 下 `nextUrl.origin` 恒为 localhost，不可用于同源判断——见 src/lib/server/requestOrigin.ts）；进程内固定窗口限流（60s）默认 10 次/分/IP（`AI_RATE_LIMIT_PER_MIN` 可配）否则 429。
-- 上游：`${AI_BASE_URL}/chat/completions`，`Authorization: Bearer ${AI_API_KEY}`；模型 `AI_VISION_MODEL`（有图）否则 `AI_MODEL`；`stream:false`；`max_tokens`；超时 AbortSignal 统一 **240s**（请求 timeoutMs 仅可缩短）；route `export const maxDuration = 300`；12MB body 上限仅自建 Node 生效（Vercel 平台约 4.5MB 由平台先拒）。
-- 响应：`{text}`；错误 `{error}` 中文：未配置 503、校验 400/413/403/429、上游 502、超时 504。
-- `export const maxDuration = 300`；GET → 405。
-- GET /api/ai/status → `{configured:boolean, model:string|null, visionModel:string|null}`。
+- `GET /api/codex/status` 返回进程版本、默认模型、视觉模型、模型目录和 MCP 状态。`GET /api/codex/models` 返回 `{models}`。
+- `POST /api/codex/chat` 接收 `{clientId, threadId?, prompt, images?, model?, effort?, workspace?}`，返回 SSE。事件包括 `meta`、`turn_started`、`delta`、`tool_started`、`tool_completed`、`workspace_sync`、`ui_command`、`turn_completed`、`error`。
+- `POST /api/codex/interrupt` 接收 `{threadId,turnId?}`，启动阶段支持按 `clientId` 停止。`POST /api/codex/threads` 接收 `{clientId,model?}` 并新建会话。`DELETE /api/codex/threads` 清除当前会话。
+- `POST /api/ai/chat` 保留 `{messages,timeoutMs?}` 和 `{text}` / `{error}` 契约。接受旧调用方传入的 `temperature` 和 `maxTokens`。实际生成参数由 Codex 管理。读单使用临时线程和文字或视觉模型，默认超时为 240 秒。
+- 读单请求上限为 12 MB。每条消息最多 1 张图片，每次请求最多 4 张，单图解码后最多 2 MB。图片须为 PNG、JPEG 或 WebP 的 Base64 data URL。
+- `GET /api/ai/status` 返回 `{configured,model,visionModel,runtime,mcpConnected,mcpToolCount}`。Codex、读单和 MCP 路由接受同源浏览器或回环请求。
+
+### MCP
+
+- `POST /api/mcp` 实现 Streamable HTTP JSON-RPC 2.0，支持协议版本 `2025-06-18` 和 `2025-03-26`。通知返回 202，`GET /api/mcp` 返回 405。
+- `tools/list` 返回工具及其 JSON Schema。货物和柜源尺寸使用 mm，重量使用 kg，摘要装载率使用 0–1。`resources/read` 可读取 `container-loader://workspace/current`。
+- `/api/mcp/events?clientId=...` 使用 SSE 推送工作台快照或 UI 指令。工作台快照带单调递增的 `updatedAt`，供聊天流和工作台事件流去重。
 
 ### POST /api/feedback（D）
 

@@ -10,7 +10,7 @@ import { stripLeadingEmoji } from "@/components/ui/uiText";
  * 成功后整体替换货物清单并提示核对；失败只影响本次读单，不影响手动录入与计算。
  */
 
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import { fetchAiStatus } from "@/lib/ai/client";
@@ -23,23 +23,36 @@ interface DocStatus {
 }
 
 const FILE_ACCEPT = ".pdf,.txt,.csv,.md,.png,.jpg,.jpeg,.webp";
+const SUCCESS_TOAST_MS = 5000;
 
 export function AiDocButton() {
   const { t, lang } = useT();
   const aiConfigured = useAppStore((s) => s.aiConfigured);
   const setAiStatus = useAppStore((s) => s.setAiStatus);
-  const replaceGoodsList = useAppStore((s) => s.replaceGoodsList);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMobile = useAppStore((s) => s.isMobile);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<DocStatus | null>(null);
 
+  useEffect(() => () => {
+    if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+  }, []);
+
+  const clearDismissTimer = () => {
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+  };
+
   const handleClick = async () => {
     if (busy) return;
+    clearDismissTimer();
 
     let configured = aiConfigured;
-    if (configured === null) {
+    if (configured !== true) {
       try {
         const info = await fetchAiStatus();
         setAiStatus(info.configured, info.model);
@@ -61,14 +74,24 @@ export function AiDocButton() {
     event.target.value = "";
     if (!file) return;
 
+    clearDismissTimer();
     setBusy(true);
     setStatus({ text: t("lab.parseStatus"), error: false });
     try {
       const goods = await readDocumentToGoods(file, lang);
-      withInternalWrite(() => replaceGoodsList(goods));
+      withInternalWrite(() => {
+        const store = useAppStore.getState();
+        store.replaceGoodsList(goods);
+        store.setSelectedGoodId(goods[0]?.id ?? null);
+        store.setManual([]);
+        store.setLastAuto(null);
+        store.resetAfterResult(null);
+        store.setCalcState("");
+      });
       syncAllPalletGoods();
       recomputeTheoryNow();
       setStatus({ text: t("lab.parseOk", { n: goods.length.toLocaleString() }), error: false });
+      dismissTimerRef.current = setTimeout(() => setStatus(null), SUCCESS_TOAST_MS);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setStatus({ text: message, error: true });

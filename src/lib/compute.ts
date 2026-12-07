@@ -1,14 +1,13 @@
 "use client";
 
-import { kgToGrams, num } from "./format";
 import { validateGoodsListForCompute } from "./goods";
 import { flushContainerSetupSync } from "./goodsReducer";
 import { useAppStore } from "./store";
 import { translate } from "./i18n/useT";
-import { DEFAULT_TIME_BUDGET_MS } from "./packing/constants";
+import { buildPackingJob } from "./packing/job";
 import { runPackingJob, type PackingHandle } from "./packing/client";
-import type { PackingJob, PackingResult } from "./packing/types";
-import { containerSourceSignature, getFleetDimensions, validateFleetConfig } from "./fleetConfig";
+import type { PackingResult } from "./packing/types";
+import { containerSourceSignature } from "./fleetConfig";
 import { useLayoutStore } from "./layoutStore";
 
 let activeHandle: PackingHandle | null = null;
@@ -48,54 +47,13 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
     return;
   }
 
-  const c = store.container;
-  let spec = {
-    name: c.ctype,
-    l: num(c.cl),
-    w: num(c.cw),
-    h: num(c.ch),
-    maxLoad: kgToGrams(c.cm),
-    doorW: num(c.cdw),
-    doorH: num(c.cdh),
-    sameSkuStackOnly: c.sameSkuStackOnly,
-    uniformOrientation: c.uniformOrientation,
-    zonePacking: c.zonePacking,
-    zoneOverlap: c.zoneOverlapMode === "custom" ? Math.max(0, num(c.zoneOverlapLen)) : 0,
-    noLooseOnPallet: c.noLooseOnPallet,
-    singleContainer: store.fleetMaxTotal === 1,
-    balanceLength: c.balanceLength,
-  };
-  const gap = num(c.cgap);
-  const order = c.packOrder;
-  if (!validateFleetConfig(store.fleet, store.fleetMaxTotal, c.cgap)) {
+  flushContainerSetupSync();
+  const packingInputs = useAppStore.getState();
+  const job = buildPackingJob(packingInputs, lang);
+  if (!job) {
     alert(t(store.fleet.length ? "setup.fleetInvalid" : "setup.fleetEmpty"));
     return;
   }
-
-  const fleet = store.fleetEnabled
-    ? store.fleet.map((option) => {
-        const dimensions = getFleetDimensions(option)!;
-        return {
-          ...option,
-          // The engine checks a numeric stock ceiling. No practical job can reach this value.
-          maxCount: option.maxCount ?? Number.MAX_SAFE_INTEGER,
-          spec: {
-            ...spec,
-            name: option.name?.trim() || option.type,
-            l: dimensions.l,
-            w: dimensions.w,
-            h: dimensions.h,
-            maxLoad: kgToGrams(dimensions.maxLoad),
-            doorW: dimensions.doorW,
-            doorH: dimensions.doorH,
-            singleContainer: true,
-          },
-        };
-      })
-    : undefined;
-  if (fleet) spec = fleet[0].spec;
-  flushContainerSetupSync();
-  const packingInputs = useAppStore.getState();
 
   if (packingInputs.goods.length === 0) {
     alert(t("empty.stepCargo"));
@@ -113,20 +71,6 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
     alert(t("alert.workerUnsupported"));
     return;
   }
-
-  const job: PackingJob = {
-    goods: structuredClone(packingInputs.goods),
-    spec,
-    gap,
-    order,
-    sameSkuStackOnly: c.sameSkuStackOnly,
-    uniformOrientation: c.uniformOrientation,
-    lang,
-    planIndex: store.planIdx,
-    timeBudgetMs: DEFAULT_TIME_BUDGET_MS,
-    fleet,
-    fleetMaxTotal: store.fleetEnabled ? store.fleetMaxTotal ?? undefined : undefined,
-  };
 
   if (store.isMobile && !keepMobilePanel) {
     store.setMobilePanel("result");

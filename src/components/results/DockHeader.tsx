@@ -34,7 +34,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
   const maxLabel = t(maximized ? "layout.dockRestore" : "layout.dockMaximize");
   const ToggleIcon = collapsed ? PanelBottomOpen : PanelBottomClose;
   const MaxIcon = maximized ? Minimize2 : Maximize2;
-  const tabLabels = { detail: "results.tabDetail", unplaced: "results.tabUnplaced", warnings: "results.tabWarnings", strategy: "results.tabStrategy" } as const;
+  const tabLabels = { summary: "results.xlsSheetSummary", detail: "results.tabDetail", unplaced: "results.tabUnplaced", warnings: "results.tabWarnings", strategy: "results.tabStrategy" } as const;
   const scope = active ? `${t("results.containerNumber", { n: (activeContainer + 1).toLocaleString(lang) })} · ${active.spec.name || t("viewer.hudCustom")}` : null;
 
   return (
@@ -50,7 +50,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
           const unplaced = value === "unplaced" && counts.unplaced > 0;
           return <Tabs.Trigger className="dock-tab" key={value} value={value} aria-label={t(tabLabels[value], { n: count })}>
             {warning && <TriangleAlert size={13} aria-hidden="true" />}
-            {prefix.trimEnd()}<span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{count}</span>{suffix}
+            {prefix.trimEnd()}{suffix !== undefined && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{count}</span>}{suffix}
           </Tabs.Trigger>;
         })}
       </Tabs.List>

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { PanelLeftClose } from "lucide-react";
+import { CircleCheck, PanelLeftClose } from "lucide-react";
 import { Tabs } from "radix-ui";
 import { translate, useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/Button";
 import { Splitter } from "@/components/ui/Splitter";
 import { DOCK_SNAP, LEFT_SNAP, useLayoutStore } from "@/lib/layoutStore";
 import { useWorkspacePersistence } from "@/lib/persistence";
+import { useMcpWorkbenchSync } from "@/lib/mcp/useMcpWorkbenchSync";
+import type { WorkspaceEvent } from "@/lib/mcp/events";
 
 function parseLang(raw: string | null): Lang {
   const v = (raw || "zh-CN").toLowerCase();
@@ -47,6 +49,14 @@ export function ContainerLoaderApp() {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [revealDock, setRevealDock] = useState(false);
   useWorkspacePersistence();
+  const onMcpEvent = useCallback((event: WorkspaceEvent) => {
+    if (event.uiCommands.some((command) => command.type === "focus_sku" || command.type === "show_result" ||
+      (command.type === "open_panel" && (command.dockCollapsed === false || (command.dockTab !== undefined && command.dockCollapsed !== true))))) {
+      setRevealDock(true);
+    }
+  }, []);
+  const mcpToast = useMcpWorkbenchSync(onMcpEvent);
+  const remoteFocus = useAppStore((s) => s.skuFocus);
   const layout = useWorkbenchLayout({ workspaceRef, manual: mode === "manual", isMobile, hasResult: Boolean(result), revealDock });
   const [editFocus, setEditFocus] = useState<{ id: number; field: "name" | "weight" } | null>(null);
   const [unplacedTarget, setUnplacedTarget] = useState<{ id: number | null } | null>(null);
@@ -102,13 +112,14 @@ export function ContainerLoaderApp() {
   }, [editFocus]);
 
   useEffect(() => {
-    if (!detailTarget) return;
+    const target = remoteFocus?.goodId ?? detailTarget?.id;
+    if (target === undefined) return;
     const frame = requestAnimationFrame(() => {
-      const row = workspaceRef.current?.querySelector<HTMLElement>(`[data-detail-sku="${detailTarget.id}"]`);
+      const row = workspaceRef.current?.querySelector<HTMLElement>(`[data-detail-sku="${target}"]`);
       if (row?.getClientRects().length) row.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [detailTarget]);
+  }, [detailTarget, remoteFocus]);
 
   const selectGood = (id: number) => {
     useAppStore.getState().setSelectedGoodId(id);
@@ -200,6 +211,9 @@ export function ContainerLoaderApp() {
         </div>
       </div>
       <p id="calcState" className={(computing && isMobile) || (!computing && calcState && !calcState.startsWith(t("calc.complete"))) ? "workspace-status" : "sr-only"} role="status">{calcState}</p>
+      <div className="mcp-toast-region" role="status" aria-live="polite">
+        {mcpToast && <div className="mcp-toast"><CircleCheck size={16} aria-hidden="true" />{t("lab.mcpToast", { tool: t(`lab.tool.${mcpToast.sourceTool}`) })}</div>}
+      </div>
       {isMobile ? <MobileActionDock /> : null}
     </div>
   );

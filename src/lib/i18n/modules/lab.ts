@@ -1,61 +1,58 @@
 import type { DictEntry } from "../dictionary";
 
-/**
- * AI 实验室（启用态）。
- * 旧版静态三语：读单按钮（i18n-static.js:132）。
- * 旧版中文-only（无 en/ja 译文，按「保留中文并注释」处理）：
- * 计算/解读按钮与状态（body.html:232,236,240；app.deobf.js:4024,4093,4130,4159）、
- * 卡片标题「AI 助手」为启用版新增文案（旧版只有 labToggle 标题与维护公告，已删除），
- * 未配置提示为新增文案。AI 错误弹窗/提示词/模型输出固定中文，不入字典。
- */
+const entry = (zh: string, en: string, ja: string): DictEntry => ({ "zh-CN": zh, en, ja });
+
 export const dict: Record<string, DictEntry> = {
-  // 启用版新卡片标题：旧版无对应译文，en/ja 暂保留中文（见 docs/i18n-scope.md 追加节）。
-  "lab.cardTitle": { "zh-CN": "🤖 AI 助手", en: "AI assistant", ja: "AI アシスタント" },
-
-  // 读单按钮：旧版 i18n-static.js:132 真实三语。
-  "lab.docBtn": { "zh-CN": "🤖 AI 读单", en: "🤖 AI Parse", ja: "🤖 AI 読取" },
-
-  // 以下为旧版中文-only 文案（原样保留，en/ja 暂用中文）。
-  "lab.parseStatus": {
-    "zh-CN": "AI 解析中，通常需要 20~60 秒（大文件更久），请勿关闭页面…",
-    en: "AI 解析中，通常需要 20~60 秒（大文件更久），请勿关闭页面…",
-    ja: "AI 解析中，通常需要 20~60 秒（大文件更久），请勿关闭页面…",
-  },
-  "lab.parseOk": {
-    "zh-CN": "✅ 已识别 {n} 种货物并填入清单，请核对尺寸、单重与数量后再计算",
-    en: "✅ 已识别 {n} 种货物并填入清单，请核对尺寸、单重与数量后再计算",
-    ja: "✅ 已识别 {n} 种货物并填入清单，请核对尺寸、单重与数量后再计算",
-  },
-  "lab.calcBtn": {
-    "zh-CN": "🧮 AI 智能计算",
-    en: "🧮 AI 智能计算",
-    ja: "🧮 AI 智能计算",
-  },
-  "lab.calcStatus": {
-    "zh-CN": "AI 计算中，通常需要 30~90 秒，可继续手动操作…",
-    en: "AI 计算中，通常需要 30~90 秒，可继续手动操作…",
-    ja: "AI 计算中，通常需要 30~90 秒，可继续手动操作…",
-  },
-  "lab.adviceBtn": {
-    "zh-CN": "🤖 AI 解读方案与建议",
-    en: "🤖 AI 解读方案与建议",
-    ja: "🤖 AI 解读方案与建议",
-  },
-  "lab.adviceStatus": {
-    "zh-CN": "AI 解读中，通常需要 30~90 秒，可继续查看 3D 与明细…",
-    en: "AI 解读中，通常需要 30~90 秒，可继续查看 3D 与明细…",
-    ja: "AI 解读中，通常需要 30~90 秒，可继续查看 3D 与明细…",
-  },
-  "lab.hint": {
-    "zh-CN":
-      "⏳ AI 解析需要时间：读单约 20~60 秒、AI 计算与方案解读约 30~90 秒（取决于清单大小与网络），期间可继续手动操作。AI 失败不影响计算、Excel/PDF 导出等任何既有功能。",
-    en: "⏳ AI 解析需要时间：读单约 20~60 秒、AI 计算与方案解读约 30~90 秒（取决于清单大小与网络），期间可继续手动操作。AI 失败不影响计算、Excel/PDF 导出等任何既有功能。",
-    ja: "⏳ AI 解析需要时间：读单约 20~60 秒、AI 计算与方案解读约 30~90 秒（取决于清单大小与网络），期间可继续手动操作。AI 失败不影响计算、Excel/PDF 导出等任何既有功能。",
-  },
-  // 启用版新增：未配置提示（旧版无此状态，中文-only）。
-  "lab.notConfigured": {
-    "zh-CN": "AI 服务未配置：请在 .env 设置 AI_BASE_URL 与 AI_MODEL（详见 README）",
-    en: "AI 服务未配置：请在 .env 设置 AI_BASE_URL 与 AI_MODEL（详见 README）",
-    ja: "AI 服务未配置：请在 .env 设置 AI_BASE_URL 与 AI_MODEL（详见 README）",
-  },
+  "lab.cardTitle": entry("Codex 助手", "Codex assistant", "Codex アシスタント"),
+  "lab.docBtn": entry("AI 读单", "Read document", "書類を読み取る"),
+  "lab.parseStatus": entry("正在读取单据，大文件可能需要更久…", "Reading the document. Larger files may take longer…", "書類を読み取り中です。大きいファイルには時間がかかります…"),
+  "lab.parseOk": entry("已识别 {n} 种货物，请核对尺寸、单重与数量再计算", "Added {n} SKUs. Verify dimensions, unit weights, and quantities before packing.", "{n} 種類の貨物を追加しました。計算前に寸法・単重・数量を確認してください。"),
+  "lab.notConfigured": entry("Codex 尚未就绪，请检查本机 Codex CLI 和登录状态。", "Codex is unavailable. Check the local CLI and sign-in status.", "Codex を利用できません。ローカル CLI とログイン状態を確認してください。"),
+  "lab.state.online": entry("已连接", "Connected", "接続済み"),
+  "lab.state.running": entry("运行中", "Running", "実行中"),
+  "lab.state.offline": entry("未连接", "Disconnected", "未接続"),
+  "lab.model": entry("Codex 模型", "Codex model", "Codex モデル"),
+  "lab.newThread": entry("新会话", "New conversation", "新しい会話"),
+  "lab.close": entry("关闭助手", "Close assistant", "アシスタントを閉じる"),
+  "lab.mcpTools": entry("MCP · {n} 工具", "MCP · {n} tools", "MCP · {n} ツール"),
+  "lab.mcpOffline": entry("MCP 未连接", "MCP disconnected", "MCP 未接続"),
+  "lab.mcpConnection": entry("MCP 连接", "MCP connection", "MCP 接続"),
+  "lab.copyEndpoint": entry("复制 MCP 地址", "Copy MCP endpoint", "MCP アドレスをコピー"),
+  "lab.copyStdio": entry("复制 stdio 命令", "Copy stdio command", "stdio コマンドをコピー"),
+  "lab.copyError": entry("复制失败，可手动选中复制。", "Copy failed. Select the text to copy it manually.", "コピーできませんでした。テキストを選択してコピーしてください。"),
+  "lab.stdioHint": entry("在项目目录运行 stdio 桥接命令", "Run the stdio bridge from the project directory", "プロジェクトのディレクトリで stdio ブリッジを実行"),
+  "lab.stdioEnv": entry("自定义端口时将 CONTAINER_LOADER_MCP_URL 设为 {endpoint}", "For a custom port, set CONTAINER_LOADER_MCP_URL to {endpoint}", "カスタムポートでは CONTAINER_LOADER_MCP_URL に {endpoint} を設定してください"),
+  "lab.quickActions": entry("快捷操控", "Quick actions", "クイック操作"),
+  "lab.quick.calculate": entry("自动配柜并计算", "Plan and calculate", "配車を選んで計算"),
+  "lab.quick.explain": entry("解读当前方案", "Explain current plan", "現在のプランを解説"),
+  "lab.quick.optimize": entry("诊断并优化未装货", "Optimize unplaced cargo", "未積載貨物を分析・最適化"),
+  "lab.quick.demo": entry("载入多柜演示并计算", "Load and run fleet demo", "複数コンテナのデモを計算"),
+  "lab.empty": entry("让 Codex 通过 MCP 修改货物、配柜并计算。结果会实时更新到工作台。", "Ask Codex to edit cargo, configure the fleet, or run packing through MCP. Changes appear live in the workbench.", "Codex に貨物の編集、コンテナの設定、積載計算を依頼できます。MCP による変更は作業画面にすぐ反映されます。"),
+  "lab.conversation": entry("Codex 对话", "Codex conversation", "Codex との会話"),
+  "lab.userMessage": entry("你：", "You: ", "あなた："),
+  "lab.input": entry("告诉 Codex 要如何调整装柜方案", "Tell Codex what to change in the packing plan", "積載プランの変更内容を Codex に伝える"),
+  "lab.send": entry("发送", "Send", "送信"),
+  "lab.stop": entry("停止", "Stop", "停止"),
+  "lab.stopping": entry("停止中", "Stopping", "停止中"),
+  "lab.interrupted": entry("已停止本轮会话", "Turn stopped", "このターンを停止しました"),
+  "lab.requestFailed": entry("Codex 请求失败", "Codex request failed", "Codex のリクエストに失敗しました"),
+  "lab.step.inProgress": entry("执行中", "Running", "実行中"),
+  "lab.step.completed": entry("已完成", "Completed", "完了"),
+  "lab.step.failed": entry("执行失败", "Failed", "失敗"),
+  "lab.step.details": entry("调用详情", "Call details", "呼び出しの詳細"),
+  "lab.step.arguments": entry("参数", "Arguments", "引数"),
+  "lab.step.result": entry("返回摘要", "Result summary", "結果の概要"),
+  "lab.mcpToast": entry("MCP 已自动执行：{tool}", "MCP completed {tool}", "MCP が実行しました：{tool}"),
+  "lab.tool.get_workspace_state": entry("读取工作台状态", "Read workbench state", "作業状態を取得"),
+  "lab.tool.set_goods": entry("写入货物清单", "Set cargo list", "貨物リストを設定"),
+  "lab.tool.update_good": entry("更新货物参数", "Update cargo", "貨物を更新"),
+  "lab.tool.remove_good": entry("删除货物", "Remove cargo", "貨物を削除"),
+  "lab.tool.configure_fleet": entry("配置可用柜源", "Configure the fleet", "コンテナを設定"),
+  "lab.tool.run_packing": entry("运行 3D 装柜计算", "Run 3D packing", "3D 積載を計算"),
+  "lab.tool.select_container": entry("切换查看货柜", "Switch container", "表示コンテナを切替"),
+  "lab.tool.focus_sku": entry("高亮货物", "Highlight SKU", "SKU を強調表示"),
+  "lab.tool.open_panel": entry("调整工作台面板", "Open workbench panels", "作業パネルを調整"),
+  "lab.tool.list_history": entry("读取历史方案", "List saved plans", "保存プランを取得"),
+  "lab.tool.save_history": entry("保存历史方案", "Save plan to history", "プランを履歴に保存"),
+  "lab.tool.restore_history": entry("恢复历史方案", "Restore a saved plan", "保存プランを復元"),
 };

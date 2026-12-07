@@ -4,7 +4,11 @@ import { useEffect, useLayoutEffect } from "react";
 import type { HistorySummary } from "@/lib/server/historyDb";
 import { useAppStore, type ContainerFormState, type FleetConfig } from "./store";
 import { useHistoryStore } from "./historyStore";
-import { recomputeTheoryNow, withInternalWrite } from "./goodsReducer";
+import { summarizeSnapshot } from "./workspaceSummary";
+import { recomputeTheoryNow, syncAllPalletGoods, withInternalWrite } from "./goodsReducer";
+import { cancelAutoCompute } from "./compute";
+import { useLayoutStore } from "./layoutStore";
+import type { WorkbenchCommand } from "./mcp/events";
 import type { Goods, ManualBox, PackingResult, Unit } from "./packing/types";
 import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, restoreFleetConfig } from "./fleetConfig";
 
@@ -55,6 +59,9 @@ let restoringGuard = false;
 let userMutatedSinceBoot = false;
 let lastAutoHistorySig = "";
 let lastAutoHistoryAt = 0;
+let latestRemoteRevision = 0;
+let acknowledgedLocalRevision = 0;
+let cancelPendingWorkspaceFlush = () => {};
 
 export function hasSavedWorkspaceDraft(): boolean {
   if (restoredDraftFlag) return true;
@@ -253,7 +260,7 @@ export function buildWorkspaceDraft(updatedAt = Date.now()): WorkspaceDraft {
   const s = useAppStore.getState();
   return {
     v: 1,
-    updatedAt,
+    updatedAt: Math.max(updatedAt, latestRemoteRevision + 1, acknowledgedLocalRevision + 1),
     unit: s.unit,
     container: structuredClone(s.container),
     fleetEnabled: s.fleetEnabled,
@@ -284,6 +291,10 @@ export function buildWorkspaceSnapshot(updatedAt = Date.now()): WorkspaceSnapsho
     lastAuto: s.lastAuto ? structuredClone(s.lastAuto) : null,
     calcState: s.calcState,
   };
+}
+
+export function getWorkspaceReplayCursor(): number {
+  return Math.max(latestRemoteRevision, acknowledgedLocalRevision, readDraftFromLocalStorage()?.updatedAt ?? 0);
 }
 
 function saveDraftToLocalStorage(draft: WorkspaceDraft): void {
@@ -371,60 +382,57 @@ function applySnapshotToStore(snapshot: Partial<WorkspaceSnapshot>, includeResul
   }
 }
 
-function summarizeSnapshot(snapshot: WorkspaceSnapshot, customTitle?: string): Omit<HistorySummary, "id" | "pinned" | "createdAt" | "updatedAt"> {
-  const result = snapshot.result;
-  const containerName = result?.fleetPlan?.length
-    ? result.fleetPlan.map(({ type, count }) => `${count}×${type}`).join(" + ")
-    : result?.spec.name || snapshot.container.ctype || "40HQ";
-  const skuCount = snapshot.goods.length;
-  const containers = result?.containers ?? [];
-  const containerCount = containers.length;
-
-  let boxCount = 0;
-  let totalWeightG = 0;
-  let totalUsedVol = 0;
-  let totalCapVol = 0;
-
-  if (result && containers.length > 0) {
-    for (const c of containers) {
-      totalCapVol += c.spec.l * c.spec.w * c.spec.h;
-      for (const item of c.items) {
-        boxCount += item.count;
-        totalWeightG += item.weight;
-        totalUsedVol += item.L * item.W * item.H;
+export function applyRemoteWorkspaceSync(snapshot: WorkspaceSnapshot | undefined, uiCommands: WorkbenchCommand[] = []): void {
+  withPersistenceMuted(() => {
+    if (snapshot) {
+      const previous = useAppStore.getState();
+      const focus = uiCommands.some(({ type }) => type === "open_panel") && previous.activeContainer === snapshot.activeContainer
+        ? previous.skuFocus : null;
+      latestRemoteRevision = Math.max(latestRemoteRevision, snapshot.updatedAt);
+      restoredDraftFlag = true;
+      cancelPendingWorkspaceFlush();
+      cancelAutoCompute();
+      applySnapshotToStore(snapshot, true);
+      syncAllPalletGoods();
+      if (focus && snapshot.goods.some(({ id }) => id === focus.goodId)) useAppStore.getState().focusSkuInContainer(focus.containerIdx, focus.goodId);
+    }
+    const state = useAppStore.getState();
+    for (const command of uiCommands) {
+      switch (command.type) {
+        case "select_container":
+          state.setActiveContainer(command.index);
+          if (state.isMobile) state.setMobilePanel("preview");
+          break;
+        case "focus_sku":
+          state.focusSkuInContainer(command.index, command.goodId);
+          useLayoutStore.setState({ dockCollapsed: false, dockTab: "detail" });
+          if (state.isMobile) state.setMobilePanel("result");
+          break;
+        case "open_panel":
+          useLayoutStore.setState({
+            ...(command.leftCollapsed !== undefined ? { leftCollapsed: command.leftCollapsed } : {}),
+            ...(command.dockCollapsed !== undefined || command.dockTab ? { dockCollapsed: command.dockCollapsed ?? false } : {}),
+            ...(command.dockTab ? { dockTab: command.dockTab } : {}),
+          });
+          if (state.isMobile && (command.dockTab || command.dockCollapsed === false) && command.dockCollapsed !== true) state.setMobilePanel("result");
+          else if (state.isMobile && command.leftCollapsed === false) state.setMobilePanel("setup");
+          break;
+        case "show_result": {
+          const hasPlacement = Boolean(state.result?.containers.length);
+          useLayoutStore.setState({ dockCollapsed: false, dockTab: hasPlacement ? "detail" : "unplaced" });
+          if (state.isMobile) state.setMobilePanel(hasPlacement ? "preview" : "result");
+          break;
+        }
+        case "refresh_history": void loadHistoryList(); break;
       }
     }
-  } else {
-    for (const g of snapshot.goods) {
-      boxCount += Math.max(0, Number(g.qty) || 0);
-      totalWeightG += Math.max(0, Number(g.qty) || 0) * Math.max(0, Number(g.weight) || 0) * 1000;
+    if (snapshot) {
+      const saved = { ...buildWorkspaceSnapshot(), updatedAt: snapshot.updatedAt };
+      saveDraftToLocalStorage(saved);
+      void idbPutWorkspace(saved);
+      useHistoryStore.getState().setLastSavedAt(saved.updatedAt);
     }
-  }
-
-  const fillRate = totalCapVol > 0 ? Number(((totalUsedVol / totalCapVol) * 100).toFixed(1)) : 0;
-  const totalWeightKg = Number((totalWeightG / 1000).toFixed(1));
-
-  const firstNames = snapshot.goods
-    .map((g) => g.name.trim())
-    .filter(Boolean)
-    .slice(0, 2);
-  const namePart = firstNames.length
-    ? skuCount > 2
-      ? `${firstNames[0]}等 ${skuCount} 项`
-      : firstNames.join(" / ")
-    : `${skuCount} SKU`;
-  const title = (customTitle || "").trim() || `${containerName} · ${namePart}`;
-
-  return {
-    title,
-    mode: snapshot.mode,
-    containerName,
-    skuCount,
-    boxCount,
-    containerCount,
-    fillRate,
-    totalWeightKg,
-  };
+  });
 }
 
 function toSummary(entry: StoredHistoryEntry): HistorySummary {
@@ -460,9 +468,11 @@ async function pushWorkspaceToServer(snapshot: WorkspaceSnapshot): Promise<boole
       }),
     });
     if (res.ok) {
+      const { updatedAt } = await res.json() as { updatedAt?: number };
+      if (updatedAt === snapshot.updatedAt) acknowledgedLocalRevision = Math.max(acknowledgedLocalRevision, snapshot.updatedAt);
       useHistoryStore.getState().setStorageMode("dual");
-      useHistoryStore.getState().setLastSavedAt(snapshot.updatedAt);
-      return true;
+      if (snapshot.updatedAt >= latestRemoteRevision) useHistoryStore.getState().setLastSavedAt(snapshot.updatedAt);
+      return updatedAt === snapshot.updatedAt;
     }
     if (res.status === 503) {
       useHistoryStore.getState().setStorageMode("local");
@@ -708,7 +718,7 @@ export function useWorkspacePersistence(): void {
     (async () => {
       // Restore full snapshot (including PackingResult) from IndexedDB
       const idbSnap = await idbGetWorkspace();
-      if (active && idbSnap && !userMutatedSinceBoot) {
+      if (active && idbSnap && !userMutatedSinceBoot && !latestRemoteRevision) {
         if (idbSnap.updatedAt >= localDraftTs) {
           restoredDraftFlag = true;
           applySnapshotToStore(idbSnap, true);
@@ -739,7 +749,7 @@ export function useWorkspacePersistence(): void {
           const data = (await res.json()) as { session?: { updatedAt: number; payload?: WorkspaceSnapshot } | null };
           useHistoryStore.getState().setStorageMode("dual");
           const serverSnap = data.session?.payload;
-          if (serverSnap && serverSnap.v === 1 && !userMutatedSinceBoot) {
+          if (serverSnap && serverSnap.v === 1 && !userMutatedSinceBoot && data.session!.updatedAt > latestRemoteRevision) {
             if (data.session!.updatedAt > bestLocalTs) {
               restoredDraftFlag = true;
               applySnapshotToStore(serverSnap, true);
@@ -775,6 +785,13 @@ export function useWorkspacePersistence(): void {
     let draftTimer: number | null = null;
     let idbTimer: number | null = null;
     let serverTimer: number | null = null;
+    const clearPending = () => {
+      if (draftTimer !== null) window.clearTimeout(draftTimer);
+      if (idbTimer !== null) window.clearTimeout(idbTimer);
+      if (serverTimer !== null) window.clearTimeout(serverTimer);
+      draftTimer = idbTimer = serverTimer = null;
+    };
+    cancelPendingWorkspaceFlush = clearPending;
 
     const unsubscribe = useAppStore.subscribe((state, prev) => {
       if (restoringGuard) return;
@@ -852,9 +869,8 @@ export function useWorkspacePersistence(): void {
     return () => {
       active = false;
       unsubscribe();
-      if (draftTimer !== null) window.clearTimeout(draftTimer);
-      if (idbTimer !== null) window.clearTimeout(idbTimer);
-      if (serverTimer !== null) window.clearTimeout(serverTimer);
+      clearPending();
+      cancelPendingWorkspaceFlush = () => {};
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onVisibility);
     };

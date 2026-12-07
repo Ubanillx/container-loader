@@ -33,6 +33,12 @@ const MAX_HISTORY_PER_CLIENT = 100;
 let dbInstance: DatabaseSync | null = null;
 let dbInitError: Error | null = null;
 
+export function closeHistoryDb(): void {
+  dbInstance?.close();
+  dbInstance = null;
+  dbInitError = null;
+}
+
 function resolveDbPath(): string {
   const custom = (process.env.HISTORY_DB_PATH || "").trim();
   if (custom) return path.resolve(custom);
@@ -125,14 +131,16 @@ export function saveWorkspaceSession(clientId: string, updatedAt: number, payloa
   const cid = sanitizeClientId(clientId);
   const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? Math.floor(updatedAt) : Date.now();
   const json = JSON.stringify(payload);
-  db.prepare(`
+  const write = db.prepare(`
     INSERT INTO workspace_sessions (client_id, updated_at, payload_json)
     VALUES (?, ?, ?)
     ON CONFLICT(client_id) DO UPDATE SET
       updated_at = excluded.updated_at,
       payload_json = excluded.payload_json
+    WHERE excluded.updated_at > workspace_sessions.updated_at
   `).run(cid, ts, json);
-  return { clientId: cid, updatedAt: ts, payload };
+  const incoming = { clientId: cid, updatedAt: ts, payload };
+  return Number(write.changes) === 0 ? getWorkspaceSession(cid) ?? incoming : incoming;
 }
 
 export function listHistorySummaries(clientId: string, query?: string, limit = 60): HistorySummary[] {

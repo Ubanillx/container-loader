@@ -35,7 +35,7 @@
 - **工作台核心模块**：
   - 顶部命令与进度：`src/components/app/WorkspaceHeader.tsx`、`src/components/app/TopmaxLogo.tsx`、`src/components/app/ActionBar.tsx`、`src/components/app/ComputingOverlay.tsx`。
   - 左侧货物检查器：`src/components/app/LeftRail.tsx`、`src/components/goods/GoodsPanel.tsx`、`src/components/goods/GoodsCard.tsx`、`src/components/goods/SkuSection.tsx`。
-  - 右侧业务抽屉：`src/components/setup/ContainerSetupCard.tsx`（统一柜源配置）、`src/components/history/HistoryPanel.tsx`（历史记录）。
+  - 右侧业务抽屉：`src/components/setup/ContainerSetupCard.tsx`（统一柜源配置）、`src/components/history/HistoryPanel.tsx`（历史记录）、`src/components/lab/AiLabPanel.tsx`（桌面停靠顶栏下方 `48px` 的非阻断 Codex + MCP 操控抽屉）。
   - 3D 舞台与多柜结果：`src/components/viewer/Viewer3D.tsx`、`src/components/viewer/Hud.tsx`、`src/components/results/FleetSummaryBar.tsx`、`src/components/results/ContainerSwitcher.tsx`、`src/components/results/ResultsDock.tsx`、`src/components/results/UnplacedList.tsx`。
 
 ## 样板页面

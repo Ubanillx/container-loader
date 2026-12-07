@@ -39,6 +39,7 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
   const weightNotice = weightIssue ? t("results.warningFleetScope", { warning: weightIssue }) : null;
   const active = result?.containers[activeContainer];
   const counts = {
+    summary: 0,
     detail: countDetailRows(active, detailCollapsed || isMobile),
     unplaced: distribution.unplacedCount,
     warnings: warnings.length + Number(Boolean(weightNotice)),
@@ -50,10 +51,13 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
       <Tabs.Root className="dock-tabs" value={tab} onValueChange={(next) => useLayoutStore.setState({ dockTab: next as DockTab })}>
         <DockHeader tab={tab} collapsed={collapsed} maximized={maximized} canExpand={canExpand} counts={counts} metrics={metrics}
           onToggle={onToggle} onToggleMax={onToggleMax} />
-        <Collapsible.Content id="rightCol" className="evidence-content" data-overview={Boolean(active && tab === "detail")} forceMount hidden={collapsed}
+        <Collapsible.Content id="rightCol" className="evidence-content" data-overview={Boolean(active && tab === "detail")} forceMount hidden={collapsed && !isMobile}
           role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-result" : undefined}>
-          {result ? null : <p className="empty-result">{t("empty.title")}</p>}
+          {result && (tab !== "summary" || active) ? null : <p className="empty-result">{t("empty.title")}</p>}
           {active && tab === "detail" && <SummaryArea metrics={metrics} />}
+          <Tabs.Content className="dock-pane dock-pane-summary" value="summary" forceMount>
+            {active && tab === "summary" ? <SummaryArea metrics={metrics} /> : null}
+          </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-detail" value="detail" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.detailTitle") : undefined}>
             <DetailArea onSelectGood={onSelectGood} />

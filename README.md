@@ -1,6 +1,6 @@
 # 集装箱装柜计算器（Container Loader）
 
-3D 集装箱装柜计算工具：自动装载、托盘规划、同规格网格排布方案（点击切换）、手动摆放、Excel/PDF 导入导出、三语界面（中/英/日）、AI 读单与方案解读。
+3D 集装箱装柜计算工具，支持自动装载、托盘规划、手动摆放、Excel/PDF 导入导出和中英日三语界面。Codex 助手可以读单，并通过 MCP 修改货物和柜源、计算装柜方案及切换 3D 结果。
 本项目由原始离线单文件版（`git tag baseline` 可回溯）重构为标准 Next.js 架构。
 
 ## 技术栈
@@ -8,7 +8,7 @@
 - Next.js（App Router）+ React + TypeScript（strict）+ Tailwind CSS
 - three.js r160（3D 预览）、SheetJS xlsx（导入/导出）、jsPDF 2.5.1（PDF：Canvas 画页 + 3D 截图）、pdfjs-dist 3.11（AI 读单 PDF 文本）
 - zustand（状态）、Vitest（引擎等价性测试）
-- 装箱算法运行在 Web Worker 中（`src/lib/packing/`），与旧版逐字节等价（`tests/packing/parity.test.ts`）
+- 浏览器和 MCP 复用 `src/lib/packing/` 装箱引擎。浏览器手动触发的计算在 Web Worker 中运行，遗留单柜输出由 `tests/packing/parity.test.ts` 校验。
 
 ## 运行
 
@@ -26,33 +26,31 @@ npm test             # Vitest（含新旧引擎等价性）
 
 ## 部署说明
 
-- **标准 Node 部署**：`npm run build` 后 `npm start`（默认 3000 端口）。API 路由（`/api/ai/chat`）需要 Node 运行时。
-- **请求体限制**：自建 Node 下服务端上限 12MB（超出返回 413）；Vercel 平台请求体上限约 **4.5MB**，由平台先拒，AI 读单图片依赖客户端压缩（≤2048px / JPEG / 单图 ≤2MB）以适配。
-- **函数时长**：AI 代理路由声明 `maxDuration = 300`（Vercel 套餐上限以内生效）；上游超时统一 240s。
-- **反向代理**：同源校验基于请求 Host（支持 `X-Forwarded-Host`/`X-Forwarded-Proto`）；代理必须**覆盖（而非追加）** `X-Forwarded-*` 头并透传 `Host`；限流按 `X-Forwarded-For`/`X-Real-IP` 取 IP，请将服务置于可信反向代理之后（由代理写入这两个头）。
-- 额外允许的跨源可用 `AI_ALLOWED_ORIGINS` 配置（逗号分隔）。
+- 自托管 Node.js 22.13+。执行 `npm run build`，再执行 `npm start`。Codex 子进程和 SQLite 由应用所在机器托管。
+- Codex 与 MCP 路由接受同源浏览器请求和本机回环客户端请求。使用反向代理时，让代理覆盖客户端发送的 `X-Forwarded-*`，透传 Host，并关闭 SSE 缓冲。工作台端口需可从应用所在机器的 `127.0.0.1` 访问。
 
-## AI 实验室配置（可选）
+## Codex 助手（可选）
 
-AI 读单 / AI 智能计算 / AI 方案解读通过服务端代理转发到 OpenAI 兼容网关（newapi / LiteLLM / Higress 等）：
+在应用运行帐号下安装并配置 Codex CLI。可用 `codex --version` 和 `/api/codex/status` 检查。本项目在 Codex CLI `0.174.0` 上验证。默认从 `PATH` 查找 `codex`，可在 `.env.local` 中用 `CODEX_BIN` 指定可执行文件。默认模型及图片能力来自本机 Codex 配置和模型目录。
 
-```bash
-cp .env.example .env.local
-# 编辑 .env.local：
-# AI_BASE_URL=https://your-gateway.example.com/v1
-# AI_API_KEY=sk-...
-# AI_MODEL=your-text-model
-# AI_VISION_MODEL=your-vision-model   # 图片读单需要
+打开工作台右上角的 Codex 助手即可发送指令。自动配柜和分析使用本地装柜引擎。多柜演示会替换当前货物清单及柜源，现有方案可先通过历史功能保存。
+
+外部 MCP 客户端可连接 `http://127.0.0.1:3000/api/mcp`。使用 stdio 的客户端可将以下命令配置为 MCP 服务，工作目录设为本项目目录。
+
+```sh
+node scripts/mcp-server.mjs
 ```
 
-未配置时 AI 功能会给出明确提示，不影响本地计算与导出。
+自定义端口时，在该 MCP 客户端的环境变量中将 `CONTAINER_LOADER_MCP_URL` 设为实际地址。外部工具可显式传入 `clientId`，省略时使用最近活跃且仍连接的浏览器工作台。
 
 ## 目录结构
 
 ```
-src/app/             # 页面、全局样式、API Route（ai 代理）
+src/app/             # 页面、全局样式、Codex / MCP / 工作台 API
 src/components/      # setup / goods / viewer / results / manual / lab / app 壳
 src/lib/packing/     # 装箱引擎（TS 移植）+ Worker 协议壳
+src/lib/codex/       # Codex App Server JSON-RPC、进程和会话
+src/lib/mcp/         # MCP 工具、工作台同步和协议
 src/lib/             # store、compute 编排、i18n、导入导出、format/goods 工具
 tests/packing/       # 新旧引擎等价性测试（旧 Worker 仅作测试夹具）
 ```
