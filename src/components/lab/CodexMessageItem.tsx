@@ -1,10 +1,12 @@
 "use client";
 
-import { useId, useState } from "react";
-import { CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
-import { CollapsibleBlock } from "@/components/ui/CollapsibleBlock";
+import { useEffect, useState } from "react";
+import { ChevronDown, CircleCheck, CircleX, LoaderCircle } from "lucide-react";
+import { Collapsible } from "radix-ui";
+import { Button } from "@/components/ui/Button";
 import { useT } from "@/lib/i18n/useT";
 import type { CodexToolStep } from "@/lib/ai/client";
+import { percent } from "@/components/results/resultMetrics";
 
 function inline(text: string) {
   return text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g).map((part, index) => {
@@ -38,26 +40,61 @@ export function CodexMessageText({ text }: { text: string }) {
   return <div className="codex-message-text">{blocks}</div>;
 }
 
-export function CodexToolCard({ step }: { step: CodexToolStep }) {
-  const { t } = useT();
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const Icon = step.status === "inProgress" ? LoaderCircle : step.status === "completed" ? CircleCheck : CircleAlert;
+export function CodexToolRow({ step, interrupted }: { step: CodexToolStep; interrupted: boolean }) {
+  const { t, lang } = useT();
+  const status = interrupted && step.status === "inProgress" ? "interrupted" : step.status;
+  const Icon = status === "inProgress" ? LoaderCircle : status === "completed" ? CircleCheck : CircleX;
   const translationKey = `lab.tool.${step.tool}`;
   const translated = t(translationKey);
-  return <article className="codex-step" data-status={step.status}>
-    <div className="codex-step-head">
-      <Icon className="codex-step-icon" size={15} aria-label={t(`lab.step.${step.status}`)} role="img" />
-      <span className="codex-step-name">
-        <strong>{translated === translationKey ? step.tool : translated}</strong>
-        <code>{step.server === "container_loader" ? step.tool : `${step.server}/${step.tool}`}</code>
+  const values = Object.fromEntries(Object.entries(step.outcome?.values ?? {}).map(([key, value]) => [
+    key, key === "rate" ? percent(value) : value.toLocaleString(lang),
+  ]));
+  const summary = step.error || (step.outcome && t(`lab.outcome.${step.outcome.key}`, values));
+  const hasDetails = step.arguments !== undefined || Boolean(step.summary || step.error);
+  const head = <>
+    <span className="codex-step-head">
+      <Icon className="codex-step-icon" size={15} aria-hidden="true" />
+      <strong className="codex-step-name">{translated === translationKey ? step.tool : translated}</strong>
+      <span className="codex-step-state">{t(`lab.step.${status}`)}
+        {step.durationMs !== undefined && ` · ${step.durationMs.toLocaleString(lang)} ms`}
       </span>
-      {step.durationMs !== undefined && <span className="codex-step-duration">{step.durationMs} ms</span>}
-    </div>
-    {(step.arguments !== undefined || step.summary || step.error) && <CollapsibleBlock id={`${id}-tool`} triggerId={`${id}-toggle`}
-      label={t("lab.step.details")} open={open} onOpenChange={setOpen}>
-      {step.arguments !== undefined && <div><span>{t("lab.step.arguments")}</span><pre>{JSON.stringify(step.arguments, null, 2)}</pre></div>}
-      {(step.summary || step.error) && <div><span>{t(step.error ? "lab.step.failed" : "lab.step.result")}</span><pre>{step.error || step.summary}</pre></div>}
-    </CollapsibleBlock>}
-  </article>;
+      {hasDetails && <ChevronDown className="codex-step-chevron" size={13} aria-hidden="true" />}
+    </span>
+    {summary && <span className="codex-step-summary">{summary}</span>}
+  </>;
+  if (!hasDetails) return <div className="codex-step" data-status={status}>{head}</div>;
+  return <Collapsible.Root className="codex-step" data-status={status}>
+    <Collapsible.Trigger asChild><Button variant="ghost" className="codex-step-trigger">{head}</Button></Collapsible.Trigger>
+    <Collapsible.Content className="codex-step-details">
+      <code>{`${step.server}/${step.tool}`}</code>
+      {step.arguments !== undefined && <div><span>{t("lab.step.arguments")}</span><ToolJson value={step.arguments} /></div>}
+      {(step.summary || step.error) && <div>
+        <span>{t(step.error ? "lab.step.failed" : "lab.step.result")}</span>
+        <pre>{step.error || formatResult(step.summary ?? "")}</pre>
+      </div>}
+    </Collapsible.Content>
+  </Collapsible.Root>;
+}
+
+function ToolJson({ value }: { value: unknown }) {
+  return <pre>{JSON.stringify(value, null, 2)}</pre>;
+}
+
+function formatResult(text: string) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+export function CodexWorkingMessage({ startedAt }: { startedAt: number }) {
+  const { t } = useT();
+  const [seconds, setSeconds] = useState(() => Math.floor((Date.now() - startedAt) / 1000));
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+  return <div className="codex-working">
+    <p className="codex-pending"><LoaderCircle size={15} aria-hidden="true" /><span role="status">{t("lab.working")}</span>
+      {seconds >= 5 && <span className="codex-muted">{t("lab.waited", { n: seconds })}</span>}
+    </p>
+    {seconds >= 30 && <p className="codex-muted codex-step-summary">{t("lab.waitingLong")}</p>}
+  </div>;
 }

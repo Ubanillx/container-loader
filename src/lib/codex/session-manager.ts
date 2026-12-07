@@ -4,6 +4,7 @@ import { codexMcpScope } from "@/lib/mcp/scope";
 import { isRecord, RequestInputError } from "@/lib/server/workbenchRequest";
 import { CodexRpcError, safeCodexError, type CodexClient } from "./client";
 import { codexProcess } from "./process-manager";
+import { describeToolOutcome, parseToolResult } from "./tool-outcome";
 import type { CodexEvent, CodexThread, CodexToolStep, CodexTurn, CodexUserInput, RpcNotification } from "./types";
 
 interface ThreadReply { thread: { id: string }; model: string }
@@ -58,13 +59,18 @@ function toolStep(item: Record<string, unknown>): CodexToolStep {
   const error = isRecord(item.error) && typeof item.error.message === "string" ? item.error.message : undefined;
   const content = Array.isArray(result?.content) ? result.content : [];
   const firstText = content.find((part) => isRecord(part) && part.type === "text" && typeof part.text === "string");
-  const summary = typeof firstText?.text === "string" ? firstText.text.slice(0, 3000) : undefined;
+  const text = typeof firstText?.text === "string" ? firstText.text : undefined;
+  const data = result?.structuredContent ?? parseToolResult(text);
+  const summary = text ?? (data === undefined ? undefined : JSON.stringify(data));
   const failed = item.status === "failed" || Boolean(error || result?.isError);
   return {
     id: String(item.id), server: String(item.server), tool: String(item.tool),
     status: failed ? "failed" : item.status === "completed" ? "completed" : "inProgress",
     arguments: item.arguments, durationMs: typeof item.durationMs === "number" ? item.durationMs : undefined,
-    ...(failed ? { error: error && item.server !== "container_loader" ? "MCP 工具调用失败" : (error ?? summary ?? "MCP 工具调用失败").slice(0, 1000) } : { summary }),
+    ...(failed ? { error: error && item.server !== "container_loader" ? "MCP 工具调用失败" : (error ?? summary ?? "MCP 工具调用失败").slice(0, 1000) } : {
+      summary,
+      outcome: item.status === "completed" ? describeToolOutcome(String(item.tool), data) : undefined,
+    }),
   };
 }
 

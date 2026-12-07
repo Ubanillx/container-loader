@@ -25,6 +25,7 @@ export interface CodexStatus {
   models: CodexModel[];
   mcpConnected: boolean;
   mcpToolCount: number;
+  mcpToolNames?: string[];
   mcpUrl: string;
   error?: string;
   diagnostics?: string[];
@@ -44,6 +45,7 @@ export interface CodexToolStep {
   arguments?: unknown;
   durationMs?: number;
   summary?: string;
+  outcome?: { key: string; values?: Record<string, number> };
   error?: string;
 }
 export type CodexEvent = WorkspaceEvent |

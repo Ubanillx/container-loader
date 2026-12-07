@@ -1,4 +1,6 @@
-export const ATTACHMENT_ACCEPT = ".txt,.csv,.md,.xlsx,.xls,.pdf,.png,.jpg,.jpeg,.webp";
+export const DOCUMENT_ACCEPT = ".txt,.csv,.md,.xlsx,.xls,.pdf";
+export const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp";
+const imageExtensions = [".png", ".jpg", ".jpeg", ".webp"];
 
 const MAX_TEXT_CHARS = 24_000;
 const MAX_PDF_PAGES = 20;
@@ -6,6 +8,10 @@ const MAX_PDF_PAGES = 20;
 export type CodexAttachment = { name: string; truncated: boolean } & (
   { kind: "text"; content: string } | { kind: "image"; dataUrl: string }
 );
+
+export function isCodexImage(file: File) {
+  return imageExtensions.some((extension) => file.name.toLowerCase().endsWith(extension)) || IMAGE_ACCEPT.split(",").includes(file.type);
+}
 
 export class AttachmentError extends Error {
   constructor(readonly reason: "unsupported" | "empty" | "scannedPdf" | "unreadable") { super(reason); }
@@ -150,9 +156,10 @@ async function extractPdfText(file: File) {
 export async function readCodexAttachment(file: File): Promise<CodexAttachment> {
   const name = file.name.slice(0, 255);
   const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-  if (!ATTACHMENT_ACCEPT.split(",").includes(extension)) throw new AttachmentError("unsupported");
+  const image = isCodexImage(file);
+  if (!image && !DOCUMENT_ACCEPT.split(",").includes(extension)) throw new AttachmentError("unsupported");
   if (!file.size) throw new AttachmentError("empty");
-  if (/^\.(png|jpe?g|webp)$/.test(extension)) {
+  if (image) {
     return { name, kind: "image", dataUrl: await compressImageToDataUrl(file), truncated: false };
   }
   let content: string;
