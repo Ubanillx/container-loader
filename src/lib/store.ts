@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { defaultContainer } from "./packing/job";
 import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, requiresFleetPacking } from "./fleetConfig";
-import type { Goods, Lang, ManualBox, PackOrder, PackingResult, Unit } from "./packing/types";
+import type { Goods, Lang, ManualBox, PackOrder, PackingProgress, PackingResult, Unit } from "./packing/types";
 
 export interface ContainerFormState {
   ctype: string;
@@ -81,9 +81,10 @@ interface AppState {
   lastAuto: PackingResult | null;
   planIdx: number;
   computing: boolean;
+  computeStartedAt: number | null;
   exportingPdf: boolean;
   calcState: string;
-  progress: { phase: string; completed: number; total: number } | null;
+  progress: PackingProgress | null;
   activeContainer: number;
   viewScope: "single" | "all";
   detailCollapsed: boolean;
@@ -153,6 +154,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   lastAuto: null,
   planIdx: 0,
   computing: false,
+  computeStartedAt: null,
   exportingPdf: false,
   calcState: "",
   progress: null,
@@ -218,7 +220,10 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setLastAuto: (result) => set({ lastAuto: result }),
   setPlanIdx: (idx) => set({ planIdx: idx }),
   setComputing: (computing, calcState) =>
-    set((s) => ({ computing, calcState: calcState ?? s.calcState })),
+    set((s) => ({
+      computing, calcState: calcState ?? s.calcState, progress: null,
+      computeStartedAt: computing ? performance.now() : null,
+    })),
   setCalcState: (text) => set({ calcState: text }),
   setProgress: (progress) => set({ progress }),
   setActiveContainer: (idx) => set((s) => (idx === s.activeContainer && s.viewScope === "single") || !s.result?.containers[idx] ? s : {

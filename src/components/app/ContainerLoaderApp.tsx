@@ -201,16 +201,16 @@ export function ContainerLoaderApp() {
           <div id="midCol" role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-preview" : undefined}>
             {result && result.containers.length > 0 ? <Viewer3D distribution={distribution.skus}
               onShowContainer={(id, index) => showSkuInContainer(id, index, true)} onShowUnplaced={showUnplaced} /> : <EmptyHint noPlacement={!!result} />}
-            <ComputingOverlay />
           </div>
           {result ? <Splitter className="splitter-dock" orientation="horizontal" reverse targetRef={workspaceRef} cssVar="--dock-h"
             value={layout.dockHeight} {...layout.dock} collapsed={layout.dockCollapsed} collapseBelow={DOCK_SNAP} disabled={!layout.dock.fits}
             onCommit={layout.resizeDock} onCollapse={layout.toggleDock} ariaControls="evidenceDock" ariaLabel={t("layout.dockResize")} /> : null}
           <ResultsDock collapsed={layout.dockCollapsed} maximized={layout.dockMax} canExpand={layout.dock.fits || revealDock} onToggle={layout.toggleDock}
             onToggleMax={layout.toggleDockMax} onSelectGood={selectGood} onEditGood={editGood} distribution={distribution} unplacedTarget={unplacedTarget} />
+          <ComputingOverlay />
         </div>
       </div>
-      <p id="calcState" className={(computing && isMobile) || (!computing && calcState && !calcState.startsWith(t("calc.complete"))) ? "workspace-status" : "sr-only"} role="status">{calcState}</p>
+      <p id="calcState" className={!computing && calcState && !calcState.startsWith(t("calc.complete")) ? "workspace-status" : "sr-only"} role="status">{calcState}</p>
       <div className="mcp-toast-region" role="status" aria-live="polite">
         {mcpToast && <div className="mcp-toast"><CircleCheck size={16} aria-hidden="true" />{t("lab.mcpToast", { tool: t(`lab.tool.${mcpToast.sourceTool}`) })}</div>}
       </div>

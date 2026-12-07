@@ -16,13 +16,13 @@ import type {
   PackOrder,
   PackedItem,
   PackingJob,
-  PackingProgress,
   PackingResult,
   PlanOption,
   UnplacedItem,
 } from "./types";
 import { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
 import { solveFleet } from "./fleetSolver";
+import { createPackingProgress, type PackingProgressObserver } from "./progress";
 import {
   SpatialHash,
   type SupportLink,
@@ -1434,8 +1434,10 @@ function packingSpec(job: PackingJob, spec: ContainerSpec): ContainerSpec {
 }
 
 /** Search deterministic container sequences using the existing single-container packer. */
-export function packFleet(job: PackingJob): PackingResult {
-  if (!job.fleet) return runPackingJob(job).result;
+export function packFleet(job: PackingJob, onProgress?: PackingProgressObserver): PackingResult {
+  if (!job.fleet) return runPackingJob(job, onProgress).result;
+  const progress = onProgress && createPackingProgress(job.lang, "fleet", ["prepare", "baseline", "search", "consolidate", "validate"], 1, onProgress);
+  progress?.start("prepare", progress.text("checkingFleet"));
   if (!job.fleet.length) throw new Error("请至少选择一种可用货柜");
   setPackingLang(job.lang);
   setPlanIndex(job.planIndex);
@@ -1468,18 +1470,16 @@ export function packFleet(job: PackingJob): PackingResult {
   if (job.fleetMaxTotal !== undefined && (!Number.isSafeInteger(job.fleetMaxTotal) || job.fleetMaxTotal < 0)) {
     throw new Error("柜队总数上限无效");
   }
-  return solveFleet(job, options, fixed, auto[0], { buildItems, pack, calculateAutoQuantity });
+  return solveFleet(job, options, fixed, auto[0], { buildItems, pack, calculateAutoQuantity }, progress);
 }
 
 export function runPackingJob(
   job: PackingJob,
-  onProgress: (progress: PackingProgress) => void = () => {}
+  onProgress?: PackingProgressObserver,
 ): PackingJobOutput {
   if (job.fleet) {
-    onProgress({ phase: "packing", completed: 0, total: 1 });
-    const result = packFleet(job);
+    const result = packFleet(job, onProgress);
     const goods = job.goods.map((good) => ({ ...good, ...(result.autoFilled && toCount(good.qty) === 0 ? { qty: result.autoFilled.qty } : {}) }));
-    onProgress({ phase: "done", completed: 1, total: 1 });
     return { result, goods };
   }
   setPackingLang(job.lang);
@@ -1489,10 +1489,14 @@ export function runPackingJob(
   if (job.uniformOrientation !== undefined) spec.uniformOrientation = !!job.uniformOrientation;
   const primaryOrder: PackOrder = PACK_ORDERS.includes(job.order) ? job.order : "bottom";
   const orderList = [primaryOrder, ...PACK_ORDERS.filter((order) => order !== primaryOrder)];
+  const hasAuto = onProgress && Array.isArray(job.goods) && job.goods.some((good) => good && toCount(good.qty) === 0);
+  const progress = onProgress && createPackingProgress(job.lang, "single",
+    hasAuto ? ["prepare", "auto", "search", "validate"] : ["prepare", "search", "validate"], orderList.length, onProgress);
   const previousDeadline = getPackingDeadline();
   const budget = Math.max(100, Math.min(25e3, Number(job.timeBudgetMs) || 2e4));
   setPackingDeadline(Date.now() + budget);
   try {
+    progress?.start("prepare", progress.text("checkingCargo"));
     validateGoodsInput(job.goods);
     const goodsList: Goods[] = job.goods.map((good) => ({ ...good }));
     setPlanIndex(Math.max(0, Number(job.planIndex) || 0));
@@ -1516,7 +1520,10 @@ export function runPackingJob(
     if (autoGoods.length > 1) throw new Error("每次只能有一个货物数量留空或填 0");
     let autoFilled: { name: string; qty: number } | null = null;
     if (autoGoods.length) {
-      onProgress({ phase: "auto", completed: 0, total: orderList.length });
+      progress?.finish("prepare", progress.text("cargoSummary", {
+        skus: goodsList.length, units: goodsList.reduce((sum, good) => sum + toCount(good.qty), 0),
+      }));
+      progress?.start("auto", autoGoods[0].name, null);
       const estimate = calculateAutoQuantity(autoGoods[0], spec, gap, primaryOrder, goodsList);
       if (estimate.error) throw new Error(estimate.error);
       autoGoods[0].qty = estimate.qty;
@@ -1524,13 +1531,29 @@ export function runPackingJob(
     }
     const units = buildItems(goodsList, spec);
     if (!units.length) throw new Error("请先录入有效货物");
+    if (autoFilled) {
+      progress?.finish("auto", progress.text("unitCount", { units: autoFilled.qty }));
+    } else {
+      progress?.finish("prepare", progress.text("cargoSummary", {
+        skus: goodsList.length, units: units.reduce((sum, item) => sum + item.count, 0),
+      }));
+    }
 
     let best: PackingResult | null = null;
+    let bestLoadRate = 0;
     let exhausted = false;
     const compared: NonNullable<PackingResult["orderComparison"]> = [];
     const rejected: PackOrder[] = [];
     for (let index = 0; index < orderList.length; index++) {
-      onProgress({ phase: "packing", completed: index, total: orderList.length });
+      if (progress) {
+        const detail = progress.text("orderTrial", {
+          current: index + 1, total: orderList.length, order: progress.text(`order.${orderList[index]}`),
+        });
+        const metrics = { trials: index, bestContainers: best?.containers.length };
+        const label = best ? `${detail} · ${progress.text("bestLoadRate", { rate: Math.round(bestLoadRate * 1000) / 10 })}` : detail;
+        if (index === 0) progress.start("search", label, 0, 0, metrics);
+        else progress.update("search", label, index / orderList.length, index, metrics);
+      }
       try {
         checkPackingTime();
         const candidate = pack(units, spec, gap, orderList[index]);
@@ -1546,6 +1569,7 @@ export function runPackingJob(
         });
         if (!(best && !betterThan(candidate, best))) {
           best = candidate;
+          bestLoadRate = compared.at(-1)!.loadRate;
           best.wonOrder = orderList[index];
         }
       } catch (err) {
@@ -1569,6 +1593,11 @@ export function runPackingJob(
       throw err;
     }
     const winner = best as PackingResult;
+    const metrics = progress && { trials: compared.length + rejected.length, bestContainers: winner.containers.length };
+    progress?.finish("search", progress.text("orderSummary", {
+      count: compared.length, rate: Math.round(bestLoadRate * 1000) / 10,
+    }), compared.length, metrics);
+    progress?.start("validate", progress.text("checkingResult"), null, compared.length, metrics);
     winner.orderComparison = compared;
     winner.autoFilled = autoFilled;
     winner.budgetExhausted = exhausted;
@@ -1598,7 +1627,9 @@ export function runPackingJob(
         0
       ) + countUnplaced(winner);
     if (unitCount !== placedCount) throw new Error("装载数量校验失败，请重试");
-    onProgress({ phase: "done", completed: compared.length, total: orderList.length });
+    progress?.finish("validate", progress.text("containerCount", { count: winner.containers.length }), compared.length, {
+      ...metrics, totalUnits: unitCount, placedUnits: unitCount - countUnplaced(winner),
+    });
     return { result: winner, goods: goodsList };
   } finally {
     setPackingDeadline(previousDeadline);

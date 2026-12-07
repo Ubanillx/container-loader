@@ -6,6 +6,7 @@ import { useAppStore } from "./store";
 import { translate } from "./i18n/useT";
 import { buildPackingJob } from "./packing/job";
 import { runPackingJob, type PackingHandle } from "./packing/client";
+import { packingStepKey } from "./packing/progress";
 import type { PackingResult } from "./packing/types";
 import { containerSourceSignature } from "./fleetConfig";
 import { useLayoutStore } from "./layoutStore";
@@ -26,9 +27,7 @@ export function cancelAutoCompute(): void {
     activeHandle = null;
   }
   if (s.computing) {
-    s.setComputing(false);
-    s.setProgress(null);
-    s.setCalcState(translate(s.lang, "calc.cancelled"));
+    s.setComputing(false, translate(s.lang, "calc.cancelled"));
   }
 }
 
@@ -81,11 +80,15 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
 
   const submittedInputs = inputSignature(packingInputs);
 
-  activeHandle = runPackingJob(job, {
+  const handle = runPackingJob(job, {
     onProgress: (progress) => {
       const cur = useAppStore.getState();
-      cur.setProgress({ ...progress });
-      if (progress.phase === "auto") {
+      if (!cur.computing) return;
+      cur.setProgress(progress);
+      if (progress.stepId && progress.phase !== "done") {
+        const title = t(packingStepKey(progress.stepId, progress.mode));
+        if (title !== cur.calcState) cur.setCalcState(title);
+      } else if (progress.phase === "auto") {
         cur.setCalcState(t("calc.estimating"));
       } else if (progress.phase === "packing") {
         cur.setCalcState(t("calc.comparing", { done: progress.completed, total: progress.total }));
@@ -95,7 +98,6 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
       activeHandle = null;
       const cur = useAppStore.getState();
       cur.setComputing(false);
-      cur.setProgress(null);
       if (inputSignature(cur) !== submittedInputs) {
         cur.setCalcState(t("calc.inputChanged"));
         return;
@@ -107,16 +109,15 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
     onError: (message, kind) => {
       activeHandle = null;
       const cur = useAppStore.getState();
-      cur.setComputing(false);
-      cur.setProgress(null);
       if (kind === "timeout") {
-        cur.setCalcState(t("calc.timeout"));
+        cur.setComputing(false, t("calc.timeout"));
         return;
       }
-      cur.setCalcState(t("calc.failedRetained"));
+      cur.setComputing(false, t("calc.failedRetained"));
       alert(message);
     },
   });
+  if (useAppStore.getState().computing) activeHandle = handle;
 }
 
 function applyResult(

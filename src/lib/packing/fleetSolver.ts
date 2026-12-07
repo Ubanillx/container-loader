@@ -1,11 +1,12 @@
 import { translate } from "../i18n/translate";
 import { DEFAULT_FLEET_TIME_BUDGET_MS } from "./constants";
 import { manualOrientationLock, orientations, resolveOrientationLock } from "./orientation";
+import type { createPackingProgress } from "./progress";
 import { diagnoseFleetUnplaced } from "./unplacedReason";
 import { toCount, toGrams, toMm, usableHeight } from "./units";
 import { getPackingDeadline, setPackingDeadline } from "./validate";
 import type { buildItems, calculateAutoQuantity, pack } from "./engine";
-import type { ContainerResult, FleetOption, Goods, PackedItem, PackOrder, PackingJob, PackingResult, UnplacedItem } from "./types";
+import type { ContainerResult, FleetOption, Goods, PackedItem, PackOrder, PackingJob, PackingProgress, PackingResult, UnplacedItem } from "./types";
 
 const TRIAL_BUDGET_MS = 2500;
 const COST_EPS = 1e-9;
@@ -275,6 +276,7 @@ function partitionCargo(
 
 function consolidateFleet(
   complete: State, options: FleetOption[], goods: Goods[], tryLoad: Trial, hasTime: () => boolean, auto?: Goods,
+  onTail?: (tailSize: number, best: State) => void,
 ): State {
   let best = complete;
   const ranked = options.map((_, index) => index).sort((a, b) => optionCost(options[a]) - optionCost(options[b]));
@@ -284,6 +286,7 @@ function consolidateFleet(
     const before = best;
     for (const tailSize of tailSizes) {
       if (tailSize > best.loads.length || !hasTime()) continue;
+      onTail?.(tailSize, best);
       const prefix = best.loads.slice(0, best.loads.length - tailSize);
       const removed = best.loads.slice(prefix.length);
       const prefixCounts = options.map(() => 0);
@@ -349,6 +352,7 @@ function consolidateFleet(
 export function solveFleet(
   job: PackingJob, options: FleetOption[], fixed: Goods[], auto: Goods | undefined,
   engine: { buildItems: typeof buildItems; pack: typeof pack; calculateAutoQuantity: typeof calculateAutoQuantity },
+  progress?: ReturnType<typeof createPackingProgress>,
 ): PackingResult {
   const previousDeadline = getPackingDeadline();
   const startedAt = Date.now();
@@ -362,11 +366,34 @@ export function solveFleet(
     if (now >= deadline) exhausted = true;
     return now < until;
   };
-  const large = cargoCount(fixed) > 600;
+  const totalUnits = cargoCount(fixed);
+  const large = totalUnits > 600;
   const initial: State = { remaining: fixed.map((good) => toCount(good.qty)), counts: options.map(() => 0), loads: [], cost: 0, autoQty: 0 };
   const types = options.map((_, index) => index).filter((index) => options[index].maxCount > 0);
   let bestComplete: State | undefined;
   let bestPartial = initial;
+  let trials = 0;
+  let round = 0;
+  let reportingSearch = false;
+  const hasExplicitCosts = options.some((option) => option.cost !== undefined);
+  const costComplete = options.every((option) => option.cost !== undefined);
+  const metrics = (best = bestComplete): NonNullable<PackingProgress["metrics"]> => {
+    const state = best ?? bestPartial;
+    return {
+      trials, hasExplicitCosts, bestContainers: best?.loads.length, bestCost: costComplete ? best?.cost : undefined,
+      // Automatic cargo has no target quantity until a feasible load is found.
+      totalUnits: totalUnits + state.autoQty,
+      placedUnits: totalUnits - state.remaining.reduce((sum, qty) => sum + qty, 0) + state.autoQty,
+    };
+  };
+  const resultDetail = (best: State) => costComplete
+    ? progress!.text("fleetCost", { count: best.loads.length, cost: best.cost })
+    : progress!.text("containerCount", { count: best.loads.length });
+  const reportSearch = () => {
+    if (progress?.shouldUpdate()) {
+      progress.update("search", progress.text("searchRound", { round, trials }), null, 0, metrics());
+    }
+  };
   const isComplete = (state: State) => !state.remaining.some(Boolean) && (!auto || state.autoQty > 0);
   const canOpen = (state: State, index: number) => state.counts[index] < options[index].maxCount &&
     (job.fleetMaxTotal === undefined || state.loads.length < job.fleetMaxTotal);
@@ -394,6 +421,10 @@ export function solveFleet(
     const key = `${index}|${fillAuto}|${goods.map((good) => `${good.id}:${good.qty}`).join(",")}`;
     const cached = trialMemo.get(key);
     if (cached !== undefined && (!recovery || cached)) return cached ?? undefined;
+    if (progress) {
+      trials++;
+      if (reportingSearch) reportSearch();
+    }
     const trialDeadline = recovery ? recoveryDeadline : Math.min(searchDeadline, Date.now() + TRIAL_BUDGET_MS);
     setPackingDeadline(trialDeadline);
     let timedOut = false;
@@ -445,13 +476,30 @@ export function solveFleet(
   };
 
   try {
+    progress?.finish("prepare", progress.text("cargoSummary", { skus: job.goods.length, units: totalUnits }), 0, metrics());
+
     // Establish complete pure-type incumbents before the mixed beam can discard a cheap start.
     const baselineTypes = large ? [...types].sort((a, b) => capacityVolume(options[b]) - capacityVolume(options[a])) : types;
+    let checkedTypes = 0;
+    if (baselineTypes.length && job.fleetMaxTotal !== 0) {
+      progress?.start("baseline", progress.text("baselineTrial", {
+        type: options[baselineTypes[0]].spec.name, current: 1, total: baselineTypes.length,
+      }), 0, 0, metrics());
+    } else {
+      progress?.skip("baseline", progress.text("noAvailableTypes"), metrics());
+    }
     for (const [position, index] of baselineTypes.entries()) {
       let state = initial;
+      let attempted = false;
       const remainingTypes = baselineTypes.length - position - 1;
       const baselineDeadline = deadline - Math.min(500, budget / (baselineTypes.length + 1)) * remainingTypes;
       while (!isComplete(state) && canOpen(state, index) && hasTime(baselineDeadline)) {
+        if (progress && !attempted && position > 0) {
+          progress.update("baseline", progress.text("baselineTrial", {
+            type: options[index].spec.name, current: position + 1, total: baselineTypes.length,
+          }), checkedTypes / baselineTypes.length, 0, metrics());
+        }
+        attempted = true;
         const goods = remainingGoods(fixed, state);
         let load = tryLoad(index, goods, Boolean(auto && !state.autoQty && !goods.length), false, baselineDeadline);
         if (!load) break;
@@ -462,12 +510,30 @@ export function solveFleet(
         state = addLoad(state, index, load, options, fixed, auto);
         consider(state);
       }
+      if (progress && attempted) {
+        checkedTypes++;
+        progress.update("baseline", progress.text("baselineTrial", {
+          type: options[index].spec.name, current: position + 1, total: baselineTypes.length,
+        }), checkedTypes / baselineTypes.length, 0, metrics());
+      }
     }
+    if (progress && baselineTypes.length && job.fleetMaxTotal !== 0) {
+      progress.finish("baseline", bestComplete ? resultDetail(bestComplete) : progress.text(checkedTypes ? "noCompletePlan" : "budgetReached"), 0, metrics());
+    }
+
+    progress?.start("search", progress.text("checkingFit"), null, 0, metrics());
     const fitMap = new Map<number, boolean[]>(
       fixed.map((good) => [good.id, options.map((option) => canGoodFitOption(good, option, job.gap, engine.buildItems))])
     );
+    reportingSearch = !!progress;
     let beam = [initial];
     while (beam.length && hasTime()) {
+      if (progress) {
+        round++;
+        if (round === 1) {
+          progress.update("search", progress.text("searchRound", { round, trials }), null, 0, metrics());
+        } else reportSearch();
+      }
       const next: { state: State; projectedCost: number }[] = [];
       for (const state of beam) {
         const goods = remainingGoods(fixed, state);
@@ -513,10 +579,26 @@ export function solveFleet(
       }
       beam = selectBeam(next, fixed, large ? 2 : 6);
     }
+    reportingSearch = false;
+    if (progress) {
+      if (round) progress.finish("search", progress.text("searchSummary", { round, trials }), 0, metrics());
+      else progress.finish("search", progress.text("budgetReached"), 0, metrics());
+    }
 
     if (exhausted && !bestComplete) {
       let state = bestPartial;
+      const initialLoads = state.loads.length;
+      let recovering = false;
+      const recoveryDetail = () => progress!.text("recoveryUnits", {
+        count: state.loads.length - initialLoads, units: state.remaining.reduce((sum, qty) => sum + qty, 0),
+      });
       while (!isComplete(state) && Date.now() < recoveryDeadline) {
+        if (progress && !recovering) {
+          recovering = true;
+          progress.start("recovery", recoveryDetail(), null, 0, metrics());
+        } else if (progress?.shouldUpdate()) {
+          progress.update("recovery", recoveryDetail(), null, 0, metrics());
+        }
         const goods = remainingGoods(fixed, state);
         const demand = sumDemand(goods);
         const efficiency = (index: number) => {
@@ -549,6 +631,7 @@ export function solveFleet(
         state = next;
         consider(state);
       }
+      if (recovering) progress?.finish("recovery", recoveryDetail(), 0, metrics());
     }
 
     const placeableFixed = fixed.filter((good) => options.some((_, index) => options[index].maxCount > 0 && fitMap.get(good.id)?.[index]));
@@ -568,16 +651,35 @@ export function solveFleet(
     const benchmark = {
       minContainers: Number.isFinite(minContainers) ? minContainers : Number.isFinite(relaxedMinContainers) ? relaxedMinContainers : 0,
       minCost: Number.isFinite(referenceCost) ? referenceCost : 0,
-      hasExplicitCosts: options.some((option) => option.cost !== undefined),
-      costComplete: options.every((option) => option.cost !== undefined),
+      hasExplicitCosts, costComplete,
     };
-    if (bestComplete && bestComplete.loads.length >= 2 &&
-      (bestComplete.cost > benchmark.minCost + COST_EPS || bestComplete.loads.length > benchmark.minContainers) && hasTime()) {
-      bestComplete = consolidateFleet(bestComplete, options, auto ? [...fixed, auto] : fixed, tryLoad, hasTime, auto);
+    const canImprove = bestComplete && (bestComplete.cost > benchmark.minCost + COST_EPS || bestComplete.loads.length > benchmark.minContainers);
+    if (bestComplete && bestComplete.loads.length >= 2 && canImprove && hasTime()) {
+      const before = bestComplete;
+      let consolidating = false;
+      bestComplete = consolidateFleet(bestComplete, options, auto ? [...fixed, auto] : fixed, tryLoad, hasTime, auto,
+        progress && ((count, best) => {
+          if (!consolidating) {
+            consolidating = true;
+            progress.start("consolidate", progress.text("tailTrial", { count }), null, 0, metrics(best));
+          } else if (progress.shouldUpdate()) {
+            progress.update("consolidate", progress.text("tailTrial", { count }), null, 0, metrics(best));
+          }
+        }));
+      if (consolidating) {
+        progress?.finish("consolidate", bestComplete === before ? progress.text("noCompression") : resultDetail(bestComplete), 0, metrics());
+      } else {
+        progress?.skip("consolidate", progress.text("budgetReached"), metrics());
+      }
+    } else if (progress) {
+      const reason = !bestComplete ? "noCompletePlan" : bestComplete.loads.length < 2 ? "noCompressionNeeded" :
+        canImprove ? "budgetReached" : "lowerBound";
+      progress.skip("consolidate", progress.text(reason), metrics());
     }
     const winner = bestComplete ?? bestPartial;
     // Convert the chosen residual quantities outside trial deadlines.
     setPackingDeadline(previousDeadline);
+    progress?.start("validate", progress.text("checkingResult"), null, 0, metrics());
     const unplaced: UnplacedItem[] = [];
     const leftovers = remainingGoods(fixed, winner);
     if (auto && !winner.autoQty) leftovers.push({ ...auto, qty: 1 });
@@ -617,13 +719,15 @@ export function solveFleet(
     if (benchmark.hasExplicitCosts && !benchmark.costComplete) warnings.push(t("setup.fleetCostPartialWarn"));
     if (unplaced.length) warnings.push(t("results.fleetCargoUnplaced"));
     if (exhausted) warnings.push(t("results.fleetBudgetLimit"));
-    return {
+    const result: PackingResult = {
       containers, unplaced, warnings, spec: job.spec, gap: job.gap,
       interiorVol: job.spec.l * job.spec.w * job.spec.h, maxLoad: job.spec.maxLoad,
       fleetPlan: options.flatMap((option, i) => winner.counts[i] ? [{ type: option.spec.name, count: winner.counts[i] }] : []),
       fleetCost: winner.cost, fleetBudgetExhausted: exhausted, fleetBenchmark: benchmark,
       autoFilled: auto && winner.autoQty ? { name: auto.name, qty: winner.autoQty } : null,
     };
+    progress?.finish("validate", progress.text("containerCount", { count: containers.length }), 1, metrics());
+    return result;
   } finally {
     setPackingDeadline(previousDeadline);
   }

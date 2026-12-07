@@ -278,10 +278,32 @@ export interface PackingResult {
   manual?: boolean;
 }
 
+export type PackingStepId = "prepare" | "auto" | "baseline" | "search" | "recovery" | "consolidate" | "validate";
+
+export interface PackingStep {
+  id: PackingStepId;
+  status: "pending" | "active" | "done" | "skipped";
+  detail?: string;
+  durationMs?: number;
+}
+
 export interface PackingProgress {
   phase: "auto" | "packing" | "done";
   completed: number;
   total: number;
+  mode?: "single" | "fleet";
+  stepId?: PackingStepId;
+  steps?: PackingStep[];
+  /** Proportion of measured work. Open-ended stages report null. */
+  ratio?: number | null;
+  metrics?: {
+    trials?: number;
+    bestContainers?: number;
+    bestCost?: number;
+    hasExplicitCosts?: boolean;
+    placedUnits?: number;
+    totalUnits?: number;
+  };
 }
 
 export type WorkerInMessage = PackingJob;

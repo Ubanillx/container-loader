@@ -1,16 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Play, SlidersHorizontal, X } from "lucide-react";
+import { Play, SlidersHorizontal, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
-import { runAutoCompute } from "@/lib/compute";
+import { cancelAutoCompute, runAutoCompute } from "@/lib/compute";
 import { containerSourceSignature, fleetOptionFromContainer, STANDARD_CONTAINER_TYPES } from "@/lib/fleetConfig";
 import { CONTAINER_TYPES } from "@/lib/goods";
 import { scheduleContainerSetupSync } from "@/lib/goodsReducer";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
+import { ComputingOverlay } from "@/components/app/ComputingOverlay";
 import { AdvancedOptions } from "./AdvancedOptions";
 import { ContainerNumberField, FleetSettings, SharedCargoGap } from "./FleetSettings";
 import { TheoryCapacityBox, useTheoryCapacityState } from "./TheoryCapacityBox";
@@ -92,14 +93,16 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
             <footer className="history-drawer-foot source-footer">
               {auto && submitted && calcState && <span className="source-calc-status" role="status">{calcState}</span>}
               <Dialog.Close asChild><Button variant="ghost" size="xs">{t("setup.sourceDone")}</Button></Dialog.Close>
-              {auto && <Button variant="primary" size="xs" disabled={computing} onClick={() => {
+              {auto && <Button variant="primary" size="xs" onClick={() => {
+                if (computing) { cancelAutoCompute(); return; }
                 useAppStore.getState().setPlanIdx(0);
                 runAutoCompute({ onSuccess: () => changeOpen(false), keepMobilePanel: true, onStart: () => setSubmitted(true) });
               }} aria-busy={computing || undefined}>
-                {computing ? <Loader2 className="calc-btn-spin" size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-                {t(computing ? "action.calculating" : "action.calc")}
+                {computing ? <X size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+                {t(computing ? "action.cancel" : "action.calc")}
               </Button>}
             </footer>
+            {mobile && <ComputingOverlay />}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
