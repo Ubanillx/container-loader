@@ -85,6 +85,9 @@ export interface ContainerSpec {
   doorW: number;
   /** mm */
   doorH: number;
+  /** mm reserved below the container roof */
+  topGap?: number;
+  strictStackLayers?: boolean;
   sameSkuStackOnly?: boolean;
   uniformOrientation?: boolean;
   zonePacking?: boolean;
@@ -116,9 +119,11 @@ export interface PackingJob {
   order: PackOrder;
   sameSkuStackOnly: boolean;
   uniformOrientation: boolean;
+  topGap?: number;
+  strictStackLayers?: boolean;
   lang: Lang;
   planIndex: number;
-  /** 单次计算时间预算（Worker 内 clamp 到 [100, 25000]，默认 20000） */
+  /** 搜索预算：单柜默认 20000ms，柜队默认 12000ms、最多 20000ms */
   timeBudgetMs: number;
 }
 
@@ -202,6 +207,8 @@ export interface ContainerResult {
   /** 克 */
   maxLoad?: number;
   weightBalance?: WeightBalance | null;
+  /** Quoted rate for this container, when available in fleet mode. */
+  fleetUnitCost?: number;
   [key: string]: unknown;
 }
 
@@ -244,6 +251,12 @@ export interface PackingResult {
   fleetPlan?: FleetPlanEntry[];
   fleetCost?: number;
   fleetBudgetExhausted?: boolean;
+  fleetBenchmark?: {
+    minContainers: number;
+    minCost: number;
+    costComplete: boolean;
+    hasExplicitCosts: boolean;
+  };
   containers: ContainerResult[];
   unplaced: UnplacedItem[];
   warnings: string[];

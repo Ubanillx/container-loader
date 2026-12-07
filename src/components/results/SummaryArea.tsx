@@ -44,7 +44,9 @@ export function SummaryArea({ metrics, isOverview = false, compact = false }: { 
   const missing = metrics.activeMissingCount > 0;
   const stale = metrics.activeWeightOutdated;
   const active = result?.containers[activeContainer];
-  if (isOverview && result?.containers.length) {
+  const fleetBenchmark = result?.fleetBenchmark;
+  const fleetCost = fleetBenchmark?.hasExplicitCosts ? result?.fleetCost : undefined;
+  if (result?.containers.length && isOverview) {
     const containers = result.containers;
     const averageLoad = containers.reduce((sum, container) => sum + container.loadRate, 0) / containers.length;
     const totalUnits = containers.reduce((sum, container) => sum + container.items.length, 0);
@@ -55,9 +57,15 @@ export function SummaryArea({ metrics, isOverview = false, compact = false }: { 
       [t("results.fleetAverageLoad"), `${(averageLoad * 100).toFixed(1)}%`, undefined],
       [t("results.fleetLoadedLabel"), totalBoxes.toLocaleString(lang), `${totalUnits.toLocaleString(lang)} ${t("results.statLoaded")}`],
     ];
+    const shownStats = compact ? stats.slice(0, 2) : stats;
+    if (fleetCost !== undefined && fleetBenchmark) {
+      const lowerBound = t("results.fleetCostBound", { n: fleetBenchmark.minCost.toLocaleString(lang) });
+      shownStats.push([t("results.fleetTotalCost"), fleetCost.toLocaleString(lang),
+        fleetBenchmark.costComplete ? lowerBound : `${t("results.fleetCostPartial")} · ${lowerBound}`]);
+    }
     return <section id="summaryArea" className={`tool-card fleet-summary${compact ? " fleet-summary-compact" : ""}`}>
       <div className="fleet-kpis">
-        {stats.slice(0, compact ? 2 : 4).map(([label, value, note]) => <div className="stat-tile" key={label}>
+        {shownStats.map(([label, value, note]) => <div className="stat-tile" key={label}>
           <span className="stat-label">{label}</span><strong className="stat-value">{value}</strong>{note ? <span className="stat-note">{note}</span> : null}
         </div>)}
       </div>
@@ -65,14 +73,17 @@ export function SummaryArea({ metrics, isOverview = false, compact = false }: { 
         {!compact && <>
           <h3>{t("results.fleetPerContainer")}</h3>
           <div className="fleet-matrix-head" aria-hidden="true">
-            <span>{t("results.detailContainer")}</span><span>{t("results.xlsSumLoadRate")}</span><span />
+            <span>{t("results.detailContainer")}{fleetCost !== undefined && <small className="fleet-matrix-cost">{t("results.fleetContainerCost")}</small>}</span>
+            <span>{t("results.xlsSumLoadRate")}</span><span />
             <span>{t("results.loadedQuantity")}</span><span>{t("results.knownWeight")}</span>
             <span>{t("results.fleetBalance")}</span><span>{t("results.fleetWarningCount")}</span><span />
           </div>
         </>}
         {containers.map((container, index) => <button type="button" className="fleet-matrix-row" key={index}
           onClick={() => setActiveContainer(index)} title={t("results.fleetViewContainer")}>
-          <span>{t("results.containerNumber", { n: (index + 1).toLocaleString(lang) })} · {container.spec.name || t("viewer.hudCustom")}</span>
+          <span>{t("results.containerNumber", { n: (index + 1).toLocaleString(lang) })} · {container.spec.name || t("viewer.hudCustom")}
+            {!compact && fleetCost !== undefined && <small className="fleet-matrix-cost">{container.fleetUnitCost?.toLocaleString(lang) ?? t("results.fleetCostMissing")}</small>}
+          </span>
           <span className="metric-track"><span className="metric-fill" style={{ width: barPercent(container.loadRate) }} /></span>
           <strong>{(container.loadRate * 100).toFixed(1)}%</strong>
           {!compact && <span>{container.items.reduce((sum, item) => sum + item.count, 0).toLocaleString(lang)} {t("viewer.hudBoxUnit")}</span>}
@@ -101,11 +112,18 @@ export function SummaryArea({ metrics, isOverview = false, compact = false }: { 
       value: missing || stale || !maxWeight ? "—" : `${displayKg(Math.max(0, maxWeight - metrics.activeWeight))} kg`,
       note: stale || missing ? pending : undefined,
     },
+    ...(fleetCost !== undefined && fleetBenchmark ? [{
+      label: t("results.fleetTotalCost"),
+      value: fleetCost.toLocaleString(lang),
+      note: fleetBenchmark.costComplete
+        ? t("results.fleetCostBound", { n: fleetBenchmark.minCost.toLocaleString(lang) })
+        : `${t("results.fleetCostPartial")} · ${t("results.fleetCostBound", { n: fleetBenchmark.minCost.toLocaleString(lang) })}`,
+    }] : []),
   ];
 
   return (
     <section id="summaryArea" className="tool-card">
-      <div id="summary">
+      <div id="summary" style={tiles.length > 2 ? { gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))` } : undefined}>
         {tiles.map((tile) => (
           <div className="stat-tile" key={tile.label}>
             <span className="stat-label">{tile.label}</span>

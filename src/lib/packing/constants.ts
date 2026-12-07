@@ -14,3 +14,4 @@ export const PACKING_WORKER_VERSION = "cl-next-2";
 export const WORKER_TIMEOUT_MS = 30000;
 /** 单次计算时间预算（原版 20s） */
 export const DEFAULT_TIME_BUDGET_MS = 20000;
+export const DEFAULT_FLEET_TIME_BUDGET_MS = 12000;

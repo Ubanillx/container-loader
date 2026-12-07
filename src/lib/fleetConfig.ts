@@ -22,7 +22,12 @@ export function primaryContainerFields(fleet: FleetConfig[]): Partial<ContainerF
 
 export function requiresFleetPacking(fleet: FleetConfig[], maxTotal: number | null) {
   const option = fleet[0];
-  return fleet.length !== 1 || !isStandardContainer(option.type) || option.maxCount !== null || (maxTotal !== null && maxTotal !== 1);
+  return fleet.length !== 1 || !isStandardContainer(option.type) || option.maxCount !== null ||
+    option.cost !== undefined || (maxTotal !== null && maxTotal !== 1);
+}
+
+export function hasPartialFleetCosts(fleet: FleetConfig[]): boolean {
+  return fleet.some((option) => option.cost !== undefined) && fleet.some((option) => option.cost === undefined);
 }
 
 export function restoreFleetConfig(container: ContainerFormState, snapshot: {
@@ -102,8 +107,10 @@ export function containerSourceSignature(state: {
   };
   const source = mode === "manual"
     ? [c.ctype, dimensions(fleetOptionFromContainer(c))]
-    : [fleetMaxTotal, fleet.map((option) => [option.type, option.name?.trim() || option.type, option.maxCount, option.cost ?? 1, dimensions(option)])];
+    : [fleetMaxTotal, fleet.map((option) => [option.type, option.name?.trim() || option.type, option.maxCount, option.cost ?? 1,
+      dimensions(option), ...(option.cost === 1 ? [true] : [])])];
   return JSON.stringify([mode, source, c.cgap, c.sameSkuStackOnly, c.noLooseOnPallet, ...(mode === "auto"
-    ? [c.balanceLength, c.packOrder, c.uniformOrientation, c.zonePacking, c.zoneOverlapMode === "custom" ? c.zoneOverlapLen : 0]
+    ? [c.balanceLength, c.packOrder, c.uniformOrientation, c.zonePacking, c.zoneOverlapMode === "custom" ? c.zoneOverlapLen : 0,
+      ...((c.topGap > 0 || c.strictStackLayers) ? [c.topGap, c.strictStackLayers] : [])]
     : [])]);
 }

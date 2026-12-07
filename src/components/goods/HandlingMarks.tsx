@@ -11,7 +11,7 @@ function getMarks(good: Goods) {
   const uprightLocked = good.thisWayUp || good.doNotRoll;
 
   return [
-    { field: "thisWayUp", key: "markThisWayUp", Icon: ArrowUpToLine, checked: good.thisWayUp, locked: good.doNotRoll },
+    { field: "thisWayUp", key: "markThisWayUp", Icon: ArrowUpToLine, checked: uprightLocked, locked: good.doNotRoll },
     { field: "doNotStack", key: "markDoNotStack", Icon: Ban, checked: good.doNotStack },
     { field: "doNotRoll", key: "markDoNotRoll", Icon: RotateCcw, checked: good.doNotRoll },
     { field: "noSideLay", key: "markNoSideLay", Icon: RectangleHorizontal, checked: good.noSideLay || uprightLocked, locked: uprightLocked },
@@ -38,7 +38,9 @@ export function HandlingMarks({ good }: { good: Goods }) {
       <div className="handling-marks" role="group" aria-label={t("goods.handlingMarksLabel")}>
         {getMarks(good).map(({ field, key, Icon, checked, locked }) => (
           <Checkbox.Root key={field} className="handling-mark" data-f={field} checked={checked} disabled={locked}
-            title={t(`goods.${key}Title`)} onCheckedChange={(next) => {
+            title={locked ? t(checked ? "goods.markLockedOnTitle" : "goods.markLockedOffTitle", {
+              mark: t(good.doNotRoll ? "goods.markDoNotRoll" : "goods.markThisWayUp"),
+            }) : t(`goods.${key}Title`)} onCheckedChange={(next) => {
               updateGoods(good.id, (g) => applyGoodsCheckbox(g, field, next === true));
               scheduleTheoryRecompute();
             }}>

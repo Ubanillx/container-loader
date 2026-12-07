@@ -45,7 +45,11 @@ export function isWorkspaceSnapshot(v: unknown): v is WorkspaceSnapshot {
   if (!isRecord(v) || v.v !== 1 || !isRecord(v.container) || !Array.isArray(v.goods) || v.goods.length > 200) return false;
   const container = v.container;
   return (v.unit === "mm" || v.unit === "cm") && (v.mode === "auto" || v.mode === "manual") &&
-    Object.entries(defaultContainer).every(([key, value]) => typeof value === "number" ? nonnegative(container[key]) : typeof container[key] === typeof value) &&
+    Object.entries(defaultContainer).every(([key, value]) => {
+      const field = container[key];
+      if ((key === "topGap" || key === "strictStackLayers") && field === undefined) return true;
+      return typeof value === "number" ? nonnegative(field) : typeof field === typeof value;
+    }) &&
     ["bottom", "inside", "door", "side"].includes(String(container.packOrder)) && ["auto", "custom"].includes(String(container.zoneOverlapMode)) &&
     (v.fleet === undefined || (Array.isArray(v.fleet) && v.fleet.every(fleetOption))) &&
     (v.inactiveFleet === undefined || (Array.isArray(v.inactiveFleet) && v.inactiveFleet.every(fleetOption))) &&

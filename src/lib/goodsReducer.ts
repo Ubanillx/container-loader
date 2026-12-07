@@ -141,9 +141,10 @@ export function hasPendingPalletPreview(): boolean {
 }
 
 export function currentPalletSpec(): PalletSpec {
-  const c = useAppStore.getState().container;
+  const { container: c, mode } = useAppStore.getState();
   return {
     h: Math.max(0, Number(c.ch) || 0),
+    topGap: mode === "auto" ? c.topGap : 0,
     doorW: Math.max(0, Number(c.cdw) || 0),
     doorH: Math.max(0, Number(c.cdh) || 0),
   };

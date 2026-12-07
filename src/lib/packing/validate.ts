@@ -16,7 +16,7 @@
  */
 import { MIN_SUPPORT_RATIO, MAX_PACKING_ITEMS, PACKING_EPS } from "./constants";
 import type { ContainerResult, ContainerSpec, Goods, PackedItem, WeightBalance } from "./types";
-import { kgText } from "./units";
+import { kgText, usableHeight } from "./units";
 
 // ---------------------------------------------------------------------------
 // 时间预算（旧 j() / checkPackingTime）
@@ -243,14 +243,17 @@ export function packingLoadDeltas(
   box: PackedItem,
   support: SupportResult,
   sameSkuStackOnly = false,
-  noLooseOnPallet = false
+  noLooseOnPallet = false,
+  strictStackLayers = false
 ): Map<PackedItem, number> | null {
   if (!supportIsSafe(support, box, sameSkuStackOnly, noLooseOnPallet)) return null;
   const deltas = new Map<PackedItem, number>();
-  if (!(box.weight > 0 && support.supporters.length)) return deltas;
+  if (!support.supporters.length || (!strictStackLayers && !(box.weight > 0))) return deltas;
   const supportingArea = support.supporters.reduce((sum, s) => sum + s.area, 0);
+  const layers = strictStackLayers ? new Map<PackedItem, number>() : undefined;
   for (const s of support.supporters) {
     deltas.set(s.box, (deltas.get(s.box) || 0) + (box.weight * s.area) / supportingArea);
+    layers?.set(s.box, 2);
   }
   const chain = new Set<PackedItem>();
   const stack = support.supporters.map((s) => s.box);
@@ -264,6 +267,8 @@ export function packingLoadDeltas(
   const ordered = [...chain].sort((a, b) => b.z - a.z);
   for (const below of ordered) {
     const load = deltas.get(below) || 0;
+    const depth = layers?.get(below) ?? 0;
+    if (strictStackLayers && Number(below.maxLayers) > 0 && depth > Number(below.maxLayers)) return null;
     if (below.stackable === false) return null;
     if (Number(below.maxTopWeight) > 0 && (Number(below.loadAbove) || 0) + load > Number(below.maxTopWeight) + 1e-6) {
       return null;
@@ -272,6 +277,7 @@ export function packingLoadDeltas(
     const linkArea = links.reduce((sum, l) => sum + l.area, 0);
     for (const link of links) {
       deltas.set(link.box, (deltas.get(link.box) || 0) + (load * link.area) / linkArea);
+      layers?.set(link.box, Math.max(layers.get(link.box) ?? 0, depth + 1));
     }
   }
   return deltas;
@@ -388,6 +394,7 @@ export function revalidateContainer(
   const errors: string[] = [];
   const sameSku = !!spec.sameSkuStackOnly;
   const noLoose = !!spec.noLooseOnPallet;
+  const height = usableHeight(spec);
   const state: SupportState = {
     items: [],
     hash: new SpatialHash(500),
@@ -422,7 +429,7 @@ export function revalidateContainer(
       item.z < -PACKING_EPS ||
       item.x + item.L > spec.l - gap + PACKING_EPS ||
       item.y + item.W > spec.w - gap + PACKING_EPS ||
-      item.z + item.H > spec.h + PACKING_EPS
+      item.z + item.H > height + PACKING_EPS
     ) {
       fail("超出柜内空间或墙边间隙");
       break;
@@ -452,9 +459,9 @@ export function revalidateContainer(
       fail("支撑不足、违反禁止堆叠或堆码层数限制");
       break;
     }
-    const deltas = packingLoadDeltas(state, item, support, sameSku, noLoose);
+    const deltas = packingLoadDeltas(state, item, support, sameSku, noLoose, spec.strictStackLayers);
     if (!deltas) {
-      fail("累计上层承重超过限制");
+      fail(spec.strictStackLayers ? "累计上层承重或下层堆码层数超过限制" : "累计上层承重超过限制");
       break;
     }
     commitPackingSupport(state, item, support, deltas);

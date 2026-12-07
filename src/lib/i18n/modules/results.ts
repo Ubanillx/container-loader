@@ -6,6 +6,18 @@ import type { DictEntry } from "../dictionary";
  * 结果汇总/明细标题：i18n-static.js:224-238；Excel：app.deobf.js:4398-4530。
  */
 export const dict: Record<string, DictEntry> = {
+  "results.fleetTotalCost": { "zh-CN": "总成本", en: "Total cost", ja: "総費用" },
+  "results.fleetCostBound": { "zh-CN": "理论下界 {n}", en: "Theoretical lower bound {n}", ja: "理論下限 {n}" },
+  "results.fleetCostPartial": { "zh-CN": "部分未报价", en: "Some rates missing", ja: "一部運賃未入力" },
+  "results.fleetContainerCost": { "zh-CN": "单柜成本", en: "Container cost", ja: "コンテナ費用" },
+  "results.fleetCostMissing": { "zh-CN": "未报价", en: "Unquoted", ja: "運賃未入力" },
+  "results.fleetGroupSplit": {
+    "zh-CN": "同组货物「{group}」分布在不同货柜（{containers}）",
+    en: "Cargo group “{group}” spans multiple containers ({containers}).",
+    ja: "同じグループ「{group}」の貨物が複数のコンテナに分かれています（{containers}）。",
+  },
+  "results.fleetCargoUnplaced": { "zh-CN": "部分货物未能装入货柜。", en: "Some cargo could not be loaded.", ja: "積載できなかった貨物があります。" },
+  "results.fleetBudgetLimit": { "zh-CN": "柜队搜索已达到时间预算。", en: "Fleet search reached its time limit.", ja: "コンテナ検索が時間制限に達しました。" },
   "results.fleetOverview": { "zh-CN": "全队摘要", en: "Fleet overview", ja: "全体の概要" },
   "results.scopeAll": { "zh-CN": "全局", en: "Overview", ja: "全体" },
   "results.scopeAllCount": { "zh-CN": "全局 · 共 {n} 柜", en: "Overview · {n} containers", ja: "全体 · {n} 本" },

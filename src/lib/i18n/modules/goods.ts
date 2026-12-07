@@ -8,6 +8,16 @@ import type { DictEntry } from "../dictionary";
  * 在 docs/i18n-scope.md 标记「待定（无旧版译文）」。
  */
 export const dict: Record<string, DictEntry> = {
+  "goods.markLockedOnTitle": {
+    "zh-CN": "已由「{mark}」自动生效并锁定，取消「{mark}」后可单独调整。",
+    en: "Enabled and locked by “{mark}”. Turn it off to adjust this setting separately.",
+    ja: "「{mark}」により自動で有効になり、固定されています。個別に設定するには「{mark}」を解除してください。",
+  },
+  "goods.markLockedOffTitle": {
+    "zh-CN": "已由「{mark}」锁定为关闭，取消「{mark}」后可单独调整。",
+    en: "Disabled and locked by “{mark}”. Turn it off to adjust this setting separately.",
+    ja: "「{mark}」により無効に固定されています。個別に設定するには「{mark}」を解除してください。",
+  },
   "goods.title": { "zh-CN": "货物录入", en: "Cargo Entry", ja: "貨物登録" },
   "goods.hint": {
     "zh-CN": "纸箱 / 托盘 · 多品类",

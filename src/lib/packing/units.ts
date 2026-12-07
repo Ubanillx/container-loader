@@ -41,3 +41,7 @@ export function fitCount(total: number, unit: number, gap: number): number {
   const n = (total - 2 * gap - unit) / (unit + gap);
   return n < 0 ? 0 : Math.floor(n) + 1;
 }
+export function usableHeight(spec: { h: number; topGap?: number }): number {
+  const gap = spec.topGap ?? 0;
+  return gap > 0 ? Math.max(0, spec.h - gap) : +spec.h;
+}

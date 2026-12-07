@@ -1,4 +1,5 @@
 import { orientations } from "./orientation";
+import { usableHeight } from "./units";
 import type { FleetOption, Goods, Lang, PackedItem, UnplacedReasonCode } from "./types";
 
 export interface UnplacedDiagnosis {
@@ -79,7 +80,7 @@ export function diagnoseFleetUnplaced(input: {
     const spec = option.spec;
     const usableL = Math.max(0, spec.l - gapSpan);
     const usableW = Math.max(0, spec.w - gapSpan);
-    const usableH = Math.max(0, spec.h);
+    const usableH = Math.max(0, usableHeight(spec));
     const doorW = spec.doorW || spec.w;
     const doorH = spec.doorH || spec.h;
     const weightOk = unitWeight <= spec.maxLoad + 0.01;

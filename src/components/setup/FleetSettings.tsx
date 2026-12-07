@@ -6,7 +6,7 @@ import { Collapsible } from "radix-ui";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { Button } from "@/components/ui/Button";
 import { CONTAINER_TYPES } from "@/lib/goods";
-import { getFleetDimensionErrors, getFleetDimensions, isStandardContainer, STANDARD_CONTAINER_TYPES, validateFleetConfig, validFleetGap } from "@/lib/fleetConfig";
+import { getFleetDimensionErrors, getFleetDimensions, hasPartialFleetCosts, isStandardContainer, STANDARD_CONTAINER_TYPES, validateFleetConfig, validFleetGap } from "@/lib/fleetConfig";
 import { scheduleContainerSetupSync, scheduleTheoryRecompute, useNumberDraft } from "@/lib/goodsReducer";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore, type FleetConfig, type FleetDimensions } from "@/lib/store";
@@ -187,6 +187,7 @@ export function FleetSettings() {
               onChange={(change) => updateOptions(fleet.map((entry) => entry.type === option.type ? { ...entry, ...change } : entry))} />;
           })}
         </div>
+        {hasPartialFleetCosts(fleet) && <p className="fleet-hint fleet-cost-hint" role="status">{t("setup.fleetCostPartialWarn")}</p>}
       </section>
       {!validateFleetConfig(fleet, maxTotal, gap) && <p className="fleet-warn" role="status">{t(fleet.length ? "setup.fleetInvalid" : "setup.fleetEmpty")}</p>}
     </>

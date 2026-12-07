@@ -228,6 +228,22 @@ export function AdvancedOptions() {
         </HelpPop>
       </div>
 
+      {auto && <>
+        <label className="fld col-span-2">
+          {t("setup.topGap")}
+          <input id="topGap" type="number" min={0} step="any" value={container.topGap}
+            onChange={(event) => {
+              patchContainer({ topGap: Math.max(0, Number(event.target.value) || 0) });
+              scheduleContainerSetupSync();
+            }} />
+        </label>
+        <label className="lab-row col-span-2" title={t("setup.strictStackLayersTitle")}>
+          <Checkbox id="strictStackLayers" checked={container.strictStackLayers}
+            onCheckedChange={(strictStackLayers) => patchContainer({ strictStackLayers })} />
+          <span className={labelClass}>{t("setup.strictStackLayers")}</span>
+        </label>
+      </>}
+
       {auto ? (
         <label
           className="lab-row col-span-2"

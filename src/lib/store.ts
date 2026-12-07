@@ -14,6 +14,8 @@ export interface ContainerFormState {
   cdw: number;
   cdh: number;
   cgap: number;
+  topGap: number;
+  strictStackLayers: boolean;
   advOpen: boolean;
   balanceLength: boolean;
   packOrder: PackOrder;

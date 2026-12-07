@@ -68,6 +68,7 @@ export function useTheoryCapacityState() {
       l: num(c.cl),
       w: num(c.cw),
       h: num(c.ch),
+      topGap: c.topGap,
       doorW: num(c.cdw),
       doorH: num(c.cdh),
       uniformOrientation: c.uniformOrientation,

@@ -320,7 +320,7 @@ function readDraftFromLocalStorage(): WorkspaceDraft | null {
 }
 
 function snapshotContainerSource(snapshot: Partial<WorkspaceSnapshot>, fallback: ContainerFormState) {
-  const container = { ...fallback, ...snapshot.container };
+  const container = { ...fallback, topGap: 0, strictStackLayers: false, ...snapshot.container };
   const fleet = restoreFleetConfig(container, snapshot);
   const mode = snapshot.mode === "manual" ? "manual" as const : "auto" as const;
   return {

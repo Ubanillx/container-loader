@@ -8,6 +8,18 @@ import type { DictEntry } from "../dictionary";
  * 由 <html lang> 激活，不在字典内。
  */
 export const dict: Record<string, DictEntry> = {
+  "setup.fleetCostPartialWarn": {
+    "zh-CN": "部分柜型未报价。请补齐全部运价，或全部留空以按柜数比较。",
+    en: "Some container types have no quote. Enter all rates, or leave them all blank to compare by container count.",
+    ja: "一部のコンテナタイプに運賃がありません。すべて入力するか、すべて空欄にして本数で比較してください。",
+  },
+  "setup.topGap": { "zh-CN": "顶部操作间隙 (mm)", en: "Top clearance (mm)", ja: "天井との作業間隔 (mm)" },
+  "setup.strictStackLayers": { "zh-CN": "严格下层限层校验", en: "Enforce lower-box stack limits", ja: "下段貨物の段積み上限を厳守" },
+  "setup.strictStackLayersTitle": {
+    "zh-CN": "逐层检查下方货物的堆码上限，层数包含该件货物自身。",
+    en: "Check the stack limit of every supporting item, counting the item itself as one layer.",
+    ja: "支持する各貨物の段積み上限を確認し、その貨物自体も1段として数えます。",
+  },
   "setup.sourceTitle": { "zh-CN": "柜源配置", en: "Container sources", ja: "コンテナ調達設定" },
   "setup.sourceNone": { "zh-CN": "未选柜型", en: "No types selected", ja: "タイプ未選択" },
   "setup.sourceUnlimited": { "zh-CN": "不限", en: "Unlimited", ja: "上限なし" },

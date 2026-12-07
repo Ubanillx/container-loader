@@ -12,10 +12,12 @@
  */
 import { PALLET_OVERHANG_PER_SIDE } from "./constants";
 import { checkPackingTime } from "./validate";
+import { usableHeight } from "./units";
 
 /** 托盘层数计算所需的容器内高 / 门宽 / 门高（mm） */
 export interface PalletSpec {
   h: number;
+  topGap?: number;
   doorW: number;
   doorH: number;
 }
@@ -96,6 +98,7 @@ export function resolvePalletLayers(
     };
   }
   const heights = [Number(spec?.h) || 0, Number(spec?.doorH) || 0].filter((v) => v > 0);
+  if ((spec.topGap ?? 0) > 0) heights.push(usableHeight(spec));
   const maxHeight = heights.length ? Math.min(...heights) : 0;
   const limits: { label: string; value: number }[] = [
     { label: "柜门/柜内高度", value: maxHeight > palletH ? Math.floor((maxHeight - palletH) / goodsH) : 0 },

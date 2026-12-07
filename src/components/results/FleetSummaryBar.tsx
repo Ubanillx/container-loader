@@ -11,7 +11,7 @@ export function FleetSummaryBar({ result, unplacedCount, onShowUnplaced }: {
   onShowUnplaced: () => void;
 }) {
   const { t, lang } = useT();
-  const { containers } = result;
+  const { containers, fleetBenchmark, fleetCost } = result;
   const totals = containers.reduce((totals, container) => {
     totals.boxes += container.items.reduce((sum, item) => sum + item.count, 0);
     totals.weight += container.usedWeight;
@@ -25,6 +25,10 @@ export function FleetSummaryBar({ result, unplacedCount, onShowUnplaced }: {
         <span>{t("results.fleetLoaded", { n: totals.boxes.toLocaleString(lang) })}</span>
         <span>{t("results.fleetWeight", { n: displayKg(totals.weight) })}</span>
         <span>{t("results.fleetAverage", { n: containers.length ? percent(totals.rate / containers.length) : "—" })}</span>
+        {fleetBenchmark?.hasExplicitCosts && fleetCost !== undefined && <span>
+          {t("results.fleetTotalCost")} {fleetCost.toLocaleString(lang)}
+          {!fleetBenchmark.costComplete && <> · {t("results.fleetCostPartial")}</>}
+        </span>}
       </div>
       {unplacedCount > 0 && <button type="button" className="result-chip result-chip-danger" onClick={onShowUnplaced}>
         {t("results.fleetUnplaced", { n: unplacedCount.toLocaleString(lang) })}<ArrowUpRight size={12} aria-hidden="true" />

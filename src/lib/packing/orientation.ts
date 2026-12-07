@@ -16,7 +16,7 @@
 import { PACKING_EPS } from "./constants";
 import type { Goods, Lang } from "./types";
 import { sideTopDims } from "./validate";
-import { fitCount, toMm } from "./units";
+import { fitCount, toMm, usableHeight } from "./units";
 
 export type Dims = [number, number, number];
 
@@ -160,7 +160,7 @@ export function manualOrientationLock(good: Goods): Dims | null {
 /** uniformOrientation：在可过门朝向中选单柜估算数量最大者 */
 export function chooseUniformOrientation(
   good: Goods,
-  spec: { l?: number; w: number; h: number; doorW?: number; doorH?: number },
+  spec: { l?: number; w: number; h: number; topGap?: number; doorW?: number; doorH?: number },
   gap: number
 ): Dims | null {
   const doorW = Number(spec.doorW) || Number(spec.w);
@@ -177,7 +177,8 @@ export function chooseUniformOrientation(
     noSideLay: good.noSideLay,
     noStand: good.noStand,
     doNotRoll: good.doNotRoll,
-  }).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
+  }).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01 &&
+    (!(Number(spec.topGap) > 0) || o[2] <= usableHeight(spec) + 0.01));
   if (!candidates.length) return null;
   const gapValue = Math.max(0, +gap || 0);
   const maxLayers = +good.maxLayers || 0;
@@ -185,7 +186,7 @@ export function chooseUniformOrientation(
   const weight = +good.weight || 0;
   const stackable = good.stackable !== false;
   const stackLayers = (height: number) => {
-    let layers = fitCount(Number(spec.h), height, 0);
+    let layers = fitCount(usableHeight(spec), height, 0);
     if (maxLayers > 0) layers = Math.min(layers, maxLayers);
     if (!stackable) layers = Math.min(layers, 1);
     if (maxTopWeight > 0 && weight > 0) layers = Math.min(layers, 1 + Math.floor(maxTopWeight / weight));
@@ -209,7 +210,7 @@ export function chooseUniformOrientation(
 /** 货物 → 锁定朝向（显式朝向优先，其次 uniform；非托盘） */
 export function resolveOrientationLock(
   good: Goods,
-  spec: { l?: number; w: number; h: number; doorW?: number; doorH?: number; uniformOrientation?: boolean },
+  spec: Parameters<typeof chooseUniformOrientation>[1] & { uniformOrientation?: boolean },
   gap: number
 ): Dims | null {
   if (!good || good.isPallet) return null;

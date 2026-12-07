@@ -22,7 +22,7 @@ import type {
   UnplacedItem,
 } from "./types";
 import { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
-import { diagnoseFleetUnplaced } from "./unplacedReason";
+import { solveFleet } from "./fleetSolver";
 import {
   SpatialHash,
   type SupportLink,
@@ -41,7 +41,7 @@ import {
   validateGoodsInput,
 } from "./validate";
 import { palletLevelLayout, syncPalletQuantity, type PalletSpec } from "./pallet";
-import { fitCount, toCount, toGrams, toMm } from "./units";
+import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
 
 // 供主线程复用的 Worker 侧符号（contract §3）
 export { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
@@ -313,10 +313,10 @@ export function packBrick(
 ): PackingResult | null {
   const contL = +spec.l;
   const contW = +spec.w;
-  const contH = +spec.h;
+  const contH = usableHeight(spec);
   const maxLoad = +spec.maxLoad;
   const doorW = +spec.doorW || contW;
-  const doorH = +spec.doorH || contH;
+  const doorH = +spec.doorH || +spec.h;
   const gapL = +gap;
   const gapW = +gap;
   const first = items[0];
@@ -401,7 +401,7 @@ export function packBrick(
   if (items.some((item) => +item.H > bounds.z1 + 1e-6 || +item.weight > maxLoad)) return null;
   cells.sort((a, b) => a.key - b.key);
 
-  const interiorVol = contL * contW * contH;
+  const interiorVol = contL * contW * spec.h;
   let iterations = 0;
   const pool = unitQueue;
   while (pool.length > 0) {
@@ -443,7 +443,8 @@ export function packBrick(
           for (let s = 0; s < slot.items.length; s++) {
             const below = slot.items[s];
             const maxTop = Number(below.maxTopWeight) || 0;
-            if (below.stackable === false) {
+            if (below.stackable === false || (spec.strictStackLayers &&
+              Number(below.maxLayers) > 0 && slot.items.length - s + 1 > Number(below.maxLayers))) {
               ok = false;
               break;
             }
@@ -526,7 +527,8 @@ export function pack(
   inputItems: PackedItem[],
   spec: ContainerSpec,
   gap: number,
-  order: PackOrder
+  order: PackOrder,
+  fleetTrial = false
 ): PackingResult {
   checkPackingTime();
   if (inputItems.length > MAX_PACKING_ITEMS) throw new Error("装载单元过多，请分批计算");
@@ -552,10 +554,10 @@ export function pack(
   const startedAt = Date.now();
   const contL = +spec.l;
   const contW = +spec.w;
-  const contH = +spec.h;
+  const contH = usableHeight(spec);
   const maxLoad = +spec.maxLoad;
   const doorW = +spec.doorW || contW;
-  const doorH = +spec.doorH || contH;
+  const doorH = +spec.doorH || +spec.h;
   const gapL = +gap;
   const gapW = +gap;
   const bounds: Bounds = { x0: gapL, x1: contL - gapL, y0: gapW, y1: contW - gapW, z0: 0, z1: contH - 0 };
@@ -827,7 +829,7 @@ export function pack(
         }
         const support = packingSupport(container, candidate as unknown as PackedItem);
         if (!supportIsSafe(support, candidate as unknown as PackedItem, sameSku, noLoose)) continue;
-        const deltas = packingLoadDeltas(container, candidate as unknown as PackedItem, support, sameSku, noLoose);
+        const deltas = packingLoadDeltas(container, candidate as unknown as PackedItem, support, sameSku, noLoose, spec.strictStackLayers);
         if (!deltas) continue;
         if (foundZ === null) foundZ = point.z;
         const score = 1e12 * -(gridOf.get(orientation.join("|")) || 0) + placementScore(candidate, item);
@@ -891,6 +893,7 @@ export function pack(
     }
   };
 
+  let failedItem: PackedItem | undefined;
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
     checkPackingTime();
@@ -901,6 +904,13 @@ export function pack(
       warnings.push("计算超时(25s)，剩余 " + (items.length - index) + " 件未装入");
       break;
     }
+    // Repeated boxes of a failed SKU have the same placements until the layout changes.
+    if (fleetTrial && failedItem && item.refId === failedItem.refId && item.L === failedItem.L &&
+      item.W === failedItem.W && item.H === failedItem.H && item.weight === failedItem.weight) {
+      unplaced.push({ ...item, reason: "限定单柜：当前方案未找到满足尺寸、承重及堆叠条件的位置" });
+      continue;
+    }
+    failedItem = undefined;
     let placed = false;
     const candidates: WorkContainer[] = [];
     if (item.group && groupHome[item.group] != null) candidates.push(containers[groupHome[item.group]]);
@@ -918,6 +928,7 @@ export function pack(
     }
     if (!placed) {
       if (spec.singleContainer && containers.length) {
+        if (fleetTrial) failedItem = item;
         unplaced.push({ ...item, reason: "限定单柜：当前方案未找到满足尺寸、承重及堆叠条件的位置" });
         continue;
       }
@@ -933,7 +944,7 @@ export function pack(
     }
   }
 
-  const interiorVol = contL * contW * contH;
+  const interiorVol = contL * contW * spec.h;
   for (const container of containers) {
     recomputeContainer(container, spec, gap, interiorVol, maxLoad, true);
     clearPackingInternals(container);
@@ -1013,10 +1024,10 @@ export function packUniformGrid(
 ): PackingResult | null {
   const contL = +spec.l;
   const contW = +spec.w;
-  const contH = +spec.h;
+  const contH = usableHeight(spec);
   const maxLoad = +spec.maxLoad;
   const doorW = +spec.doorW || contW;
-  const doorH = +spec.doorH || contH;
+  const doorH = +spec.doorH || +spec.h;
   const gapL = +gap;
   const gapW = +gap;
   const candidates = orientations(sample).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
@@ -1153,7 +1164,7 @@ export function packUniformGrid(
       main,
       regs,
       total,
-      loadRate: volume / (contL * contW * contH),
+      loadRate: volume / (contL * contW * spec.h),
       desc: prefix + uL + "×" + uW + "×" + uH + suffix,
     });
   }
@@ -1174,7 +1185,7 @@ export function packUniformGrid(
         : order === "inside"
           ? 1e6 * x + 1e3 * z + y
           : 1e6 * z + 1e3 * x + y;
-  const interiorVol = contL * contW * contH;
+  const interiorVol = contL * contW * spec.h;
   const containers: ContainerResult[] = [];
   let cursor = 0;
   while (cursor < items.length && (!spec.singleContainer || !containers.length)) {
@@ -1283,7 +1294,7 @@ export function packUniformGrid(
 export function autoQuantityUpperBound(good: Goods, spec: ContainerSpec, gap: number): number {
   const unitVolume = toMm(good.l) * toMm(good.w) * toMm(good.h);
   if (!(unitVolume > 0)) return 0;
-  let bound = Math.floor(((spec.l - 2 * gap) * (spec.w - 2 * gap) * spec.h) / unitVolume);
+  let bound = Math.floor(((spec.l - 2 * gap) * (spec.w - 2 * gap) * usableHeight(spec)) / unitVolume);
   if (toGrams(good.weight) > 0) {
     bound = Math.min(bound, Math.floor(spec.maxLoad / toGrams(good.weight)));
   }
@@ -1316,7 +1327,7 @@ export function calculateAutoQuantity(
       checkPackingTime();
       const mid = Math.ceil((lo + hi) / 2);
       good.qty = mid;
-      const units = buildItems(goodsList, { h: spec.h, doorW: spec.doorW, doorH: spec.doorH });
+      const units = buildItems(goodsList, spec);
       let fits = false;
       for (const candidateOrder of orderList) {
         const result = pack(units, spec, gap, candidateOrder);
@@ -1411,6 +1422,17 @@ export interface PackingJobOutput {
   goods: Goods[];
 }
 
+function packingSpec(job: PackingJob, spec: ContainerSpec): ContainerSpec {
+  const { topGap: specTopGap, strictStackLayers: specStrictStackLayers, ...base } = spec;
+  const topGap = job.topGap ?? specTopGap ?? 0;
+  const strictStackLayers = job.strictStackLayers ?? specStrictStackLayers;
+  return {
+    ...base,
+    ...(topGap > 0 ? { topGap } : {}),
+    ...(strictStackLayers === true ? { strictStackLayers } : {}),
+  };
+}
+
 /** Search deterministic container sequences using the existing single-container packer. */
 export function packFleet(job: PackingJob): PackingResult {
   if (!job.fleet) return runPackingJob(job).result;
@@ -1429,7 +1451,7 @@ export function packFleet(job: PackingJob): PackingResult {
   const options = job.fleet.map((option) => ({
     ...option,
     spec: {
-      ...option.spec,
+      ...packingSpec(job, option.spec),
       sameSkuStackOnly: job.sameSkuStackOnly,
       uniformOrientation: job.uniformOrientation,
       singleContainer: true,
@@ -1446,257 +1468,7 @@ export function packFleet(job: PackingJob): PackingResult {
   if (job.fleetMaxTotal !== undefined && (!Number.isSafeInteger(job.fleetMaxTotal) || job.fleetMaxTotal < 0)) {
     throw new Error("柜队总数上限无效");
   }
-  const previousDeadline = getPackingDeadline();
-  const deadline = Date.now() + Math.min(8000, Math.max(100, Number(job.timeBudgetMs) || 8000));
-  type State = {
-    remaining: number[];
-    counts: number[];
-    containers: ContainerResult[];
-    cost: number;
-    autoQty: number;
-    warnings: string[];
-  };
-  const initial: State = {
-    remaining: fixed.map((good) => toCount(good.qty)),
-    counts: options.map(() => 0),
-    containers: [],
-    cost: 0,
-    autoQty: 0,
-    warnings: [],
-  };
-  const memo = new Map<string, { result: PackingResult; remaining: number[]; autoQty: number }>();
-  let exhausted = false;
-  let deadlineReached = false;
-  let bestComplete: State | undefined;
-  let bestPartial = initial;
-  const remainingCount = (state: State) =>
-    state.remaining.reduce((sum, count) => sum + count, 0) + (auto.length && !state.autoQty ? 1 : 0);
-  const compare = (a: State, b: State) => a.cost - b.cost || a.containers.length - b.containers.length ||
-    (b.containers.at(-1)?.loadRate ?? 0) - (a.containers.at(-1)?.loadRate ?? 0);
-  const comparePartial = (a: State, b: State) => {
-    for (const priority of [1, 2, 3]) {
-      const countAtPriority = (state: State) => fixed.reduce((sum, good, i) =>
-        sum + ((good.priority === 1 || good.priority === 3 ? good.priority : 2) === priority
-          ? toCount(good.qty) - state.remaining[i] : 0), 0);
-      const difference = countAtPriority(b) - countAtPriority(a);
-      if (difference) return difference;
-    }
-    return remainingCount(a) - remainingCount(b) || compare(a, b);
-  };
-  let beam = [initial];
-  try {
-    while (beam.length) {
-      const next: State[] = [];
-      for (const state of beam) {
-        const candidates: State[] = [];
-        for (let index = 0; index < options.length; index++) {
-          const option = options[index];
-          if (state.counts[index] >= option.maxCount ||
-            (job.fleetMaxTotal !== undefined && state.containers.length >= job.fleetMaxTotal) ||
-            (bestComplete && state.cost + (option.cost ?? 1) > bestComplete.cost)) continue;
-          if (Date.now() >= deadline) {
-            exhausted = true;
-            deadlineReached = true;
-            break;
-          }
-          const remainingGoods: Goods[] = fixed.flatMap((good, i) =>
-            state.remaining[i] ? [{ ...good, qty: state.remaining[i] }] : []);
-          const priorityOf = (good: Goods) => good.priority === 1 || good.priority === 3 ? good.priority : 2;
-          const rankedGoods = [...remainingGoods].sort((a, b) =>
-            priorityOf(a) - priorityOf(b) ||
-            toCount(b.qty) - toCount(a.qty) ||
-            a.l * a.w * a.h - b.l * b.w * b.h || a.id - b.id);
-          const byVolume = [...remainingGoods].sort((a, b) =>
-            priorityOf(a) - priorityOf(b) || a.l * a.w * a.h - b.l * b.w * b.h || a.id - b.id);
-          const concentrated = [rankedGoods[0], byVolume[0], byVolume.at(-1), ...rankedGoods]
-            .filter((good): good is Goods => !!good);
-          // Bound the alternatives to the mixed attempt and three single-SKU
-          // attempts covering quantity, compactness and a large constrained item.
-          const selectedIds = new Set<number>();
-          const singleSkuVariants = concentrated.filter((good) => {
-            if (selectedIds.has(good.id)) return false;
-            selectedIds.add(good.id);
-            return true;
-          }).slice(0, 3);
-          const variants = remainingGoods.length > 1
-            ? [remainingGoods, ...singleSkuVariants.map((good) => [good])]
-            : [remainingGoods];
-          for (let variant = 0; variant < variants.length; variant++) {
-            const key = `${index}|${state.remaining.join(",")}|${state.autoQty}|${variant}`;
-            let trial = memo.get(key);
-            if (!trial) {
-              setPackingDeadline(Math.min(deadline, Date.now() + 2500));
-              try {
-                const selectedGoods = variants[variant].map((good) => ({ ...good }));
-                for (const good of selectedGoods) {
-                  if (!good.isPallet) good.lockedOrientation = resolveOrientationLock(good, option.spec, job.gap);
-                }
-                let autoQty = 0;
-                let result = selectedGoods.length
-                  ? pack(buildItems(selectedGoods, option.spec), option.spec, job.gap, job.order)
-                  : undefined;
-                const fixedCompleteHere = !result?.unplaced.length &&
-                  (result?.containers[0]?.items.reduce((n, item) => n + item.count, 0) ?? 0) ===
-                  state.remaining.reduce((n, count) => n + count, 0);
-                if (auto.length && !state.autoQty && (fixedCompleteHere || (variant === 0 && !result?.containers.length))) {
-                  const autoGood = { ...auto[0] };
-                  const goodsForLastContainer = result?.containers.length ? selectedGoods : [];
-                  const estimate = calculateAutoQuantity(
-                    autoGood, option.spec, job.gap, job.order, [...goodsForLastContainer, autoGood]
-                  );
-                  if (estimate.qty > 0) {
-                    autoGood.qty = estimate.qty;
-                    const withAuto = pack(
-                      buildItems([...goodsForLastContainer, autoGood], option.spec), option.spec, job.gap, job.order
-                    );
-                    const placedAuto = withAuto.containers.flatMap((container) => container.items)
-                      .filter((item) => item.refId === autoGood.id)
-                      .reduce((sum, item) => sum + item.count, 0);
-                    if (placedAuto === estimate.qty && !withAuto.unplaced.length) {
-                      autoQty = placedAuto;
-                      result = withAuto;
-                    }
-                  }
-                }
-                if (!result) continue;
-                const placed = new Map<number, number>();
-                for (const item of result.containers.flatMap((container) => container.items)) {
-                  placed.set(item.refId, (placed.get(item.refId) ?? 0) + item.count);
-                }
-                const remaining = fixed.map((good, i) => Math.max(0, state.remaining[i] - (placed.get(good.id) ?? 0)));
-                trial = { result, remaining, autoQty };
-                memo.set(key, trial);
-              } catch (error) {
-                if ((error as { code?: string }).code !== "PACKING_TIMEOUT") throw error;
-                exhausted = true;
-                if (Date.now() >= deadline) deadlineReached = true;
-                if (deadlineReached) break;
-                continue;
-              }
-            }
-            const container = trial.result.containers[0];
-            if (!container || !container.items.length) continue;
-            const counts = [...state.counts];
-            counts[index]++;
-            candidates.push({
-              remaining: trial.remaining,
-              counts,
-              containers: [...state.containers, { ...container, index: state.containers.length }],
-              cost: state.cost + (option.cost ?? 1),
-              autoQty: trial.autoQty || state.autoQty,
-              warnings: [...state.warnings, ...container.warnings],
-            });
-          }
-          if (deadlineReached) break;
-        }
-        // Auto cargo goes last. Only use an auto-only container if no available
-        // container can make progress on fixed cargo in this search state.
-        const hasFixedProgress = candidates.some((candidate) =>
-          candidate.remaining.some((count, i) => count < state.remaining[i]));
-        for (const candidate of candidates) {
-          if (hasFixedProgress && candidate.remaining.every((count, i) => count === state.remaining[i])) continue;
-          if (comparePartial(candidate, bestPartial) < 0) bestPartial = candidate;
-          if (!remainingCount(candidate)) {
-            if (!bestComplete || compare(candidate, bestComplete) < 0) bestComplete = candidate;
-          } else next.push(candidate);
-        }
-        if (deadlineReached) break;
-      }
-      if (deadlineReached) break;
-      next.sort(comparePartial);
-      const seen = new Set<string>();
-      beam = next.filter((state) => {
-        const key = `${state.remaining.join(",")}|${state.counts.join(",")}|${state.autoQty}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      }).slice(0, 3);
-    }
-    const winner = bestComplete ?? bestPartial;
-    const leftovers = fixed.flatMap((good, i) => winner.remaining[i] ? [{ ...good, qty: winner.remaining[i] }] : []);
-    const unplaced: UnplacedItem[] = leftovers.flatMap((good) => {
-      const items = buildItems([{ ...good }], job.spec);
-      if (items.length) {
-        const diag = diagnoseFleetUnplaced({
-          item: items[0],
-          good,
-          options,
-          counts: winner.counts,
-          fleetMaxTotal: job.fleetMaxTotal,
-          gap: job.gap,
-          exhausted,
-          lang: job.lang,
-        });
-        return items.map((item) => ({ ...item, reason: diag.reason, reasonCode: diag.reasonCode }));
-      }
-      const diag = diagnoseFleetUnplaced({
-        item: null,
-        good,
-        options,
-        counts: winner.counts,
-        fleetMaxTotal: job.fleetMaxTotal,
-        gap: job.gap,
-        exhausted,
-        lang: job.lang,
-      });
-      return [{
-        refId: good.id,
-        name: good.name,
-        count: toCount(good.qty),
-        weight: toGrams(good.weight) * toCount(good.qty),
-        reason: diag.reason,
-        reasonCode: diag.reasonCode,
-      }];
-    });
-    if (auto.length && !winner.autoQty) {
-      const item = buildItems([{ ...auto[0], qty: 1 }], job.spec)[0] ?? null;
-      const diag = diagnoseFleetUnplaced({
-        item,
-        good: auto[0],
-        options,
-        counts: winner.counts,
-        fleetMaxTotal: job.fleetMaxTotal,
-        gap: job.gap,
-        exhausted,
-        lang: job.lang,
-      });
-      unplaced.push(item
-        ? { ...item, reason: diag.reason, reasonCode: diag.reasonCode }
-        : {
-          refId: auto[0].id,
-          name: auto[0].name,
-          count: 1,
-          weight: toGrams(auto[0].weight),
-          reason: diag.reason,
-          reasonCode: diag.reasonCode,
-        });
-    }
-    const warnings = [...winner.warnings];
-    if (unplaced.length) {
-      warnings.push(job.lang === "en" ? "Some cargo could not be loaded."
-        : job.lang === "ja" ? "積載できなかった貨物があります。" : "部分货物未能装入货柜。");
-    }
-    if (exhausted) {
-      warnings.push(job.lang === "en" ? "Fleet search reached its time limit."
-        : job.lang === "ja" ? "コンテナ検索が時間制限に達しました。" : "柜队搜索已达到时间预算。");
-    }
-    return {
-      containers: winner.containers,
-      unplaced,
-      warnings,
-      spec: job.spec,
-      gap: job.gap,
-      interiorVol: job.spec.l * job.spec.w * job.spec.h,
-      maxLoad: job.spec.maxLoad,
-      fleetPlan: options.flatMap((option, i) =>
-        winner.counts[i] ? [{ type: option.spec.name, count: winner.counts[i] }] : []),
-      fleetCost: winner.cost,
-      fleetBudgetExhausted: exhausted,
-      autoFilled: auto.length && winner.autoQty ? { name: auto[0].name, qty: winner.autoQty } : null,
-    };
-  } finally {
-    setPackingDeadline(previousDeadline);
-  }
+  return solveFleet(job, options, fixed, auto[0], { buildItems, pack, calculateAutoQuantity });
 }
 
 export function runPackingJob(
@@ -1711,7 +1483,7 @@ export function runPackingJob(
     return { result, goods };
   }
   setPackingLang(job.lang);
-  const spec: ContainerSpec = { ...job.spec };
+  const spec = packingSpec(job, job.spec);
   const gap = job.gap;
   if (job.sameSkuStackOnly !== undefined) spec.sameSkuStackOnly = !!job.sameSkuStackOnly;
   if (job.uniformOrientation !== undefined) spec.uniformOrientation = !!job.uniformOrientation;

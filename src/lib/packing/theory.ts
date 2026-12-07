@@ -9,12 +9,13 @@ import type { Goods, TheoryCapacityPalletResult, TheoryCapacityResult } from "./
 import { orientations, resolveOrientationLock } from "./orientation";
 import { palletLevelLayout, resolvePalletLayers } from "./pallet";
 import { checkPackingTime, sideTopDims } from "./validate";
-import { fitCount, toCount, toMm } from "./units";
+import { fitCount, toCount, toMm, usableHeight } from "./units";
 
 export interface TheoryContainerSpec {
   l: number;
   w: number;
   h: number;
+  topGap?: number;
   doorW: number;
   doorH: number;
   uniformOrientation?: boolean;
@@ -27,9 +28,9 @@ export function theoryCapacity(
 ): TheoryCapacityResult | null {
   const contL = +container.l;
   const contW = +container.w;
-  const contH = +container.h;
+  const contH = usableHeight(container);
   const doorW = +container.doorW || contW;
-  const doorH = +container.doorH || contH;
+  const doorH = +container.doorH || +container.h;
   const gapL = +gap || 0;
   const gapW = +gap || 0;
   if (!(contL > 0) || !(contW > 0) || !(contH > 0)) return null;
