@@ -1287,9 +1287,16 @@ button.result-chip:hover, .result-chip[aria-pressed="true"] { border-color: var(
 .codex-error, .codex-pending { display: flex; align-items: flex-start; gap: 6px; margin: 0; overflow-wrap: anywhere; }
 .codex-error > svg, .codex-pending > svg { flex: none; }
 .codex-pending { color: var(--muted); }
-.codex-compose { display: grid; gap: 6px; padding: 9px var(--section-gutter) max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border-soft); }
+.codex-compose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 9px var(--section-gutter) max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border-soft); }
 .codex-compose-row { display: flex; align-items: flex-end; gap: 8px; }
 .codex-compose-row > button { flex: none; min-height: 34px; }
+.codex-compose-row > .codex-attach-button { width: 34px; padding: 0; color: var(--muted); }
+.codex-attachment { display: flex; align-items: center; justify-self: start; gap: 6px; min-width: 0; max-width: 100%; width: fit-content; padding: 2px 5px 2px 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--surface-soft); color: var(--copy); font-size: 12px; }
+.codex-attachment > svg { flex: none; color: var(--muted); }
+.codex-attachment > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.codex-attachment > .codex-attachment-remove { flex: none; width: 24px; min-height: 24px; padding: 0; }
+.codex-attachment-hint { margin: 0; }
+.codex-user .codex-attachment { margin-top: 5px; padding: 3px 7px; }
 .codex-input { flex: 1; min-width: 0; min-height: 58px; max-height: 180px; resize: vertical; padding: 7px 9px; border: 1px solid var(--border-soft); border-radius: var(--radius-control); background: var(--field-fill); color: var(--copy); font: inherit; }
 .codex-input::placeholder { color: color-mix(in srgb, var(--muted) 40%, var(--copy)); opacity: 1; }
 .codex-input:focus-visible { outline: 2px solid var(--command-focus); outline-offset: 1px; }
@@ -1319,6 +1326,8 @@ button.result-chip:hover, .result-chip[aria-pressed="true"] { border-color: var(
   .codex-head .workspace-icon:nth-last-child(2) { grid-column: 3; }
   .codex-head .workspace-icon:last-child { grid-column: 4; }
   .codex-compose-row > button { min-height: 42px; }
+  .codex-compose-row > .codex-attach-button { width: 42px; }
+  .codex-attachment > .codex-attachment-remove { width: 34px; min-height: 34px; }
   .mcp-toast-region { bottom: calc(var(--mobile-dock-height) + 8px); }
 }
 @media (prefers-reduced-motion: reduce) {

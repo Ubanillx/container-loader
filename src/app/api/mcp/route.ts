@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
     return Response.json(rpcError(null, -32600, "Unsupported MCP protocol version"), { status: 400 });
   }
   try {
-    const body = await readJson(req, 1024 * 1024);
+    // A 6 MiB workbook uses 8 MiB in Base64 before JSON framing or accompanying text.
+    const body = await readJson(req, 10 * 1024 * 1024);
     const reply = handleMcpMessage(body, scope ?? undefined);
     return reply ? Response.json(reply) : new Response(null, { status: 202 });
   } catch (error) {

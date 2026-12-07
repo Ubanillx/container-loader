@@ -91,8 +91,6 @@ interface AppState {
   selectedGoodId: number | null;
   focus: FocusRequest | null;
   skuFocus: SkuFocusRequest | null;
-  aiConfigured: boolean | null;
-  aiModel: string | null;
 
 
   setLang: (lang: Lang) => void;
@@ -127,7 +125,6 @@ interface AppState {
   focusSkuInContainer: (idx: number, goodId: number) => void;
   clearSkuFocus: () => void;
   resetAfterResult: (result: PackingResult | null) => void;
-  setAiStatus: (configured: boolean | null, model: string | null) => void;
   nextGoodsId: () => number;
   nextManualId: () => number;
 }
@@ -163,8 +160,6 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   selectedGoodId: null,
   focus: null,
   skuFocus: null,
-  aiConfigured: null,
-  aiModel: null,
 
   setLang: (lang) => set({ lang }),
   setUnit: (unit) => set({ unit }),
@@ -238,7 +233,6 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
     activeContainer: idx, selectedGoodId: goodId, selection: null, focus: null, skuFocus: { containerIdx: idx, goodId },
   })),
   clearSkuFocus: () => set({ skuFocus: null }),
-  setAiStatus: (configured, model) => set({ aiConfigured: configured, aiModel: model }),
   resetAfterResult: (result) =>
     set((s) => ({
       result,
@@ -260,11 +254,6 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
     return next;
   },
 }));
-
-export function newGoodsId(): number {
-  return useAppStore.getState().nextGoodsId();
-}
-
 
 /** 导出可用态：有结果、非计算中，且手动模式下无行错误（对应旧版 ge()/btnXls 门控） */
 export function selectExportEnabled(s: AppState): boolean {

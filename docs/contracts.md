@@ -45,7 +45,7 @@
 | `i18n/modules/common.ts|shell.ts|errors.ts` | A2 | 三语字典；`docs/i18n-scope.md` 中文-only 豁免清单 |
 | `lib/resultEdit.ts` | C | `rotateItem(result,cIdx,iIdx)`、`deleteItem(result,cIdx,iIdx)` → 新 result（经 validate.ts K/se；清空 orderComparison/_plans；删除推入 unplaced） |
 | `components/ui/PalletPlanSvg.tsx` | A1（与 pallet.ts 同交付） | React 版托盘俯视图（对应旧 Lt）；C 的 PickInfo 与 B 的卡片共用 |
-| `components/ui/SectionCard.tsx`、`components/lab/AiDocButton.tsx`（stub） | 主线（已交付） | AiDocButton 由 E 在 W2 覆盖实现，接口不变 |
+| `components/ui/SectionCard.tsx` | 主线（已交付） | 通用分区卡片 |
 | `lib/manual.ts` | D | `runManualCompute()` 全部客户端校验（原 $e；复用 validate/orientation） |
 | `lib/xlsx shared` | 各自引用 `xlsx` npm 包 | 导入= B（importers/excel.ts+template.ts）；导出= D（exporters/excel.ts），互不 import |
 
@@ -53,7 +53,7 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 
 ## 4. 组件互操作契约
 
-- **GoodsToolbar ↔ AI**：B 在工具栏渲染 `<AiDocButton/>`（`@/components/lab/AiDocButton`，E 提供；主线在 W1 末放 stub，E 覆盖实现）。B 不再自行实现 AI 按钮逻辑。
+- **单据导入**：货物工具栏提供手动 Excel/CSV 导入。报价单与装箱单可在 Codex 抽屉中作为附件发送，由 MCP 工具处理。独立「AI 读单」按钮已移除。
 - **PDF ↔ 3D**：C 在 Viewer3D 挂载时 `registerViewerCapture`（captureContainer(i)：临时将该柜设为渲染对象 → render → `renderer.domElement.toDataURL('image/png')` → 恢复当前柜；期间抑制选中高亮）；D 的 exporters/pdf.ts 经 `getViewerCapture()` 调用；renderer 必须 `preserveDrawingBuffer:true`。
 - **3D 选中 ↔ 明细**：`setSelection({containerIdx,itemIdx})`；明细行高亮由 selection 驱动；明细双击 `requestFocus(sel)` → Viewer3D 选中并展示浮层（相机不飞，保真）。
 - **方案切换**：StrategyBox 点击方案行 → `setPlanIdx(i); runAutoCompute()`。
@@ -62,19 +62,19 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 
 ## 5. API Route 契约
 
-### Codex 与 AI 读单
+### Codex 与单据附件
 
 - `GET /api/codex/status` 返回进程版本、默认模型、视觉模型、模型目录和 MCP 状态。`GET /api/codex/models` 返回 `{models}`。
-- `POST /api/codex/chat` 接收 `{clientId, threadId?, prompt, images?, model?, effort?, workspace?}`，返回 SSE。事件包括 `meta`、`turn_started`、`delta`、`tool_started`、`tool_completed`、`workspace_sync`、`ui_command`、`turn_completed`、`error`。
+- `POST /api/codex/chat` 接收 `{clientId, threadId?, prompt, attachment?: {name, content}, images?, model?, effort?, workspace?}`，返回 SSE。事件包括 `meta`、`turn_started`、`delta`、`tool_started`、`tool_completed`、`workspace_sync`、`ui_command`、`turn_completed`、`error`。
 - `POST /api/codex/interrupt` 接收 `{threadId,turnId?}`，启动阶段支持按 `clientId` 停止。`POST /api/codex/threads` 接收 `{clientId,model?}` 并新建会话。`DELETE /api/codex/threads` 清除当前会话。
-- `POST /api/ai/chat` 保留 `{messages,timeoutMs?}` 和 `{text}` / `{error}` 契约。接受旧调用方传入的 `temperature` 和 `maxTokens`。实际生成参数由 Codex 管理。读单使用临时线程和文字或视觉模型，默认超时为 240 秒。
-- 读单请求上限为 12 MB。每条消息最多 1 张图片，每次请求最多 4 张，单图解码后最多 2 MB。图片须为 PNG、JPEG 或 WebP 的 Base64 data URL。
-- `GET /api/ai/status` 返回 `{configured,model,visionModel,runtime,mcpConnected,mcpToolCount}`。Codex、读单和 MCP 路由接受同源浏览器或回环请求。
+- 抽屉每轮可添加一份附件。文本附件最多 24,000 字符，PDF 最多读取前 20 页，Excel 读取首表并转成 CSV。抽屉图片压缩后的 data URL 最多 2 MiB。聊天 API 接受最多 4 张 PNG、JPEG 或 WebP Base64 data URL，单图解码后最多 2 MiB。
+- `/api/ai/chat` 和 `/api/ai/status` 已移除。Codex 和 MCP 路由接受同源浏览器或回环请求。
 
 ### MCP
 
 - `POST /api/mcp` 实现 Streamable HTTP JSON-RPC 2.0，支持协议版本 `2025-06-18` 和 `2025-03-26`。通知返回 202，`GET /api/mcp` 返回 405。
-- `tools/list` 返回工具及其 JSON Schema。货物和柜源尺寸使用 mm，重量使用 kg，摘要装载率使用 0–1。`resources/read` 可读取 `container-loader://workspace/current`。
+- `tools/list` 返回 13 个工具及其 JSON Schema。货物和柜源尺寸使用 mm，重量使用 kg，摘要装载率使用 0–1。`resources/read` 可读取 `container-loader://workspace/current`。
+- `import_cargo_document` 接收 `{clientId?, mode?, content?, spreadsheetBase64?, filename?, defaultUnit?, dryRun?}`。至少提供 `content`（最多 200,000 字符）或 `spreadsheetBase64`（解码后最多 6 MiB 的 XLSX/XLS/CSV）。同时提供时优先读取文件。`defaultUnit` 可选 `mm`、`cm`、`m`，默认 `mm`。工具最多返回 200 条货物，另提供跳过和截断行数。`dryRun: true` 返回草稿并跳过写入。默认 `mode: "replace"`，替换时清空过期装柜结果和手动记录。`mode: "append"` 追加到当前清单。成功写入会持久化到 SQLite 并推送 `workspace_sync`。无有效尺寸时返回 `applied: false`、`needsExtraction: true`，现有清单保留。
 - `/api/mcp/events?clientId=...` 使用 SSE 推送工作台快照或 UI 指令。工作台快照带单调递增的 `updatedAt`，供聊天流和工作台事件流去重。
 
 ### POST /api/feedback（D）

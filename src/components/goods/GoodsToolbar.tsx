@@ -4,7 +4,7 @@ import { Eraser, FileDown, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 /**
- * 货物工具栏（body.html:176-183）：添加 / 导入 Excel·CSV / 模板 / 清空 / AI 读单。
+ * 货物工具栏（body.html:176-183）：添加 / 导入 Excel·CSV / 模板 / 清空。
  *
  * 对照旧版：
  * - 添加：push(k())，不自动滚动；名称按当前语言「货物N」
@@ -23,7 +23,6 @@ import {
   syncAllPalletGoods,
   withInternalWrite,
 } from "@/lib/goodsReducer";
-import { AiDocButton } from "@/components/lab/AiDocButton";
 
 export function GoodsToolbar() {
   const { t, lang } = useT();
@@ -74,7 +73,6 @@ export function GoodsToolbar() {
         <Plus strokeWidth={1.9} size={13} aria-hidden="true" />
         {t("common.add").replace(/^＋\s*/, "")}
       </Button>
-      <AiDocButton />
       <Button size="xs" variant="ghost" className="shrink-0" title={t("goods.importTitle")} onClick={() => fileInputRef.current?.click()}>
         <Upload strokeWidth={1.75} size={13} aria-hidden="true" />
         {t("goods.import")}

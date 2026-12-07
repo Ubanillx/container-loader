@@ -15,6 +15,7 @@ type Schema = {
   maxItems?: number;
   pattern?: string;
   enum?: string[];
+  default?: string;
   anyOf?: Schema[];
   oneOf?: Schema[];
   description?: string;
@@ -30,7 +31,7 @@ export const choice = (...values: string[]): Schema => ({ type: "string", enum: 
 export const array = (items: Schema, minItems: number, maxItems: number): Schema => ({ type: "array", items, minItems, maxItems });
 
 export function validate(schema: Schema, value: unknown, path = "arguments"): string | null {
-  if (schema.anyOf) return schema.anyOf.some((branch) => !validate(branch, value, path)) ? null : `${path} 类型或取值无效`;
+  if (schema.anyOf && !schema.anyOf.some((branch) => !validate(branch, value, path))) return `${path} 类型或取值无效`;
   if (schema.oneOf && schema.oneOf.filter((branch) => !validate(branch, value, path)).length !== 1) return `${path} 必须且只能匹配一种参数组合`;
   switch (schema.type) {
     case "object": {

@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import * as XLSX from "xlsx";
 import { GET, POST } from "@/app/api/mcp/route";
 import { GET as eventsRoute } from "@/app/api/mcp/events/route";
 import { codexMcpScope } from "@/lib/mcp/scope";
 import { closeHistoryDb, getWorkspaceSession, saveWorkspaceSession } from "@/lib/server/historyDb";
-import { readWorkspace, subscribeWorkspaceEvents } from "@/lib/mcp/workspace-bridge";
+import { readWorkspace, subscribeWorkspaceEvents, writeWorkspace } from "@/lib/mcp/workspace-bridge";
 import type { WorkspaceEvent } from "@/lib/mcp/events";
 
 const endpoint = "http://127.0.0.1:33771/api/mcp";
@@ -41,7 +42,9 @@ describe("Container Loader Streamable HTTP MCP", () => {
     const notice = new NextRequest(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
     expect((await POST(notice)).status).toBe(202);
     const { result } = await (await call("tools/list")).json();
-    expect(result.tools).toHaveLength(12);
+    expect(result.tools).toHaveLength(13);
+    expect(result.tools).toContainEqual(expect.objectContaining({ name: "import_cargo_document",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } }));
     expect(result.tools.every((entry: { inputSchema: { additionalProperties: boolean } }) => entry.inputSchema.additionalProperties === false)).toBe(true);
     expect(await (await call("ping")).json()).toMatchObject({ result: {} });
     expect(await (await call("resources/list")).json()).toMatchObject({ result: { resources: [{ uri: "container-loader://workspace/current" }] } });
@@ -125,5 +128,110 @@ describe("Container Loader Streamable HTTP MCP", () => {
       disconnect.abort();
       expect((await feed.read()).done).toBe(true);
     } finally { await feed.cancel(); }
+  });
+});
+
+describe("import_cargo_document", () => {
+  it("replaces cargo from bilingual packing text, persists the reset, and emits workspace_sync SSE", async () => {
+    const clientId = "document-replace";
+    await tool("set_goods", { clientId, mode: "replace", goods: [{ name: "Old crate", l: 600, w: 400, h: 400, weight: 12, qty: 2 }] });
+    await tool("run_packing", { clientId });
+    const previous = readWorkspace(clientId)!;
+    expect(previous.result).toBeTruthy();
+    expect(previous.lastAuto).toBeTruthy();
+    expect(previous.resultSourceSignature).toBeTruthy();
+    writeWorkspace(clientId, { ...previous, updatedAt: previous.updatedAt + 1, activeContainer: 1,
+      manual: [{ key: 1, goodId: previous.goods[0].id, x: "0", y: "0", z: "0", orient: "LWH" }] });
+    const cursor = readWorkspace(clientId)!.updatedAt;
+    const events = eventsRoute(new NextRequest(`${endpoint}/events?clientId=${clientId}&since=${cursor}`)).body!.getReader();
+    try {
+      await events.read();
+      const imported = await tool("import_cargo_document", { clientId, content: [
+        "装箱单 / Packing list", "1. 木箱 62×41×33 cm，单重 8500g，12 箱", "Steel rack: 1.2*0.6*0.5m, 24 kg, Qty: 3",
+        "Small crate | 620 x 410 x 330 mm × 5", "Missing dimensions | 8 pcs",
+      ].join("\n") });
+      expect(imported.structuredContent).toMatchObject({ parsedCount: 3, skippedCount: 2, applied: true, goodsCount: 3 });
+      const stored = readWorkspace(clientId)!;
+      expect(stored).toMatchObject({ activeContainer: 0, result: null, lastAuto: null, resultSourceSignature: null, manual: [],
+        goods: [{ name: "木箱", l: 620, w: 410, h: 330, weight: 8.5, qty: 12 },
+          { name: "Steel rack", l: 1200, w: 600, h: 500, weight: 24, qty: 3 },
+          { name: "Small crate", l: 620, w: 410, h: 330, weight: 0, qty: 5 }] });
+      expect(stored.goods[0].id).toBeGreaterThan(previous.goods[0].id);
+      expect(getWorkspaceSession(clientId)?.payload).toMatchObject({ goods: stored.goods, result: null });
+      const frame = new TextDecoder().decode((await events.read()).value);
+      expect(frame).toContain("event: workspace_sync");
+      expect(frame).toContain('"sourceTool":"import_cargo_document"');
+      expect(frame).toContain('"name":"木箱"');
+    } finally { await events.cancel(); }
+  });
+
+  it("appends CSV, Markdown and TSV tables with translated headers and dimension and weight units", async () => {
+    const clientId = "document-append";
+    const documents = [
+      'Product Name,Length (cm),Width (mm),Height (m),Unit Weight (g),Qty\n"Box, white",62,410,0.33,2500,4\nTotal,62,410,0.33,2500,4',
+      "| 品名 | 外箱尺寸 | 单重 | 箱数 |\n| :--- | --- | ---: | --- |\n| 椅子 | 62*41*33cm | 2300 g | 3 箱 |\n| 无效 | — | 40 | 2 |",
+      "商品名\t長\t幅\t高さ\t単重\t数量\n台\t62\t41\t33\t2.5kg\t4",
+    ];
+    for (const [index, content] of documents.entries()) {
+      const result = await tool("import_cargo_document", { clientId, mode: "append", content, defaultUnit: "cm" });
+      expect(result.structuredContent).toMatchObject({ parsedCount: 1, applied: true, goodsCount: index + 1 });
+    }
+    expect(readWorkspace(clientId)?.goods).toMatchObject([
+      { name: "Box, white", l: 620, w: 410, h: 330, weight: 2.5, qty: 4 },
+      { name: "椅子", l: 620, w: 410, h: 330, weight: 2.3, qty: 3 },
+      { name: "台", l: 620, w: 410, h: 330, weight: 2.5, qty: 4 },
+    ]);
+  });
+
+  it.each(["xlsx", "xls", "csv"] as const)("reads a Base64 %s workbook through the MCP endpoint", async (format) => {
+    const clientId = `document-${format}`;
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+      ["品名", "長 (cm)", "幅 (mm)", "高 (m)", "単重 (g)", "数量"], ["First SKU", 62, 410, 0.33, 3500, 6],
+    ]), "Cargo");
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["Name", "L", "W", "H"], ["Ignored", 10, 20, 30]]), "Other");
+    const spreadsheetBase64 = XLSX.write(book, { bookType: format, type: "base64" }) as string;
+    const imported = await tool("import_cargo_document", { clientId, filename: `cargo.${format}`, spreadsheetBase64 });
+    expect(imported.structuredContent).toMatchObject({ parsedCount: 1, applied: true });
+    expect(readWorkspace(clientId)?.goods).toMatchObject([{ name: "First SKU", l: 620, w: 410, h: 330, weight: 3.5, qty: 6 }]);
+  });
+
+  it("accepts up to 6 MiB of decoded spreadsheet data through the MCP endpoint", async () => {
+    const filename = "large.csv";
+    const clientId = "document-large";
+    const maxSize = 6 * 1024 * 1024;
+    const content = "Name,L,W,H\nLarge file,620,410,330\n";
+    const encode = (size: number) => Buffer.from(content.padEnd(size, "\n")).toString("base64");
+    const result = await tool("import_cargo_document", { clientId, filename, spreadsheetBase64: encode(maxSize) });
+    expect(result.structuredContent).toMatchObject({ parsedCount: 1, applied: true });
+    expect(await tool("import_cargo_document", { clientId, filename, spreadsheetBase64: encode(maxSize + 1) })).toMatchObject({ isError: true });
+  });
+
+  it("previews at most 200 JSON drafts without writing or sending an event", async () => {
+    const clientId = "document-preview";
+    const changes: WorkspaceEvent[] = [];
+    const release = subscribeWorkspaceEvents(clientId, (event) => changes.push(event));
+    try {
+      const item = { name: "Crate", l: 0.62, w: "41cm", h: "330mm", weight: "1,500g", qty: 4 };
+      const content = JSON.stringify([...Array.from({ length: 201 }, () => item), { ...item, l: -1 }]);
+      const result = await tool("import_cargo_document", { clientId, content, defaultUnit: "m", dryRun: true });
+      expect(result.structuredContent).toMatchObject({ parsedCount: 200, truncatedCount: 1, skippedCount: 1, applied: false, needsExtraction: false });
+      expect(result.structuredContent.goods[0]).toEqual({ name: "Crate", l: 620, w: 410, h: 330, weight: 1.5, qty: 4 });
+      expect(readWorkspace(clientId)).toBeNull();
+      expect(changes).toEqual([]);
+    } finally { release(); }
+  });
+
+  it("leaves the workspace intact when dimensions are unavailable or validation fails", async () => {
+    const clientId = "document-unrecognized";
+    await tool("set_goods", { clientId, mode: "replace", goods: [{ name: "Keep", l: 600, w: 400, h: 400, weight: 12, qty: 2 }] });
+    const previous = readWorkspace(clientId);
+    const result = await tool("import_cargo_document", { clientId, content: "Packing list: 3 crates and 2 chairs" });
+    expect(result.structuredContent).toMatchObject({ parsedCount: 0, applied: false, needsExtraction: true, hint: expect.stringContaining("set_goods") });
+    for (const args of [{}, { content: " ", spreadsheetBase64: "@@==" }, { spreadsheetBase64: "@@==" },
+      { content: "x".repeat(200_001) }, { content: "Too many 60×40×30 cm 12001箱" }, { content: "Crate 60×40×30 cm", mode: "delete" }]) {
+      expect(await tool("import_cargo_document", { clientId, ...args })).toMatchObject({ isError: true });
+    }
+    expect(readWorkspace(clientId)).toEqual(previous);
   });
 });

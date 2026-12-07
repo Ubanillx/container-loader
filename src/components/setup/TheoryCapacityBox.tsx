@@ -142,7 +142,7 @@ export function useTheoryCapacityState() {
     return () => registerTheoryRecompute(null);
   }, [compute]);
 
-  // 其他来源的货物变化（如 AI 读单整体替换）也刷新；内部回写不触发，避免循环
+  // 其他来源的货物变化（如 MCP 导入单据）也刷新；内部回写不触发，避免循环
   useEffect(() => {
     const unsubscribe = useAppStore.subscribe((state, prev) => {
       if (state.goods === prev.goods) return;

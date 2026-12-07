@@ -1,12 +1,12 @@
 # 集装箱装柜计算器（Container Loader）
 
-3D 集装箱装柜计算工具，支持自动装载、托盘规划、手动摆放、Excel/PDF 导入导出和中英日三语界面。Codex 助手可以读单，并通过 MCP 修改货物和柜源、计算装柜方案及切换 3D 结果。
+3D 集装箱装柜计算工具，支持自动装载、托盘规划、手动摆放、Excel/PDF 导入导出和中英日三语界面。Codex 助手通过 MCP 导入货物单据、修改货物和柜源、计算装柜方案及切换 3D 结果。
 本项目由原始离线单文件版（`git tag baseline` 可回溯）重构为标准 Next.js 架构。
 
 ## 技术栈
 
 - Next.js（App Router）+ React + TypeScript（strict）+ Tailwind CSS
-- three.js r160（3D 预览）、SheetJS xlsx（导入/导出）、jsPDF 2.5.1（PDF：Canvas 画页 + 3D 截图）、pdfjs-dist 3.11（AI 读单 PDF 文本）
+- three.js r160（3D 预览）、SheetJS xlsx（导入/导出）、jsPDF 2.5.1（PDF：Canvas 画页 + 3D 截图）、pdfjs-dist 3.11（Codex 附件 PDF 文本）
 - zustand（状态）、Vitest（引擎等价性测试）
 - 浏览器和 MCP 复用 `src/lib/packing/` 装箱引擎。浏览器手动触发的计算在 Web Worker 中运行，遗留单柜输出由 `tests/packing/parity.test.ts` 校验。
 
@@ -35,6 +35,8 @@ npm test             # Vitest（含新旧引擎等价性）
 
 打开工作台右上角的 Codex 助手即可发送指令。自动配柜和分析使用本地装柜引擎。多柜演示会替换当前货物清单及柜源，现有方案可先通过历史功能保存。
 
+装箱单或报价单可通过输入框旁的回形针上传。支持 TXT、CSV、Markdown、首个 Excel 工作表、文字版 PDF 和 PNG/JPG/WebP。只发送附件时，Codex 会尝试导入清单，默认替换当前货物。需要追加或先查看时，可在同一条消息中说明。导入统一走 MCP 的 `import_cargo_document`。独立「AI 读单」按钮与 `/api/ai/*` 接口已移除。
+
 外部 MCP 客户端可连接 `http://127.0.0.1:3000/api/mcp`。使用 stdio 的客户端可将以下命令配置为 MCP 服务，工作目录设为本项目目录。
 
 ```sh
@@ -42,6 +44,8 @@ node scripts/mcp-server.mjs
 ```
 
 自定义端口时，在该 MCP 客户端的环境变量中将 `CONTAINER_LOADER_MCP_URL` 设为实际地址。外部工具可显式传入 `clientId`，省略时使用最近活跃且仍连接的浏览器工作台。
+
+外部客户端也可直接调用 `import_cargo_document`，传入单据文本 `content` 或 XLSX/XLS/CSV 文件的 `spreadsheetBase64`。用 `dryRun: true` 预览货物草稿，用 `mode: "append"` 保留现有清单并追加。尺寸缺省单位为 `mm`，可用 `defaultUnit` 指定 `cm` 或 `m`。
 
 ## 目录结构
 

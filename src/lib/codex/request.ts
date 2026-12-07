@@ -6,9 +6,9 @@ import { isRecord, RequestInputError } from "@/lib/server/workbenchRequest";
 import type { WorkspaceSnapshot } from "@/lib/persistence";
 
 export const CHAT_BODY_LIMIT = 20 * 1024 * 1024;
-export const DOCUMENT_BODY_LIMIT = 12 * 1024 * 1024;
+export const MAX_ATTACHMENT_TEXT = 24_000;
 
-export function parseImages(value: unknown, maximum = 4): string[] {
+function parseImages(value: unknown, maximum = 4): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > maximum) throw new RequestInputError(`最多支持 ${maximum} 张图片`);
   for (const image of value) {
@@ -49,32 +49,19 @@ export function parseCodexChat(value: unknown) {
   const effort = value.effort;
   if (effort !== undefined && (typeof effort !== "string" || !/^[a-z][a-z0-9_-]{0,23}$/.test(effort))) throw new RequestInputError("effort 无效");
   const images = parseImages(value.images);
+  let prompt = value.prompt.trim();
+  if (value.attachment !== undefined) {
+    const { attachment } = value;
+    if (!isRecord(attachment) || typeof attachment.name !== "string" || !attachment.name.trim() || attachment.name.length > 255 ||
+      typeof attachment.content !== "string" || !attachment.content.trim() || attachment.content.length > MAX_ATTACHMENT_TEXT) {
+      throw new RequestInputError("附件文件名或文本长度无效");
+    }
+    prompt += `\n\n[Document attachment: ${JSON.stringify(attachment.name)}]\n${attachment.content}\n[End document attachment]`;
+  }
   let workspace: WorkspaceSnapshot | undefined;
   if (value.workspace !== undefined) {
     if (!isWorkspaceSnapshot(value.workspace)) throw new RequestInputError("workspace 快照无效");
     workspace = value.workspace;
   }
-  return { clientId, threadId, prompt: value.prompt.trim(), model, effort, images, workspace };
-}
-
-export function parseDocumentChat(value: unknown) {
-  if (!isRecord(value) || !Array.isArray(value.messages) || !value.messages.length || value.messages.length > 20) {
-    throw new RequestInputError("请求格式错误：messages 必须为 1~20 条");
-  }
-  const images: string[] = [];
-  const messages = value.messages.map((message) => {
-    if (!isRecord(message) || !["user", "system", "assistant"].includes(String(message.role)) ||
-      typeof message.content !== "string" || !message.content.trim() || message.content.length > 30_000) {
-      throw new RequestInputError("请求格式错误：消息角色或内容无效");
-    }
-    const attached = parseImages(message.images, 1);
-    images.push(...attached);
-    return { role: String(message.role), content: message.content, imageIndex: attached.length ? images.length : null };
-  });
-  if (images.length > 4) throw new RequestInputError("最多支持 4 张图片");
-  const timeout = typeof value.timeoutMs === "number" && Number.isFinite(value.timeoutMs) ? Math.floor(value.timeoutMs) : 240_000;
-  const timeoutMs = Math.max(1_000, Math.min(timeout, 240_000));
-  const prompt = messages.length === 1 && messages[0].role === "user" ? messages[0].content :
-    messages.map(({ role, content, imageIndex }) => `[${role}${imageIndex ? `, image ${imageIndex}` : ""}]\n${content}`).join("\n\n");
-  return { prompt, images, timeoutMs };
+  return { clientId, threadId, prompt, model, effort, images, workspace };
 }

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Bot, CircleAlert, LoaderCircle, MessageSquarePlus, Send, Square, X } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { Bot, CircleAlert, FileText, LoaderCircle, MessageSquarePlus, Paperclip, Send, Square, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
+import { ATTACHMENT_ACCEPT, AttachmentError, readCodexAttachment, type CodexAttachment } from "@/lib/ai/attachment";
 import { fetchCodexStatus, interruptCodexTurn, resetCodexThread, streamCodexChat, type CodexStatus, type CodexToolStep } from "@/lib/ai/client";
 import { useT } from "@/lib/i18n/useT";
 import { acceptWorkspaceEvent } from "@/lib/mcp/useMcpWorkbenchSync";
@@ -17,6 +18,7 @@ import { codexDemoPrompt } from "./codexDemo";
 interface ChatTurn {
   id: number;
   prompt: string;
+  attachmentName?: string;
   replies: { id: string; text: string }[];
   tools: CodexToolStep[];
   failed?: string;
@@ -34,11 +36,13 @@ const quickPrompts = {
 export function AiLabPanel() {
   const { t, lang } = useT();
   const isMobile = useAppStore((s) => s.isMobile);
-  const setAiStatus = useAppStore((s) => s.setAiStatus);
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<CodexStatus | null>(null);
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [attachment, setAttachment] = useState<CodexAttachment | null>(null);
+  const [readingAttachment, setReadingAttachment] = useState(false);
+  const [attachmentError, setAttachmentError] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -50,6 +54,7 @@ export function AiLabPanel() {
   const resettingRef = useRef(false);
   const ids = useRef<{ threadId?: string; turnId?: string }>({});
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const selectedModel = model || status?.model || "";
@@ -59,14 +64,13 @@ export function AiLabPanel() {
     const refresh = () => void fetchCodexStatus(abort.signal).then((value) => {
       if (abort.signal.aborted) return;
       setStatus(value);
-      setAiStatus(value.configured, value.model);
     }).catch(() => {
       if (!abort.signal.aborted) setStatus(null);
     });
     refresh();
     const interval = open ? setInterval(refresh, 30_000) : undefined;
     return () => { clearInterval(interval); abort.abort(); };
-  }, [open, setAiStatus]);
+  }, [open]);
 
   useEffect(() => () => stream.current?.abort(), []);
   useEffect(() => {
@@ -77,7 +81,7 @@ export function AiLabPanel() {
     setTurns((current) => current.map((turn) => turn.id === id ? update(turn) : turn));
   }
 
-  async function send(message: string, display = message) {
+  async function send(message: string, display = message, attached?: CodexAttachment) {
     if (stream.current || resettingRef.current || !message.trim()) return;
     setError("");
     const controller = new AbortController();
@@ -85,12 +89,15 @@ export function AiLabPanel() {
     stopRequested.current = false;
     stickToBottom.current = true;
     const id = ++turnCounter.current;
-    setTurns((current) => [...current, { id, prompt: display.trim(), replies: [], tools: [] }]);
+    setTurns((current) => [...current, { id, prompt: display.trim(), attachmentName: attached?.name, replies: [], tools: [] }]);
     setBusy(true);
     ids.current.turnId = undefined;
     try {
       await streamCodexChat({ clientId: getClientId(), threadId: ids.current.threadId, prompt: message.trim(),
-        model: selectedModel || undefined, workspace: buildWorkspaceSnapshot() }, (event) => {
+        model: selectedModel || undefined, workspace: buildWorkspaceSnapshot(),
+        ...(attached?.kind === "text" ? { attachment: { name: attached.name, content: attached.content } } : {}),
+        ...(attached?.kind === "image" ? { images: [attached.dataUrl] } : {}),
+      }, (event) => {
         switch (event.type) {
           case "meta":
             ids.current = { threadId: event.threadId, turnId: event.turnId };
@@ -128,11 +135,35 @@ export function AiLabPanel() {
     }
   }
 
+  async function selectAttachment(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file || busy || resetting || readingAttachment) return;
+    setAttachment(null);
+    setAttachmentError("");
+    setReadingAttachment(true);
+    try {
+      setAttachment(await readCodexAttachment(file));
+    } catch (failure) {
+      setAttachmentError(t(`lab.attachment.${failure instanceof AttachmentError ? failure.reason : "unreadable"}`));
+    } finally {
+      setReadingAttachment(false);
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!prompt.trim() || busy || resetting) return;
+    if ((!prompt.trim() && !attachment) || stream.current || resettingRef.current || readingAttachment) return;
+    const modalities = status?.models.find((entry) => entry.model === selectedModel)?.inputModalities;
+    if (attachment?.kind === "image" && modalities && !modalities.includes("image")) {
+      setAttachmentError(t("lab.attachment.visionRequired"));
+      return;
+    }
+    const message = prompt.trim() || t("lab.attachment.defaultPrompt");
     setPrompt("");
-    void send(prompt);
+    setAttachment(null);
+    setAttachmentError("");
+    void send(message, message, attachment ?? undefined);
   }
 
   async function stop() {
@@ -166,6 +197,8 @@ export function AiLabPanel() {
       ids.current = { threadId: next.threadId };
       setTurns([]);
       setPrompt("");
+      setAttachment(null);
+      setAttachmentError("");
       textarea.current?.focus();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("lab.requestFailed"));
@@ -196,14 +229,14 @@ export function AiLabPanel() {
           <Dialog.Title className="history-drawer-title"><Bot size={17} aria-hidden="true" />{t("lab.cardTitle")}</Dialog.Title>
           <McpInfoPopover status={status} />
           <SelectField className="codex-model" variant="compact" ariaLabel={t("lab.model")} placeholder={t("lab.model")}
-            value={selectedModel} options={options} onValueChange={setModel} disabled={busy || resetting || !options.length} />
+            value={selectedModel} options={options} onValueChange={(value) => { setModel(value); setAttachmentError(""); }} disabled={busy || resetting || !options.length} />
           <Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("lab.newThread")} title={t("lab.newThread")}
-            disabled={busy || resetting} onClick={() => void newThread()}><MessageSquarePlus size={16} aria-hidden="true" /></Button>
+            disabled={busy || resetting || readingAttachment} onClick={() => void newThread()}><MessageSquarePlus size={16} aria-hidden="true" /></Button>
           <Dialog.Close asChild><Button variant="ghost" size="xs" className="workspace-icon" aria-label={t("lab.close")} title={t("lab.close")}>
             <X size={17} aria-hidden="true" /></Button></Dialog.Close>
         </div>
         <div className="codex-quick" aria-label={t("lab.quickActions")}>
-          {quickActions.map((action) => <Button key={action} className="codex-quick-chip" size="xs" disabled={busy || resetting}
+          {quickActions.map((action) => <Button key={action} className="codex-quick-chip" size="xs" disabled={busy || resetting || readingAttachment}
             onClick={() => void send(quickPrompts[action] + `\nrun_packing 的 lang 参数使用 ${lang}。`, t(`lab.quick.${action}`))}>
             {t(`lab.quick.${action}`)}
           </Button>)}
@@ -212,7 +245,10 @@ export function AiLabPanel() {
           onScroll={(event) => { const node = event.currentTarget; stickToBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}>
           {!turns.length && <div className="codex-empty"><Bot size={22} aria-hidden="true" /><p>{t("lab.empty")}</p></div>}
           {turns.map((turn, index) => <section className="codex-turn" key={turn.id}>
-            <div className="codex-user"><span className="sr-only">{t("lab.userMessage")}</span>{turn.prompt}</div>
+            <div className="codex-user"><span className="sr-only">{t("lab.userMessage")}</span>{turn.prompt}
+              {turn.attachmentName && <div className="codex-attachment"><FileText size={14} aria-hidden="true" />
+                <span title={turn.attachmentName}>{turn.attachmentName}</span></div>}
+            </div>
             <div className="codex-answer">
               {turn.tools.map((tool) => <CodexToolCard step={tool} key={tool.id} />)}
               {turn.replies.map((reply) => <CodexMessageText key={reply.id} text={reply.text} />)}
@@ -224,8 +260,18 @@ export function AiLabPanel() {
           </section>)}
         </div>
         <form className="codex-compose" onSubmit={submit}>
-          {(error || status?.error) && <p className="codex-error" role="alert"><CircleAlert size={14} />{error || status?.error}</p>}
+          {(attachmentError || error || status?.error) && <p className="codex-error" role="alert"><CircleAlert size={14} />{attachmentError || error || status?.error}</p>}
+          {readingAttachment && <p className="codex-pending" role="status"><LoaderCircle size={14} aria-hidden="true" />{t("lab.attachment.reading")}</p>}
+          {attachment && <div className="codex-attachment"><FileText size={14} aria-hidden="true" />
+            <span title={attachment.name}>{attachment.name}</span>
+            <Button variant="ghost" size="xs" className="codex-attachment-remove" aria-label={t("lab.attachment.remove")} title={t("lab.attachment.remove")}
+              disabled={readingAttachment || resetting} onClick={() => { setAttachment(null); setAttachmentError(""); }}><X size={14} aria-hidden="true" /></Button>
+          </div>}
+          {attachment?.truncated && <p className="codex-muted codex-attachment-hint" role="status">{t("lab.attachment.truncated")}</p>}
           <div className="codex-compose-row">
+            <input ref={fileInput} type="file" accept={ATTACHMENT_ACCEPT} hidden onChange={(event) => void selectAttachment(event)} />
+            <Button variant="ghost" size="xs" className="codex-attach-button" aria-label={t("lab.attachment.add")} title={t("lab.attachment.add")}
+              disabled={busy || resetting || readingAttachment} onClick={() => fileInput.current?.click()}><Paperclip size={16} aria-hidden="true" /></Button>
             <textarea ref={textarea} className="codex-input" rows={2} value={prompt} aria-label={t("lab.input")}
               placeholder={t("lab.input")} maxLength={30_000} onChange={(event) => setPrompt(event.target.value)}
               onKeyDown={(event) => {
@@ -236,7 +282,7 @@ export function AiLabPanel() {
               }} />
             {busy ? <Button type="button" variant="danger" onClick={() => void stop()} disabled={stopping}>
               <Square size={14} aria-hidden="true" />{t(stopping ? "lab.stopping" : "lab.stop")}
-            </Button> : <Button type="submit" variant="primary" disabled={!prompt.trim() || resetting}>
+            </Button> : <Button type="submit" variant="primary" disabled={(!prompt.trim() && !attachment) || resetting || readingAttachment}>
               <Send size={14} aria-hidden="true" />{t("lab.send")}
             </Button>}
           </div>

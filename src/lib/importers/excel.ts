@@ -17,6 +17,15 @@ export interface ImportGoodsOptions {
   defaultName: (id: number) => string;
 }
 
+export const cargoColumnAliases = {
+  name: ["名称", "Name", "品名"],
+  l: ["长", "Length", "L", "長"],
+  w: ["宽", "Width", "W", "幅"],
+  h: ["高", "Height", "H"],
+  weight: ["单重", "Weight", "Wt", "単重"],
+  qty: ["数量", "Qty", "Quantity"],
+};
+
 /** 旧版 xt()：parseFloat，NaN → 0 */
 function toNumber(value: unknown): number {
   const parsed = parseFloat(String(value ?? ""));
@@ -60,12 +69,12 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
 
   const header = (rows[0] ?? []).map((value) => String(value ?? "").trim());
 
-  const nameCol = findColumn(header, "名称", "Name", "品名");
-  const lengthCol = findColumn(header, "长", "Length", "L", "長");
-  const widthCol = findColumn(header, "宽", "Width", "W", "幅");
-  const heightCol = findColumn(header, "高", "Height", "H");
-  const weightCol = findColumn(header, "单重", "Weight", "Wt", "単重");
-  const qtyCol = findColumn(header, "数量", "Qty", "Quantity");
+  const nameCol = findColumn(header, ...cargoColumnAliases.name);
+  const lengthCol = findColumn(header, ...cargoColumnAliases.l);
+  const widthCol = findColumn(header, ...cargoColumnAliases.w);
+  const heightCol = findColumn(header, ...cargoColumnAliases.h);
+  const weightCol = findColumn(header, ...cargoColumnAliases.weight);
+  const qtyCol = findColumn(header, ...cargoColumnAliases.qty);
   const isPalletCol = findColumn(header, "是否托盘", "IsPallet", "Pallet", "パレット");
   const palletLCol = findColumn(header, "托盘长", "PalletL", "パレット長");
   const palletWCol = findColumn(header, "托盘宽", "PalletW", "パレット幅");
