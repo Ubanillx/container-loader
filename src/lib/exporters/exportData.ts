@@ -1,0 +1,147 @@
+import { deriveResultMetrics } from "@/components/results/resultMetrics";
+import { translate } from "@/lib/i18n/translate";
+import { classifyUnplacedReason } from "@/lib/packing/unplacedReason";
+import type { Goods, Lang, PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
+
+const kgFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
+
+export function roundKg(grams: number): number {
+  return Number((grams / 1000).toFixed(3));
+}
+
+export function formatKgPrecise(grams: number): string {
+  return kgFormatter.format(roundKg(grams));
+}
+
+interface UnplacedGroup {
+  name: string;
+  code: UnplacedReasonCode;
+  count: number;
+  grams: number;
+  reason: string;
+}
+
+export function buildExportModel(lang: Lang, result: PackingResult, goods?: Goods[]) {
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
+  const goodsById = new Map(goods?.map((good) => [good.id, good]));
+  const warnings = (result.warnings ?? []).map((message) => ({ scope: t("exportFleetScope"), message }));
+
+  const includeKg = (grams: number | undefined) => grams === undefined ? null : roundKg(grams);
+  const containers = result.containers.map((container, index) => {
+    const containerNo = index + 1;
+    const spec = container.spec ?? result.spec;
+    const balance = container.weightBalance;
+    const containerWarnings = container.warnings ?? [];
+    for (const message of containerWarnings) {
+      warnings.push({ scope: t("containerNumber", { n: containerNo }), message });
+    }
+    return {
+      containerNo,
+      type: spec.name,
+      dimsText: `${spec.l}×${spec.w}×${spec.h}`,
+      boxCount: container.items.reduce((sum, item) => sum + item.count, 0),
+      unitCount: container.items.length,
+      usedWeightKg: roundKg(container.usedWeight),
+      maxLoadKg: roundKg(spec.maxLoad),
+      remainingKg: roundKg(Math.max(0, spec.maxLoad - container.usedWeight)),
+      usedVolM3: Number((container.usedVol / 1e9).toFixed(3)),
+      loadRate: container.loadRate,
+      innerWeightKg: includeKg(balance?.innerWeight),
+      doorWeightKg: includeKg(balance?.doorWeight),
+      leftWeightKg: includeKg(balance?.leftWeight),
+      rightWeightKg: includeKg(balance?.rightWeight),
+      lengthRatio: balance?.lengthRatio ?? null,
+      cgOffsetXmm: balance ? Math.round(balance.cg.x - spec.l / 2) : null,
+      cgOffsetYmm: balance ? Math.round(balance.cg.y - spec.w / 2) : null,
+      warnings: [...containerWarnings],
+      status: t(containerWarnings.length ? "xlsStatusReview" : "xlsStatusNormal"),
+    };
+  });
+
+  const details = result.containers.flatMap((container, index) => {
+    const { containerNo, type } = containers[index];
+    return container.items.map((item) => {
+      const good = goodsById.get(item.refId);
+      const boxWeightKg = good && good.weight > 0
+        ? good.weight
+        : !item.isPallet && item.count > 0 ? roundKg(item.weight / item.count) : null;
+      return {
+        containerNo,
+        containerType: type,
+        name: item.name,
+        L: item.L,
+        W: item.W,
+        H: item.H,
+        boxCount: item.count,
+        boxWeightKg,
+        rowWeightKg: roundKg(item.weight),
+        palletTareKg: item.isPallet && good && good.palletWeight > 0 ? good.palletWeight : null,
+        x: Math.round(item.x),
+        y: Math.round(item.y),
+        z: Math.round(item.z),
+        isPallet: Boolean(item.isPallet),
+        group: item.group ?? "",
+        stackable: item.stackable !== false,
+        allowRotate: item.allowRotate !== false,
+        sideTop: Boolean(item.sideTop),
+      };
+    });
+  });
+
+  const groups = new Map<string, UnplacedGroup>();
+  for (const item of result.unplaced ?? []) {
+    const code = classifyUnplacedReason(item);
+    const reason = item.reason || t("unplacedNoReason");
+    const key = JSON.stringify([item.refId || item.name, code, reason]);
+    const group = groups.get(key) ?? { name: item.name, code, count: 0, grams: 0, reason };
+    group.count += Number(item.count) || 1;
+    group.grams += Number(item.weight) || 0;
+    groups.set(key, group);
+  }
+  const unplaced = Array.from(groups.values(), ({ name, code, count, grams, reason }) => ({
+    name, code, reasonCode: code, codeLabel: t(`unplacedCode.${code}`), count, weightKg: roundKg(grams), reason,
+  }));
+
+  let weightNotice: string | null = null;
+  if (goods) {
+    const { missingCount, resultWeightOutdated } = deriveResultMetrics(result, goods);
+    if (missingCount || resultWeightOutdated) {
+      const reason = missingCount && resultWeightOutdated ? "exportWeightBoth"
+        : missingCount ? "exportWeightMissing" : "exportWeightOutdated";
+      weightNotice = t(reason, { n: missingCount });
+      warnings.push({ scope: t("exportFleetScope"), message: weightNotice });
+    }
+  }
+
+  // Add the original grams before converting, so fleet totals keep gram precision.
+  const sum = result.containers.reduce((totals, container, index) => {
+    const maxLoad = (container.spec ?? result.spec).maxLoad;
+    totals.boxCount += containers[index].boxCount;
+    totals.unitCount += containers[index].unitCount;
+    totals.usedGrams += container.usedWeight;
+    totals.maxGrams += maxLoad;
+    totals.remainingGrams += Math.max(0, maxLoad - container.usedWeight);
+    totals.usedVolume += container.usedVol;
+    totals.loadRate += container.loadRate;
+    return totals;
+  }, { boxCount: 0, unitCount: 0, usedGrams: 0, maxGrams: 0, remainingGrams: 0, usedVolume: 0, loadRate: 0 });
+
+  return {
+    containers,
+    details,
+    unplaced,
+    warnings,
+    weightNotice,
+    totals: {
+      containerCount: containers.length,
+      boxCount: sum.boxCount,
+      unitCount: sum.unitCount,
+      usedWeightKg: roundKg(sum.usedGrams),
+      maxLoadKg: roundKg(sum.maxGrams),
+      remainingKg: roundKg(sum.remainingGrams),
+      usedVolM3: Number((sum.usedVolume / 1e9).toFixed(3)),
+      loadRate: containers.length ? sum.loadRate / containers.length : 0,
+      unplacedCount: unplaced.reduce((count, group) => count + group.count, 0),
+    },
+  };
+}

@@ -1,43 +1,24 @@
-"use client";
-
-/**
- * PDF 导出（原 btnPdf，app.deobf.js:4531-4733）——忠实旧版：
- * A4 竖版，每页 Canvas 1140×1662 手绘（标题/汇总/明细/未装载/仓库作业说明/告警），
- * 逐柜 3D 截图（经 viewerCapture.captureContainer）贴入；全部文案中文，固定文件名。
- * 截图期间的选中高亮抑制由 Viewer3D 的 captureContainer 负责（旧版 qe=-1）。
- */
 import { jsPDF } from "jspdf";
-import { formatKgText } from "@/lib/format";
-import type { Lang, PackingResult, UnplacedItem } from "@/lib/packing/types";
+import { translate } from "@/lib/i18n/translate";
+import type { Goods, Lang, PackingResult } from "@/lib/packing/types";
 import { getViewerCapture } from "@/lib/viewerCapture";
+import { buildExportModel, formatKgPrecise } from "./exportData";
+import {
+  CONTENT_BOTTOM, CONTENT_W, FIGURE_H, FOOTER_H, MARGIN, PAGE_H, PAGE_W,
+  containImage, linesThatFit, normalizeColumnWidths, wrapText,
+} from "./pdfLayout";
 
-const PAGE_W = 1140;
-const PAGE_H = 1662;
-const MARGIN = 60;
-const FONT_STACK =
-  '"Microsoft YaHei","微软雅黑","SimHei","黑体","PingFang SC","Heiti SC",sans-serif';
+const ACCENT = "#1677ff";
+const INK = "#0f172a";
+const MUTED = "#475569";
+const BORDER = "#e5e8ef";
+const ROW_LINE = 34;
+const CELL_PADDING = 10;
+const PARAGRAPH_LINE = 34;
+const MISSING = "-";
 
-interface UnplacedGroup {
-  name: string;
-  reason: string;
-  count: number;
-  weight: number;
-}
-
-function aggregateUnplaced(unplaced: UnplacedItem[] | undefined): UnplacedGroup[] {
-  const groups = new Map<string, UnplacedGroup>();
-  for (const item of unplaced ?? []) {
-    const key = (item.refId || item.name) + "|" + item.reason;
-    let group = groups.get(key);
-    if (!group) {
-      group = { name: item.name, reason: item.reason, count: 0, weight: 0 };
-      groups.set(key, group);
-    }
-    group.count += Number(item.count) || 1;
-    group.weight += Number(item.weight) || 0;
-  }
-  return [...groups.values()];
-}
+type Cell = string | number;
+type Column = readonly [label: string, weight: number, numeric?: boolean];
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -48,281 +29,258 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
-export async function exportPdf(lang: Lang, result: PackingResult): Promise<void> {
-  // 旧版 PDF 全链路中文-only，不随语言切换
-  void lang;
+function createCanvas(width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) throw new Error("Could not create the PDF canvas");
+  return { canvas, context };
+}
 
-  const pages: HTMLCanvasElement[] = [];
-  let canvas: HTMLCanvasElement | null = null;
-  let ctx: CanvasRenderingContext2D | null = null;
-  let cursorY = MARGIN;
+export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods[]): Promise<void> {
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
+  const { containers, details, totals, unplaced, warnings, weightNotice } = buildExportModel(lang, result, goods);
+  const capture = getViewerCapture();
+  const { canvas, context: ctx } = createCanvas(PAGE_W, PAGE_H);
+  const pdf = new jsPDF("p", "mm", "a4");
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const fontStack = lang === "ja"
+    ? '"Yu Gothic", "Hiragino Sans", "Noto Sans CJK JP", sans-serif'
+    : '"Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
+  const font = (size: number, bold = false) => `${bold ? 700 : 400} ${size}px ${fontStack}`;
+  const kg = (value: number | null) => value === null ? MISSING : formatKgPrecise(Math.round(value * 1000));
+  const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
+  const payload = (loaded: number, max: number) => `${kg(loaded)} / ${kg(max)}`;
+  const measure = (text: string) => ctx.measureText(text).width;
+  const wrap = (value: Cell, width = CONTENT_W) => wrapText(String(value), width, measure);
 
-  const newPage = () => {
-    if (canvas) pages.push(canvas);
-    canvas = document.createElement("canvas");
-    canvas.width = PAGE_W;
-    canvas.height = PAGE_H;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    ctx = context;
+  let pageCount = 0;
+  let y = MARGIN;
+  const startPage = () => {
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-    ctx.fillStyle = "#111";
     ctx.textBaseline = "top";
-    cursorY = MARGIN;
+    y = MARGIN;
   };
-
+  const finishPage = () => {
+    if (pageCount) pdf.addPage();
+    pdf.addImage(canvas.toDataURL("image/jpeg", 0.9), "JPEG", 0, 0, pageWidth, pageHeight);
+    pageCount++;
+  };
+  const nextPage = () => {
+    finishPage();
+    startPage();
+  };
   const ensure = (height: number) => {
-    if (!canvas || !ctx || cursorY + height > PAGE_H) newPage();
+    if (y + height > CONTENT_BOTTOM && y > MARGIN) nextPage();
   };
-
-  const drawText = (text: string, size: number, bold: boolean, color?: string) => {
-    const lineHeight = size * 1.4 * 6;
-    ensure(lineHeight);
-    if (!ctx) return;
-    ctx.fillStyle = color || "#111";
-    ctx.font = (bold ? "bold " : "") + size * 6 + "px " + FONT_STACK;
-    ctx.fillText(text, MARGIN, cursorY);
-    cursorY += lineHeight;
-  };
-
-  const wrapLines = (text: string, size: number): string[] => {
-    const lines: string[] = [];
-    if (!ctx) return lines;
-    ctx.font = size * 6 + "px " + FONT_STACK;
-    let current = "";
-    for (const char of text) {
-      if (char === "\n") {
-        lines.push(current);
-        current = "";
-        continue;
-      }
-      const next = current + char;
-      if (ctx.measureText(next).width > 1020 && current) {
-        lines.push(current);
-        current = char;
-      } else {
-        current = next;
-      }
-    }
-    if (current) lines.push(current);
-    return lines;
-  };
-
-  const drawParagraph = (text: string, size: number, color?: string) => {
-    for (const line of wrapLines(text, size)) {
-      drawText(line, size, false, color);
+  const writeLines = (lines: string[], size: number, lineHeight: number, color: string, bold = false) => {
+    for (const line of lines) {
+      ensure(lineHeight);
+      ctx.font = font(size, bold);
+      ctx.fillStyle = color;
+      ctx.textAlign = "left";
+      ctx.fillText(line, MARGIN, y);
+      y += lineHeight;
     }
   };
+  const text = (value: string, size: number, lineHeight: number, color: string, bold = false) => {
+    ctx.font = font(size, bold);
+    writeLines(wrap(value), size, lineHeight, color, bold);
+  };
 
-  const drawTable = (
-    headers: string[],
-    rows: (string | number)[][],
-    widths: number[],
-    size: number
-  ) => {
-    const rowHeight = size * 1.5 * 6 + 36;
-    const columnX: number[] = [];
-    let x = MARGIN;
-    for (const width of widths) {
-      columnX.push(x);
-      x += width * 6;
-    }
-    const totalWidth = x - MARGIN;
-
-    const fitCell = (value: unknown, column: number, bold: boolean) => {
-      const maxWidth = widths[column] * 6 - 24;
-      let text = String(value ?? "");
-      let fontSize = size * 6;
-      if (!ctx) return { text, size: fontSize };
-      ctx.font = (bold ? "bold " : "") + fontSize + "px " + FONT_STACK;
-      if (ctx.measureText(text).width <= maxWidth) return { text, size: fontSize };
-      while (fontSize > 24) {
-        fontSize -= 3;
-        ctx.font = (bold ? "bold " : "") + fontSize + "px " + FONT_STACK;
-        if (ctx.measureText(text).width <= maxWidth) return { text, size: fontSize };
-      }
-      ctx.font = (bold ? "bold " : "") + "24px " + FONT_STACK;
-      while (text.length > 1 && ctx.measureText(text + "…").width > maxWidth) {
-        text = text.slice(0, -1);
-      }
-      return { text: text + "…", size: 24 };
+  function drawTable(columns: Column[], rows: Cell[][], options: { title: string; legend?: string; total?: boolean }) {
+    const widths = normalizeColumnWidths(columns.map(([, weight]) => weight));
+    const lefts = widths.map((_, index) => MARGIN + widths.slice(0, index).reduce((sum, width) => sum + width, 0));
+    const prepareRow = (row: Cell[], bold = false) => {
+      ctx.font = font(23, bold);
+      return row.map((value, index) => wrap(value, widths[index] - 2 * CELL_PADDING));
     };
+    const heightOf = (lines: string[][]) => Math.max(...lines.map((cell) => cell.length));
+    const header = prepareRow(columns.map(([key]) => t(key)), true);
+    const headerHeight = heightOf(header) * ROW_LINE + 2 * CELL_PADDING;
 
-    const drawHeader = () => {
-      ensure(rowHeight);
-      if (!ctx) return;
-      ctx.fillStyle = "#2563eb";
-      ctx.fillRect(MARGIN, cursorY, totalWidth, rowHeight);
-      ctx.fillStyle = "#fff";
-      for (let i = 0; i < headers.length; i++) {
-        const fitted = fitCell(headers[i], i, true);
-        ctx.font = "bold " + fitted.size + "px " + FONT_STACK;
-        ctx.fillText(fitted.text, columnX[i] + 12, cursorY + (rowHeight - fitted.size) / 2);
-      }
-      cursorY += rowHeight;
-    };
-
-    drawHeader();
-    for (const row of rows) {
-      if (cursorY + rowHeight > PAGE_H) {
-        newPage();
-        drawHeader();
-      }
-      if (!ctx) continue;
-      for (let i = 0; i < row.length; i++) {
-        const fitted = fitCell(row[i], i, false);
-        ctx.font = fitted.size + "px " + FONT_STACK;
-        ctx.fillStyle = "#111";
-        ctx.fillText(fitted.text, columnX[i] + 12, cursorY + (rowHeight - fitted.size) / 2);
-      }
-      ctx.strokeStyle = "#e2e8f0";
-      ctx.lineWidth = 1;
-      for (let i = 0; i <= columnX.length; i++) {
-        const lineX = i < columnX.length ? columnX[i] : MARGIN + totalWidth;
-        ctx.beginPath();
-        ctx.moveTo(lineX, cursorY);
-        ctx.lineTo(lineX, cursorY + rowHeight);
-        ctx.stroke();
-      }
-      ctx.beginPath();
-      ctx.moveTo(MARGIN, cursorY);
-      ctx.lineTo(MARGIN + totalWidth, cursorY);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(MARGIN, cursorY + rowHeight);
-      ctx.lineTo(MARGIN + totalWidth, cursorY + rowHeight);
-      ctx.stroke();
-      cursorY += rowHeight;
-    }
-  };
-
-  newPage();
-  drawText("集装箱装柜作业指引", 12, true);
-
-  // ---- 柜汇总表 ----
-  drawTable(
-    ["柜号", "件数", "总重(kg)", "体积(m³)", "装载率", "里端/门端(kg)", "状态"],
-    result.containers.map((container, idx) => {
-      const balance = container.weightBalance;
-      return [
-        "柜" + (idx + 1),
-        container.items.length,
-        formatKgText(container.usedWeight),
-        (container.usedVol / 1000000000).toFixed(2),
-        (container.loadRate * 100).toFixed(1) + "%",
-        balance
-          ? formatKgText(balance.innerWeight) +
-            "/" +
-            formatKgText(balance.doorWeight) +
-            "(" +
-            (balance.lengthRatio * 100).toFixed(0) +
-            "%)"
-          : "-",
-        container.warnings.length ? "需复核" : "正常",
-      ];
-    }),
-    [16, 14, 26, 22, 20, 66, 26],
-    7
-  );
-
-  // ---- 逐柜 3D 截图（旧版 ht(i) 渲染后 drawImage(renderer.domElement)） ----
-  const currentContext = (): CanvasRenderingContext2D | null => ctx;
-  const capture = getViewerCapture();
-  for (let i = 0; i < result.containers.length; i++) {
-    const type = result.fleetPlan ? ` · ${result.containers[i].spec.name}` : "";
-    drawText(`柜${i + 1}${type} · 3D 装柜示意图`, 11, true);
-    ensure(100 * 6);
-    let dataUrl: string | null = null;
-    try {
-      dataUrl = capture ? capture.captureContainer(i) : null;
-    } catch {
-      dataUrl = null;
-    }
-    const context = currentContext();
-    if (dataUrl && context) {
-      const image = await loadImage(dataUrl);
-      if (image) {
-        try {
-          context.drawImage(image, MARGIN, cursorY, 190 * 6, 100 * 6);
-        } catch {
-          // 截图失败容错跳过（旧版 try/catch 静默）
+    const paintRow = (lines: string[][], offset: number, count: number, background: string, color: string, bold = false) => {
+      const height = count * ROW_LINE + 2 * CELL_PADDING;
+      ctx.fillStyle = background;
+      ctx.fillRect(MARGIN, y, CONTENT_W, height);
+      ctx.fillStyle = color;
+      ctx.font = font(23, bold);
+      lines.forEach((cell, column) => {
+        const numeric = columns[column][2];
+        ctx.textAlign = numeric ? "right" : "left";
+        const x = lefts[column] + (numeric ? widths[column] - CELL_PADDING : CELL_PADDING);
+        for (let line = 0; line < count && offset + line < cell.length; line++) {
+          ctx.fillText(cell[offset + line], x, y + CELL_PADDING + line * ROW_LINE);
         }
+      });
+      y += height;
+    };
+    const drawHeader = () => paintRow(header, 0, heightOf(header), ACCENT, "#fff", true);
+    const continueTable = () => {
+      nextPage();
+      drawHeader();
+    };
+
+    ctx.font = font(31, true);
+    const titleLines = wrap(t(options.title));
+    ctx.font = font(23);
+    const legendLines = options.legend ? wrap(t(options.legend)) : [];
+    const maxBodyLines = linesThatFit(MARGIN + headerHeight, CELL_PADDING, ROW_LINE);
+    const introHeight = titleLines.length * 44 + legendLines.length * PARAGRAPH_LINE + headerHeight;
+    const firstRowCapacity = linesThatFit(MARGIN + introHeight, CELL_PADDING, ROW_LINE);
+    const firstRowLines = rows.length ? Math.min(heightOf(prepareRow(rows[0], options.total && rows.length === 1)), firstRowCapacity) : 0;
+    ensure(introHeight + firstRowLines * ROW_LINE + (rows.length ? 2 * CELL_PADDING : 0));
+    writeLines(titleLines, 31, 44, INK, true);
+    writeLines(legendLines, 23, PARAGRAPH_LINE, MUTED);
+    drawHeader();
+
+    rows.forEach((row, index) => {
+      const total = options.total && index === rows.length - 1;
+      const lines = prepareRow(row, total);
+      const lineCount = heightOf(lines);
+      const background = total ? "#e6f4ff" : index % 2 ? "#f8fafc" : "#fff";
+      const available = linesThatFit(y, CELL_PADDING, ROW_LINE);
+      const fitsOnNewPage = lineCount <= maxBodyLines && (index > 0 || lineCount <= firstRowCapacity);
+      if (!available || (lineCount > available && fitsOnNewPage)) continueTable();
+      // Exceptionally long cells can continue across several pages.
+      for (let offset = 0; offset < lineCount;) {
+        const count = Math.min(lineCount - offset, linesThatFit(y, CELL_PADDING, ROW_LINE));
+        paintRow(lines, offset, count, background, INK, total);
+        offset += count;
+        if (offset < lineCount) continueTable();
       }
-    }
-    cursorY += 100 * 6 + 48;
-  }
-
-  // ---- 货物明细 ----
-  drawText("货物明细", 11, true);
-  const detailRows: (string | number)[][] = [];
-  result.containers.forEach((container, containerIdx) => {
-    for (const item of container.items) {
-      detailRows.push([
-        "柜" + (containerIdx + 1),
-        item.name,
-        item.L + "×" + item.W + "×" + item.H,
-        item.x.toFixed(0) + "," + item.y.toFixed(0) + "," + item.z.toFixed(0),
-        item.group || "-",
-        item.isPallet ? "是" : "否",
-      ]);
-    }
-  });
-  drawTable(
-    ["柜号", "名称", "尺寸(mm)", "坐标(x,y,z)", "分组", "托盘"],
-    detailRows,
-    [14, 30, 50, 58, 18, 20],
-    5.5
-  );
-
-  // ---- 未装载清单 ----
-  const unplacedGroups = aggregateUnplaced(result.unplaced);
-  if (unplacedGroups.length) {
-    drawText("未装载清单", 11, true, "#dc2626");
-    drawTable(
-      ["名称", "数量", "重量(kg)", "未装原因"],
-      unplacedGroups.map((group) => [
-        group.name,
-        group.count,
-        formatKgText(group.weight, 3),
-        group.reason,
-      ]),
-      [45, 18, 32, 95],
-      6
-    );
-  }
-
-  // ---- 仓库作业说明（固定 6 条） ----
-  drawText("仓库作业说明", 11, true);
-  [
-    "1. 按柜号顺序逐柜装柜，先装柜内里侧、底层货物。",
-    "2. 优先级1(后卸/深处)货物先装；优先级3(先卸/靠门)货物最后装入。",
-    "3. 同分组货物尽量同柜，跨柜时以明细表为准。",
-    "4. 托盘货物按「托盘长×宽」整托码放，注意托盘朝向与纸箱一致性。",
-    "5. 装柜前核对清单尺寸/重量；柜门、支撑、承重或重量分布告警须现场复核。",
-    "6. 本方案为模拟估算，实际装柜以现场操作为准。",
-  ].forEach((line) => drawParagraph("• " + line, 8.5));
-
-  // ---- 告警（全局 + 逐柜，柜N 前缀） ----
-  const warnings: string[] = [...result.warnings];
-  result.containers.forEach((container) => {
-    container.warnings.forEach((warning) => {
-      warnings.push("柜" + (container.index + 1) + ": " + warning);
     });
-  });
-  if (warnings.length) {
-    drawText("告警", 11, true, "#dc2626");
-    warnings.forEach((warning) => drawParagraph("[告警] " + warning, 8.5, "#dc2626"));
+    y += 28;
   }
 
-  if (canvas) pages.push(canvas);
+  startPage();
+  text(t("pdfTitle"), 50, 68, INK, true);
+  text(t("pdfExportedAt", { date: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date()) }), 24, 38, MUTED);
+  text([
+    t("pdfContainers", { n: totals.containerCount }),
+    t("pdfLoadedBoxes", { n: totals.boxCount }),
+    t("fleetWeight", { n: kg(totals.usedWeightKg) }),
+    t("fleetAverage", { n: percent(totals.loadRate) }),
+    t("fleetUnplaced", { n: totals.unplacedCount }),
+  ].join("  ·  "), 26, 38, INK, true);
+  y += 16;
+  if (weightNotice) {
+    const padding = 16;
+    ctx.font = font(25);
+    const lines = wrap(weightNotice, CONTENT_W - 2 * padding);
+    const height = lines.length * 36 + 2 * padding;
+    ensure(height);
+    ctx.fillStyle = "#fffbe6";
+    ctx.fillRect(MARGIN, y, CONTENT_W, height);
+    ctx.fillStyle = "#d46b08";
+    ctx.textAlign = "left";
+    lines.forEach((line, index) => ctx.fillText(line, MARGIN + padding, y + padding + index * 36));
+    y += height + 24;
+  }
 
-  const pdf = new jsPDF("p", "mm", "a4");
-  pages.forEach((page, idx) => {
-    if (idx > 0) pdf.addPage();
-    // 旧版用 PNG；大方案（百页级）下 PNG 直嵌会超过 V8 字符串上限导致 save() 崩溃，
-    // 改用 JPEG 原样嵌入（jsPDF 不再重编码），视觉差异仅为抗锯齿级。
-    pdf.addImage(page.toDataURL("image/jpeg", 0.9), "JPEG", 10, 10, 190, 277);
+  const summaryRows: Cell[][] = containers.map((container) => [
+    container.containerNo, container.type, `${container.boxCount} (${container.unitCount})`,
+    payload(container.usedWeightKg, container.maxLoadKg), container.usedVolM3.toFixed(3), percent(container.loadRate),
+    container.innerWeightKg === null ? MISSING : `${kg(container.innerWeightKg)} / ${kg(container.doorWeightKg)}`,
+    container.status,
+  ]);
+  summaryRows.push([
+    t("exportTotal"), t("pdfContainers", { n: totals.containerCount }), `${totals.boxCount} (${totals.unitCount})`,
+    payload(totals.usedWeightKg, totals.maxLoadKg), totals.usedVolM3.toFixed(3), percent(totals.loadRate), MISSING,
+    t(warnings.length ? "xlsStatusReview" : "xlsStatusNormal"),
+  ]);
+  drawTable([
+    ["pdfContainerNo", 118, true], ["xlsSumType", 92], ["pdfBoxesUnits", 134, true],
+    ["pdfPayload", 215, true], ["xlsSumVolume", 148, true], ["xlsSumLoadRate", 96, true],
+    ["pdfHalfWeight", 205, true], ["xlsSumStatus", 96],
+  ], summaryRows, { title: "title", total: true });
+
+  for (const container of containers) {
+    let image: HTMLImageElement | null = null;
+    try {
+      const imageSrc = capture?.captureContainer(container.containerNo - 1, result);
+      if (imageSrc) image = await loadImage(imageSrc);
+    } catch {
+      // The report can still show the data when the viewer cannot render a figure.
+    }
+    ctx.font = font(31, true);
+    const titleLines = wrap(t("pdfFigureTitle", { n: container.containerNo, type: container.type }));
+    ctx.font = font(24);
+    const infoLines = wrap([
+      t("pdfLoadedBoxes", { n: container.boxCount }), `${t("xlsSumLoadRate")} ${percent(container.loadRate)}`,
+      `${t("pdfPayload")} ${payload(container.usedWeightKg, container.maxLoadKg)}`,
+    ].join("  ·  "));
+    ensure(titleLines.length * 44 + infoLines.length * 36 + (image ? 8 + FIGURE_H : PARAGRAPH_LINE));
+    writeLines(titleLines, 31, 44, INK, true);
+    writeLines(infoLines, 24, 36, MUTED);
+    if (image?.naturalWidth && image.naturalHeight) {
+      y += 8;
+      ensure(FIGURE_H);
+      const frame = { x: MARGIN, y, width: CONTENT_W, height: FIGURE_H };
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(frame.x, frame.y, frame.width, frame.height);
+      const rect = containImage(image.naturalWidth, image.naturalHeight, frame);
+      ctx.drawImage(image, rect.x, rect.y, rect.width, rect.height);
+      ctx.strokeStyle = BORDER;
+      ctx.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.width - 1, frame.height - 1);
+      y += FIGURE_H;
+    } else {
+      text(t("pdfFigureUnavailable"), 23, PARAGRAPH_LINE, MUTED);
+    }
+    y += 28;
+  }
+
+  if (details.length) {
+    drawTable([
+      ["pdfContainerNo", 68, true], ["colName", 172], ["pdfPlacedDims", 214], ["exportBoxQuantity", 108, true],
+      ["exportRowWeight", 136, true], ["pdfCoordinates", 164], ["exportLoadForm", 122], ["colGroup", 120],
+    ], details.map((row) => [
+      row.containerNo, row.name, `${row.L}×${row.W}×${row.H}`, row.boxCount, kg(row.rowWeightKg),
+      `${row.x}, ${row.y}, ${row.z}`, t(row.isPallet ? "colPallet" : "exportLoose"), row.group || MISSING,
+    ]), { title: "detailTitle", legend: "pdfCoordinatesLegend" });
+  }
+  if (unplaced.length) {
+    drawTable([
+      ["colName", 185], ["exportReasonCategory", 160], ["exportPieceQuantity", 120, true],
+      ["xlsUnplacedWeight", 130, true], ["xlsUnplacedReason", 509],
+    ], unplaced.map((group) => [group.name, group.codeLabel, group.count, kg(group.weightKg), group.reason]),
+    { title: "unplacedList" });
+  }
+
+  ensure(44 + PARAGRAPH_LINE);
+  text(t("pdfWarehouseTitle"), 31, 44, INK, true);
+  ["Order", "Priority", "Groups", "Pallets", "Check", "Plan"].forEach((key, index) => {
+    text(`${index + 1}. ${t(`pdfWarehouse${key}`)}`, 24, PARAGRAPH_LINE, INK);
   });
-  pdf.save("装柜作业指引.pdf");
+  y += 28;
+  if (warnings.length) {
+    drawTable([["exportScope", 189], ["exportDescription", 915]], warnings.map(({ scope, message }) => [scope, message]),
+      { title: "exportWarnings" });
+  }
+  finishPage();
+
+  const { canvas: footer, context: footerCtx } = createCanvas(PAGE_W, FOOTER_H);
+  for (let page = 1; page <= pageCount; page++) {
+    footerCtx.fillStyle = "#fff";
+    footerCtx.fillRect(0, 0, PAGE_W, FOOTER_H);
+    footerCtx.strokeStyle = BORDER;
+    footerCtx.beginPath();
+    footerCtx.moveTo(MARGIN, 8.5);
+    footerCtx.lineTo(PAGE_W - MARGIN, 8.5);
+    footerCtx.stroke();
+    footerCtx.font = font(20);
+    footerCtx.fillStyle = MUTED;
+    footerCtx.textBaseline = "top";
+    footerCtx.textAlign = "left";
+    footerCtx.fillText(t("pdfFooter"), MARGIN, 20);
+    footerCtx.textAlign = "right";
+    footerCtx.fillText(t("pdfPage", { current: page, total: pageCount }), PAGE_W - MARGIN, 20);
+    pdf.setPage(page);
+    pdf.addImage(footer.toDataURL("image/jpeg", 0.9), "JPEG", 0, pageHeight * CONTENT_BOTTOM / PAGE_H,
+      pageWidth, pageHeight * FOOTER_H / PAGE_H);
+  }
+  pdf.save(t("pdfFile"));
 }

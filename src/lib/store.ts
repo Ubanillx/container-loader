@@ -79,6 +79,7 @@ interface AppState {
   lastAuto: PackingResult | null;
   planIdx: number;
   computing: boolean;
+  exportingPdf: boolean;
   calcState: string;
   progress: { phase: string; completed: number; total: number } | null;
   activeContainer: number;
@@ -148,6 +149,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   lastAuto: null,
   planIdx: 0,
   computing: false,
+  exportingPdf: false,
   calcState: "",
   progress: null,
   activeContainer: 0,

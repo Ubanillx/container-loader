@@ -44,7 +44,7 @@ export interface ViewerSceneController {
   setViewPreset(preset: ViewPreset): void;
   focusItem(item: PackedItem): void;
   focusSku(items: PackedItem[]): void;
-  capture(index: number): string | null;
+  capture(index: number, result?: PackingResult): string | null;
 }
 
 export type ViewPreset = "iso" | "side" | "door";
@@ -1155,30 +1155,38 @@ class ViewerScene implements ViewerSceneController {
   }
 
   /** PDF 截图：临时渲染指定柜 → render → toDataURL → 恢复当前柜 */
-  capture(index: number): string | null {
+  capture(index: number, result = this.current?.result): string | null {
     if (this.disposed || !this.current) return null;
     const current = this.current;
-    if (!current.result.containers[index]) return null;
+    if (!result?.containers[index]) return null;
 
+    const dark = this.dark;
+    const background = this.scene.background;
+    const near = this.camera.near;
     const position = this.camera.position.clone();
     const target = this.controls.target.clone();
     const framedPosition = this.framedPosition.clone();
     const framedTarget = this.framedTarget.clone();
     const preset = this.viewPreset;
-    const { minDistance, maxDistance } = this.controls;
+    const { minDistance, maxDistance, enableDamping } = this.controls;
     try {
-      this.build({ ...current, activeIndex: index, selection: null, highlightSku: null }, this.dark);
+      this.scene.background = new THREE.Color(0xffffff);
+      this.build({ ...current, result, activeIndex: index, selection: null, highlightSku: null }, false);
       this.setViewPreset("iso");
       return this.renderer.domElement.toDataURL("image/png");
     } catch {
       return null;
     } finally {
       this.viewPreset = preset;
-      this.build(current, this.dark);
+      this.scene.background = background;
+      this.build(current, dark);
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
       this.camera.position.copy(position);
       this.controls.target.copy(target);
       this.controls.minDistance = minDistance;
       this.controls.maxDistance = maxDistance;
+      this.controls.enableDamping = enableDamping;
       this.controls.update();
       this.framedPosition.copy(framedPosition);
       this.framedTarget.copy(framedTarget);
@@ -1285,7 +1293,7 @@ export function useViewerScene({
     if (!scene) return;
 
     registerViewerCapture({
-      captureContainer: (index) => scene?.capture(index) ?? null,
+      captureContainer: (index, result) => scene?.capture(index, result) ?? null,
     });
     let resizeFrame = 0;
     const queueResize = () => {

@@ -18,14 +18,16 @@ const EXPORT_COOLDOWN_MS = 600;
 
 let lastCalcClickAt = 0;
 let calcStartedAt = 0;
-let lastExportClickAt = 0;
+const lastExportClickAt: Record<"xls" | "pdf", number> = { xls: 0, pdf: 0 };
 
 /** 桌面顶栏和移动底部共用的计算与导出操作。 */
 export function ActionBar() {
   const { t, lang } = useT();
   const mode = useAppStore((s) => s.mode);
   const computing = useAppStore((s) => s.computing);
+  const exportingPdf = useAppStore((s) => s.exportingPdf);
   const result = useAppStore((s) => s.result);
+  const goods = useAppStore((s) => s.goods);
   const exportEnabled = useAppStore(selectExportEnabled);
   const setMode = useAppStore((s) => s.setMode);
   const setPlanIdx = useAppStore((s) => s.setPlanIdx);
@@ -68,15 +70,23 @@ export function ActionBar() {
     }
   };
 
-  const handleExport = (kind: "xls" | "pdf") => {
-    if (!result || computing) return;
+  const handleExport = async (kind: "xls" | "pdf") => {
+    if (!result || !exportEnabled || computing || useAppStore.getState().exportingPdf) return;
     const now = performance.now();
-    if (now - lastExportClickAt < EXPORT_COOLDOWN_MS) return;
-    lastExportClickAt = now;
-    if (kind === "xls") exportExcel(lang, result);
-    else exportPdf(lang, result);
+    if (now - lastExportClickAt[kind] < EXPORT_COOLDOWN_MS) return;
+    lastExportClickAt[kind] = now;
+    if (kind === "pdf") useAppStore.setState({ exportingPdf: true });
+    try {
+      if (kind === "xls") exportExcel(lang, result, goods);
+      else await exportPdf(lang, result, goods);
+    } catch {
+      setCalcState(t("results.exportFailed", { format: kind === "xls" ? "Excel" : "PDF" }));
+    } finally {
+      if (kind === "pdf") useAppStore.setState({ exportingPdf: false });
+    }
   };
 
+  const pdfLabel = t(exportingPdf ? "results.pdfGenerating" : "action.exportPdf");
   const calcLabel = computing
     ? t(cancellable ? "action.cancel" : "action.calculating")
     : mode === "manual"
@@ -122,7 +132,7 @@ export function ActionBar() {
         size="xs"
         title={t("action.exportXls")}
         aria-label={t("action.exportXls")}
-        disabled={!exportEnabled || computing}
+        disabled={!exportEnabled || computing || exportingPdf}
         onClick={() => handleExport("xls")}
       >
         <FileSpreadsheet strokeWidth={1.75} size={14} aria-hidden="true" />
@@ -133,12 +143,14 @@ export function ActionBar() {
         variant="ghost"
         type="button"
         size="xs"
-        title={t("action.exportPdf")}
-        aria-label={t("action.exportPdf")}
-        disabled={!exportEnabled || computing}
+        title={pdfLabel}
+        aria-label={pdfLabel}
+        aria-busy={exportingPdf || undefined}
+        disabled={!exportEnabled || computing || exportingPdf}
         onClick={() => handleExport("pdf")}
       >
-        <FileText strokeWidth={1.75} size={14} aria-hidden="true" />
+        {exportingPdf ? <Loader2 className="calc-btn-spin" size={14} aria-hidden="true" />
+          : <FileText strokeWidth={1.75} size={14} aria-hidden="true" />}
         <span>PDF</span>
       </Button>
       </div>

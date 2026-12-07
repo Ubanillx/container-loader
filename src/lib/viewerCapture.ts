@@ -1,3 +1,5 @@
+import type { PackingResult } from "@/lib/packing/types";
+
 /**
  * Viewer3D 注册的截图能力（PDF 导出用）。
  * 旧版 PDF 导出逐柜调用 ht(i) 渲染 3D，再 drawImage(renderer.domElement)；
@@ -5,7 +7,7 @@
  */
 export interface ViewerCaptureApi {
   /** 渲染第 index 柜并返回 PNG dataURL；失败返回 null */
-  captureContainer: (index: number) => string | null;
+  captureContainer: (index: number, result?: PackingResult) => string | null;
 }
 
 let api: ViewerCaptureApi | null = null;
