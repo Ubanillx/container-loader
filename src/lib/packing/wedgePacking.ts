@@ -1,5 +1,5 @@
 import { MAX_PACKING_ITEMS, PACKING_EPS } from "./constants";
-import { applyHandlingMarks, orientations, type Dims, type OrientationCode } from "./orientation";
+import { applyHandlingMarks, effectiveOrientationCodes, handlingOrientationCodes, type Dims, type OrientationCode } from "./orientation";
 import type { ContainerSpec, Goods, PackedItem } from "./types";
 import { fitCount, toCount, toGrams, usableHeight } from "./units";
 import { AXIS_DIM, canPairWedge, canStackWedgePair, isWedgeGood, lShapePairOffsets, validWedgeHeight, wedgeAxes, wedgeH2,
@@ -35,9 +35,8 @@ export function lShapePairModes(good: Pick<Goods, "l" | "l2" | "h" | "h2" | "sha
 
 export function wedgeOrientations(good: Goods, pair: boolean): WedgeOrientation[] {
   const marks = applyHandlingMarks({ ...good });
-  const codes = orientations({ ...marks, L: 1, W: 2, H: 3, lockedOrientation: null }).map((dims) =>
-    dims.map((dim) => "LWH"[dim - 1]).join("") as OrientationCode)
-    .filter((code) => !good.orientation || good.orientation === "auto" || code === good.orientation);
+  const codes = good.allowedOrientations?.length || (good.orientation && good.orientation !== "auto")
+    ? effectiveOrientationCodes(good) : handlingOrientationCodes(good);
   if (good.shape === "l_shaped") {
     return codes.flatMap((code) => {
       const sideTop = !!marks.allowSideTop && code[2] === "W";
@@ -70,13 +69,13 @@ type WedgeGridSpec = Pick<ContainerSpec, "l" | "w" | "h" | "topGap" | "doorW" | 
 
 /** Verify one column before repeating it throughout a grid. Capacity, auto-fill and fixed packing share the same columns. */
 export function wedgeGridPlans(good: Goods, spec: WedgeGridSpec, gap: number, allowPairs = true, onlyCode?: OrientationCode) {
-  const marks = applyHandlingMarks({ ...good, ...(onlyCode ? { orientation: onlyCode } : {}) });
+  const marks = applyHandlingMarks({ ...good });
   const weight = toGrams(good.weight);
   const weightLimit = weight > 0 ? Math.floor((spec.maxLoad ?? Infinity) / weight) : Infinity;
   const height = usableHeight(spec);
-  const singles = wedgeOrientations(marks, false).filter(({ dims: [, w, h] }) =>
-    w <= (spec.doorW || spec.w) + PACKING_EPS && h <= (spec.doorH || spec.h) + PACKING_EPS);
-  const pairs = allowPairs ? wedgeOrientations(marks, true) : [];
+  const singles = wedgeOrientations(marks, false).filter(({ code, dims: [, w, h] }) =>
+    (!onlyCode || onlyCode === code) && w <= (spec.doorW || spec.w) + PACKING_EPS && h <= (spec.doorH || spec.h) + PACKING_EPS);
+  const pairs = allowPairs ? wedgeOrientations(marks, true).filter(({ code }) => !onlyCode || onlyCode === code) : [];
   const base: PackedItem = { refId: good.id, x: 0, y: 0, z: 0, L: good.l, W: good.w, H: good.h, name: good.name,
     count: 1, isPallet: false, priority: good.priority, group: good.group, weight, maxTopWeight: toGrams(good.maxTopWeight),
     maxLayers: toCount(good.maxLayers), baseStackable: marks.stackable, stackable: marks.stackable };

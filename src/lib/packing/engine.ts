@@ -20,7 +20,7 @@ import type {
   PlanOption,
   UnplacedItem,
 } from "./types";
-import { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
+import { applyHandlingMarks, effectiveOrientationCodes, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
 import { solveFleet } from "./fleetSolver";
 import { createPackingProgress, type PackingProgressObserver } from "./progress";
 import {
@@ -238,7 +238,14 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec & Partial<
           baseStackable: good.stackable !== false,
       } as unknown as PackedItem;
       if (wedge) out.push(...createWedgeUnits(base, good, qty, palletSpec));
-      else for (let k = 0; k < qty; k++) out.push({ ...base });
+      else {
+        if (good.allowedOrientations?.length) {
+          const codes = effectiveOrientationCodes(good);
+          base.allowedOrientations = orientations(base, codes);
+          if (good.allowSideTop) base.sideTopDims = selectedSideTopDims(dimL, dimW, dimH, codes);
+        }
+        for (let k = 0; k < qty; k++) out.push({ ...base });
+      }
     }
   }
   return out;
@@ -642,6 +649,8 @@ export function pack(
           !!item.allowSide === !!first.allowSide &&
           !!item.allowSideW === !!first.allowSideW &&
           !!item.allowStandL === !!first.allowStandL &&
+          item.allowedOrientations?.join(";") === first.allowedOrientations?.join(";") &&
+          (!item.allowedOrientations || item.sideTopDims?.join(";") === first.sideTopDims?.join(";")) &&
           (Number(item.weight) || 0) === (Number(first.weight) || 0) &&
           (Number(item.maxTopWeight) || 0) === (Number(first.maxTopWeight) || 0) &&
           (Number(item.maxLayers) || 0) === (Number(first.maxLayers) || 0) &&
@@ -805,6 +814,8 @@ export function pack(
       item.weight,
       item.allowSideTop,
       item.lockedOrientation,
+      item.allowedOrientations?.join(";"),
+      item.allowedOrientations ? item.sideTopDims?.join(";") : undefined,
     ].join("|");
     let choices: readonly PlacementChoice[] | undefined = wedge?.orientations ?? gridCache.get(cacheKey);
     if (!choices) {

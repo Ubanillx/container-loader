@@ -32,8 +32,10 @@ import {
   useNumberDraft,
 } from "@/lib/goodsReducer";
 import { HandlingMarks, HandlingMarksSummary } from "./HandlingMarks";
-import { OrientationSelect } from "./OrientationSelect";
+import { effectiveOrientationCodes, ORIENTATION_CODES } from "@/lib/packing/orientation";
+import { OrientationPicker } from "./OrientationPicker";
 import { PalletSettings } from "./PalletSettings";
+import { ShapeParamHelp } from "./ShapeParamHelp";
 import { SkuSection } from "./SkuSection";
 
 /** 卡片数字输入（尺寸字段按单位换算显示；draft 保留 cm 小数录入过程） */
@@ -154,10 +156,14 @@ export function GoodsCard({ id }: { id: number }) {
     ? !h2Empty && !validLShapeCutout(good.h2, good.h)
     : wedge && !h2Empty && !validHeight;
   const hasRangeError = l2Invalid || h2Invalid;
+  const selectedOrientations = good.isPallet ? [] : effectiveOrientationCodes(good);
+  const orientationSummary = selectedOrientations.length === 1
+    ? t("goods.orientSummaryLocked", { code: selectedOrientations[0] })
+    : selectedOrientations.length > 1 && t("goods.orientSummaryCount", { n: selectedOrientations.length, total: ORIENTATION_CODES.length });
   const rulesSummary = [
     good.priority !== 2 && `${t("goods.priority")} ${good.priority}`,
-    good.doNotRoll ? t("goods.orientationLocked") : !good.allowRotate && t("goods.rotationOff"),
-    !good.isPallet && !good.doNotRoll && good.orientation !== "auto" && t("goods.orientationFixed"),
+    orientationSummary,
+    good.isPallet && (good.doNotRoll ? t("goods.orientationLocked") : !good.allowRotate && t("goods.rotationOff")),
     good.maxTopWeight > 0 && t("goods.topWeightSummary", { n: good.maxTopWeight.toLocaleString(lang) }),
     good.maxLayers > 0 && t("goods.layersSummary", { n: good.maxLayers.toLocaleString(lang) }),
   ].filter(Boolean);
@@ -206,6 +212,7 @@ export function GoodsCard({ id }: { id: number }) {
               if (good.isPallet) syncPalletGood(id);
               scheduleTheoryRecompute();
             }} />
+          <ShapeParamHelp activeShape={good.shape} />
         </div>
         <fieldset className="dim-group">
           <legend>{t("goods.dimL")} × {t("goods.dimW")} × {highLabel}</legend>
@@ -301,7 +308,7 @@ export function GoodsCard({ id }: { id: number }) {
       <SkuSection title={t("goods.sectionRules")} open={sections.rules} onOpenChange={(open) => setSection("rules", open)}
         summary={!sections.rules && <span title={ruleLabel}>{ruleLabel}</span>}>
         <div className="opt-row sku-options sku-rules-stack">
-          <OrientationSelect good={good} />
+          <OrientationPicker good={good} />
           <div className="sku-rules-fields">
             <label className="sku-rule-field field-priority flex flex-col gap-0.5">
               <span>{t("goods.priority")}</span>

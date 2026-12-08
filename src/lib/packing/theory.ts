@@ -6,7 +6,7 @@
  * 调用方若传 store 内对象，需自行先拷贝（旧版也是直接改 d 中的对象）。
  */
 import type { Goods, TheoryCapacityPalletResult, TheoryCapacityResult } from "./types";
-import { orientations, resolveOrientationLock } from "./orientation";
+import { effectiveOrientationCodes, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
 import { makeWedgePallet, palletLevelLayout, resolvePalletLayers, syncPalletQuantity, wedgePalletPlan } from "./pallet";
 import { checkPackingTime, sideTopDims } from "./validate";
 import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
@@ -141,6 +141,7 @@ export function theoryCapacity(
   const boxL = toMm(good.l);
   const boxW = toMm(good.w);
   const boxH = toMm(good.h);
+  const codes = good.allowedOrientations?.length ? effectiveOrientationCodes(good) : undefined;
   const locked = resolveOrientationLock(good, container, gap);
   const candidates = orientations({
     L: boxL,
@@ -156,7 +157,8 @@ export function theoryCapacity(
     doNotRoll: good.doNotRoll,
     lockedOrientation: locked,
     allowSideTop: !good.doNotRoll && !!good.sideTopOnly,
-  }).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
+  }, codes)
+    .filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
   const perRow = (total: number, unit: number) =>
     total + 1e-9 >= unit ? Math.max(0, Math.floor((total + gapL + 1e-9) / (unit + gapL))) : 0;
   const stackLayers = (height: number) => {
@@ -168,9 +170,10 @@ export function theoryCapacity(
     }
     return layers;
   };
-  const sideTopSet = new Set(
-    (!good.doNotRoll && good.sideTopOnly ? sideTopDims(boxL, boxW, boxH) : []).map((d) => d.join("|"))
-  );
+  const sideTopOptions = !good.doNotRoll && good.sideTopOnly
+    ? codes ? selectedSideTopDims(boxL, boxW, boxH, codes) : sideTopDims(boxL, boxW, boxH)
+    : [];
+  const sideTopSet = new Set(sideTopOptions.map((d) => d.join("|")));
   const isSideTop = (l: number, w: number, h: number) => sideTopSet.has(l + "|" + w + "|" + h);
   const empty = { n: 0, per: 0 };
   interface RegionResult {

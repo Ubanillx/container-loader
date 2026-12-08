@@ -16,7 +16,8 @@
 import { useState } from "react";
 import { applyNumberField, toggleHandlingMark } from "./goods";
 import { resolvePerPallet, type PalletSpec } from "./packing/pallet";
-import type { CargoShape, Goods, Orientation, Unit } from "./packing/types";
+import { applySelectedOrientations, type OrientationCode } from "./packing/orientation";
+import type { CargoShape, Goods, Unit } from "./packing/types";
 import { useAppStore } from "./store";
 import { kgToGrams } from "./format";
 
@@ -80,8 +81,8 @@ export function applyGoodsPriority(g: Goods, value: number): void {
   g.priority = Number.isFinite(value) ? value : 2;
 }
 
-export function applyGoodsOrientation(g: Goods, value: string): void {
-  g.orientation = (value || "auto") as Orientation;
+export function applyGoodsOrientationCodes(g: Goods, codes: readonly OrientationCode[]): void {
+  applySelectedOrientations(g, codes);
 }
 
 export function applyGoodsPalletFace(g: Goods, value: string): void {

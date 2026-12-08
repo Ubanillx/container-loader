@@ -53,7 +53,10 @@ export function ManualPanel() {
       changed = true;
       return { ...row, orient };
     });
-    if (changed) setManual(next);
+    if (changed) {
+      setManual(next);
+      scheduleManualCompute();
+    }
   }, [goods, manual, lang, setManual]);
 
   const patchRow = (key: number, patch: Partial<ManualBox>) => {

@@ -1,6 +1,6 @@
 import type { ContainerPreset, Goods, Lang, Unit } from "./packing/types";
 import { dimInputToMm } from "./format";
-import { applyHandlingMarks } from "./packing/orientation";
+import { applyHandlingMarks, reconcileOrientationSelection } from "./packing/orientation";
 import { validWedgeHeight } from "./packing/wedge";
 import { translate } from "./i18n/translate";
 
@@ -58,7 +58,7 @@ export function normalizeHandlingMarks(g: Goods): Goods {
 }
 
 /** 勾选联动（对应原版货物卡片 input 监听中 checkbox 分支的全部规则） */
-export function toggleHandlingMark(g: Goods, field: keyof Goods, checked: boolean): void {
+export function toggleHandlingMark(g: Goods, field: keyof Goods, checked: boolean, reconcile = true): void {
   (g as unknown as Record<string, unknown>)[field as string] = checked;
   if (field === "doNotRoll" && g.doNotRoll) {
     g.allowRotate = false;
@@ -87,6 +87,7 @@ export function toggleHandlingMark(g: Goods, field: keyof Goods, checked: boolea
     g.noSideLay = false;
   }
   normalizeHandlingMarks(g);
+  if (reconcile && field !== "doNotStack" && HANDLING_MARK_FIELDS.some((mark) => mark === field)) reconcileOrientationSelection(g);
 }
 
 export const HANDLING_MARK_FIELDS = [

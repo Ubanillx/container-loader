@@ -38,6 +38,30 @@ afterAll(() => {
 });
 
 describe("Container Loader Streamable HTTP MCP", () => {
+  it("sets, updates, normalizes and validates orientation selections", async () => {
+    const clientId = "orientation-picker-mcp";
+    const cargo = { name: "Selected carton", l: 720, w: 670, h: 130, weight: 10, qty: 2 };
+    expect(await tool("set_goods", { clientId, mode: "replace", goods: [{ ...cargo, doNotRoll: true,
+      allowedOrientations: ["LHW", "LWH", "LHW"] }] })).toMatchObject({ structuredContent: { goodsCount: 1 } });
+    const good = () => readWorkspace(clientId)!.goods[0];
+    expect(good()).toMatchObject({ orientation: "auto", allowedOrientations: ["LWH", "LHW"], doNotRoll: false, thisWayUp: false });
+
+    const patch = (fields: object) => tool("update_good", { clientId, id: good().id, patch: fields });
+    expect(await patch({ allowedOrientations: [] })).toMatchObject({ isError: true });
+    expect(await patch({ allowedOrientations: ["XYZ"] })).toMatchObject({ isError: true });
+    expect(good().allowedOrientations).toEqual(["LWH", "LHW"]);
+    expect(await patch({ allowedOrientations: ["HLW", "LHW"], allowRotate: false })).toMatchObject({
+      structuredContent: { good: { allowedOrientations: ["LHW", "HLW"], allowRotate: true } },
+    });
+    await patch({ allowRotate: false });
+    expect(good()).toMatchObject({ orientation: "LHW", allowRotate: false });
+    expect(good()).not.toHaveProperty("allowedOrientations");
+
+    await patch({ allowedOrientations: ["LWH", "WLH"] });
+    expect(good()).toMatchObject({ orientation: "auto", thisWayUp: true, noSideLay: true, noStand: true, allowRotate: true });
+    expect(good()).not.toHaveProperty("allowedOrientations");
+  });
+
   it("sets, validates, packs and appends L-carton documents with both cutout dimensions", async () => {
     const clientId = "l-shape-cargo-workspace";
     const item = { name: "L-carton", l: 1000, l2: 500, w: 800, h: 1000, h2: 500, shape: "l_shaped", weight: 10, qty: 2 };

@@ -1,7 +1,9 @@
 export type Lang = "zh-CN" | "en" | "ja";
 export type Unit = "mm" | "cm";
 
-export type Orientation = "auto" | "LWH" | "WLH" | "LHW" | "HLW" | "HWL" | "WHL";
+export const ORIENTATION_CODES = ["LWH", "WLH", "LHW", "HLW", "WHL", "HWL"] as const;
+export type OrientationCode = (typeof ORIENTATION_CODES)[number];
+export type Orientation = "auto" | OrientationCode;
 export type PackOrder = "bottom" | "inside" | "door" | "side";
 export type CargoShape = "box" | "triangle" | "trapezoid" | "l_shaped";
 export type PackingAxis = "x" | "y" | "z";
@@ -67,6 +69,8 @@ export interface Goods {
   /** 堆码层数上限（0=不限） */
   maxLayers: number;
   orientation: Orientation;
+  /** Custom multi-selection; default and single orientations use the existing fields. */
+  allowedOrientations?: OrientationCode[];
   /** UI 侧托盘排布提示文案 */
   palletLayerNote?: string;
   // ---- S()/applyHandlingMarks 派生字段（transient，随归一化写入） ----

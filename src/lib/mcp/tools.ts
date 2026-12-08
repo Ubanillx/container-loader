@@ -11,6 +11,7 @@ import { extractUploadedFileContent, getUploadedFile } from "@/lib/server/upload
 import { summarizeSnapshot } from "@/lib/workspaceSummary";
 import type { WorkspaceSnapshot } from "@/lib/persistence";
 import type { ContainerFormState, FleetConfig } from "@/lib/store";
+import { applySelectedOrientations, ORIENTATION_CODES, reconcileOrientationSelection } from "@/lib/packing/orientation";
 import type { Goods, Lang, PackingResult } from "@/lib/packing/types";
 import { isWedgeGood, validWedgeHeight } from "@/lib/packing/wedge";
 import { MAX_DOCUMENT_CHARS, MAX_SPREADSHEET_BASE64, parseCargoDocument, type CargoDocumentInput } from "./documentParser";
@@ -31,7 +32,8 @@ const goodFields = {
   isPallet: boolean, palletL: dim, palletW: dim, palletH: dim, palletWeight: weight, palletMaxLoad: weight,
   palletPerLayer: integer(0), palletLayers: integer(0), perPalletManual: integer(0), palletFace: choice("", "long", "short"),
   maxStack: integer(0), maxLayers: integer(0), maxTopWeight: weight, priority: integer(1, 3), group: { ...str(100), pattern: undefined },
-  orientation: choice("auto", "LWH", "WLH", "LHW", "HLW", "HWL", "WHL"),
+  orientation: choice("auto", ...ORIENTATION_CODES),
+  allowedOrientations: { ...array(choice(...ORIENTATION_CODES), 1, 6), description: "允许姿态；提供后同步运输标志并优先于 orientation" },
 };
 const fleetOption = object({
   type: { ...str(80), description: "20GP、40GP、40HQ、45HQ 或自定义柜源的唯一标识" }, name: str(80),
@@ -118,9 +120,10 @@ export function currentWorkspaceResource(client?: string) {
 
 type GoodPatch = Partial<Goods> & { maxStack?: number };
 function patchGood(good: Goods, patch: GoodPatch): Goods {
-  const { maxStack, ...fields } = patch;
+  const { maxStack, allowedOrientations, ...fields } = patch;
   if (maxStack !== undefined && fields.maxLayers !== undefined) throw new Error("maxStack 与 maxLayers 只能选一个");
   const changed = { ...good, ...fields };
+  if (fields.orientation !== undefined || allowedOrientations) delete changed.allowedOrientations;
   if (changed.shape !== "l_shaped") delete changed.l2;
   if ((good.shape === "l_shaped") !== (changed.shape === "l_shaped") && fields.h2 === undefined) delete changed.h2;
   if (!isWedgeGood(changed)) {
@@ -131,7 +134,11 @@ function patchGood(good: Goods, patch: GoodPatch): Goods {
     throw new Error(`货物「${changed.name}」的${changed.shape === "l_shaped" ? "缺口长或缺口高" : "矮端高度"}无效`);
   }
   if (fields.name !== undefined) changed.name = fields.name.trim();
-  for (const mark of HANDLING_MARK_FIELDS) if (fields[mark] !== undefined) toggleHandlingMark(changed, mark, fields[mark]);
+  for (const mark of HANDLING_MARK_FIELDS) if (fields[mark] !== undefined) toggleHandlingMark(changed, mark, fields[mark], false);
+  if (allowedOrientations) applySelectedOrientations(changed, allowedOrientations);
+  else if (fields.orientation === undefined && HANDLING_MARK_FIELDS.some((mark) => mark !== "doNotStack" && fields[mark] !== undefined)) {
+    reconcileOrientationSelection(changed);
+  }
   if (maxStack !== undefined) changed.maxLayers = maxStack;
   if (fields.perPalletManual === undefined && (fields.palletPerLayer !== undefined || fields.palletLayers !== undefined)) changed.perPalletManual = 0;
   return normalizeHandlingMarks(changed);

@@ -11,15 +11,19 @@
  *   - buildOrientationOptions xe(1299)
  *   - defaultOrientation be(1343)
  *
- * 逻辑零改动（含 l/s 三语分支文案）。
+ * 未指定姿态子集时保留旧版计算顺序。
  */
-import { PACKING_EPS } from "./constants";
-import type { Goods, Lang } from "./types";
-import { sideTopDims } from "./validate";
+import { ORIENTATION_CODES, type Goods, type Lang, type OrientationCode } from "./types";
 import { fitCount, toMm, usableHeight } from "./units";
 import { isWedgeGood } from "./wedge";
 
 export type Dims = [number, number, number];
+export { ORIENTATION_CODES, type OrientationCode } from "./types";
+
+export function orientationDims(code: OrientationCode, l: number, w: number, h: number): Dims {
+  const dimensions = { L: l, W: w, H: h };
+  return [...code].map((axis) => dimensions[axis as keyof typeof dimensions]) as Dims;
+}
 
 /** 旧版 S()/applyHandlingMarks 的入参形状（Goods 可直接传入） */
 export interface HandlingMarks {
@@ -78,10 +82,24 @@ export interface OrientationSource {
   /** Worker 中实际存的是 [L,W,H] 数组（类型契约写作 string，运行时保持数组） */
   lockedOrientation?: unknown;
   faceLock?: "" | "long" | "short" | null;
+  allowedOrientations?: Dims[];
 }
 
 /** 允许朝向集合（te / orientations），去重且保持插入顺序 */
-export function orientations(t: OrientationSource): Dims[] {
+export function orientations(t: OrientationSource, allowedOrientationCodes?: readonly OrientationCode[]): Dims[] {
+  if (allowedOrientationCodes) {
+    const locked = Array.isArray(t.lockedOrientation) ? t.lockedOrientation.join("|") : undefined;
+    const seen = new Set<string>();
+    return ORIENTATION_CODES.filter((code) => allowedOrientationCodes.includes(code))
+      .map((code) => orientationDims(code, t.L, t.W, t.H))
+      .filter((dims) => {
+        const key = dims.join("|");
+        if ((locked && key !== locked) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }
+  if (t.allowedOrientations) return t.allowedOrientations;
   const sideTop = t.allowSideTop !== undefined ? !!t.allowSideTop : !t.doNotRoll && !!t.sideTopOnly;
   if (t.lockedOrientation) {
     const locked = t.lockedOrientation as number[];
@@ -145,6 +163,95 @@ export function orientations(t: OrientationSource): Dims[] {
   }) as Dims[];
 }
 
+/** The legacy engine order also defines the preference when two poses pack equally well. */
+export function handlingOrientationCodes(good: Goods): OrientationCode[] {
+  const marks = applyHandlingMarks({ ...good });
+  return orientations({ ...marks, L: 1, W: 2, H: 3, lockedOrientation: null, allowedOrientations: undefined })
+    .map((dims) => dims.map((axis) => "LWH"[axis - 1]).join("") as OrientationCode);
+}
+
+function isHorizontalOrientation(code: OrientationCode): boolean {
+  return code === "WLH" || code === "HLW" || code === "HWL";
+}
+
+function selectionFitsMarks(marks: Goods, code: OrientationCode): boolean {
+  if (code === "LWH") return true;
+  // Custom selections identify the two standing poses by their named axes.
+  if (marks.doNotRoll || (!marks.allowRotate && isHorizontalOrientation(code))) return false;
+  if (code[2] === "W") return !!(marks.allowSideW || marks.allowSideTop);
+  if (code[2] === "L") return !!marks.allowStandL;
+  return true;
+}
+
+export function effectiveOrientationCodes(good: Goods): OrientationCode[] {
+  if (good.doNotRoll) return ["LWH"];
+  const fixed = good.orientation;
+  if (fixed && fixed !== "auto" && ORIENTATION_CODES.includes(fixed)) return [fixed];
+  const selected = good.allowedOrientations;
+  if (!selected?.length) {
+    const defaults = handlingOrientationCodes(good);
+    return ORIENTATION_CODES.filter((code) => defaults.includes(code));
+  }
+  const marks = applyHandlingMarks({ ...good });
+  return ORIENTATION_CODES.filter((code) => selected.includes(code) && selectionFitsMarks(marks, code));
+}
+
+function writeOrientationSelection(good: Goods, codes: OrientationCode[]): void {
+  delete good.allowedOrientations;
+  if (codes.length === 1) {
+    good.orientation = codes[0];
+    // The legacy box lock also admits top-only poses. Preserve that mark only when it cannot add a pose.
+    if (good.sideTopOnly && (codes[0] !== "LHW" || good.allowRotate)) {
+      good.sideTopOnly = false;
+      applyHandlingMarks(good);
+    }
+  } else {
+    good.orientation = "auto";
+    const defaults = handlingOrientationCodes(good);
+    if (codes.length > 1 && (codes.length !== defaults.length || codes.some((code) => !defaults.includes(code)))) {
+      good.allowedOrientations = codes;
+    }
+  }
+}
+
+export function applySelectedOrientations(good: Goods, codes: readonly OrientationCode[]): void {
+  const selected = ORIENTATION_CODES.filter((code) => codes.includes(code));
+  if (!selected.length) return;
+  const side = selected.some((code) => code[2] === "W");
+  const stand = selected.some((code) => code[2] === "L");
+  const horizontal = selected.some(isHorizontalOrientation);
+  if (selected.some((code) => code !== "LWH")) good.doNotRoll = false;
+  if (horizontal) good.allowRotate = true;
+  if (side) good.noSideLay = false;
+  if (stand) good.noStand = false;
+  good.thisWayUp = !side && !stand;
+  if (good.thisWayUp) {
+    good.noSideLay = good.noStand = true;
+    good.allowRotate = horizontal;
+  }
+  if (good.thisWayUp || selected.length === ORIENTATION_CODES.length) {
+    good.sideTopOnly = false;
+  }
+  applyHandlingMarks(good);
+  writeOrientationSelection(good, selected);
+}
+
+/** A shared box dimension is top-only only when every selected pose with that size is sideways. */
+export function selectedSideTopDims(l: number, w: number, h: number, codes: readonly OrientationCode[]): Dims[] {
+  const unrestricted = new Set(codes.filter((code) => code[2] !== "W").map((code) => orientationDims(code, l, w, h).join("|")));
+  return orientations({ L: l, W: w, H: h }, codes.filter((code) => code[2] === "W"))
+    .filter((dims) => !unrestricted.has(dims.join("|")));
+}
+
+/** Apply the new marks without reopening choices the user explicitly excluded. */
+export function reconcileOrientationSelection(good: Goods): void {
+  if (good.allowedOrientations?.length) {
+    writeOrientationSelection(good, good.doNotRoll ? [] : effectiveOrientationCodes(good));
+  } else if (good.orientation && good.orientation !== "auto" && !selectionFitsMarks(good, good.orientation)) {
+    good.orientation = "auto";
+  }
+}
+
 /** 手动朝向锁（worker manualOrientationLock），orientation 形如 "LWH" */
 export function manualOrientationLock(good: Goods): Dims | null {
   const orient = good && good.orientation;
@@ -162,7 +269,8 @@ export function manualOrientationLock(good: Goods): Dims | null {
 export function chooseUniformOrientation(
   good: Goods,
   spec: { l?: number; w: number; h: number; topGap?: number; doorW?: number; doorH?: number },
-  gap: number
+  gap: number,
+  allowedOrientationCodes: readonly OrientationCode[] | undefined = good.allowedOrientations?.length ? effectiveOrientationCodes(good) : undefined,
 ): Dims | null {
   const doorW = Number(spec.doorW) || Number(spec.w);
   const doorH = Number(spec.doorH) || Number(spec.h);
@@ -178,7 +286,7 @@ export function chooseUniformOrientation(
     noSideLay: good.noSideLay,
     noStand: good.noStand,
     doNotRoll: good.doNotRoll,
-  }).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01 &&
+  }, allowedOrientationCodes).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01 &&
     (!(Number(spec.topGap) > 0) || o[2] <= usableHeight(spec) + 0.01));
   if (!candidates.length) return null;
   const gapValue = Math.max(0, +gap || 0);
@@ -186,6 +294,9 @@ export function chooseUniformOrientation(
   const maxTopWeight = +good.maxTopWeight || 0;
   const weight = +good.weight || 0;
   const stackable = good.stackable !== false;
+  const topOnly = new Set((allowedOrientationCodes && good.sideTopOnly
+    ? selectedSideTopDims(toMm(good.l), toMm(good.w), toMm(good.h), allowedOrientationCodes)
+    : []).map((dims) => dims.join("|")));
   const stackLayers = (height: number) => {
     let layers = fitCount(usableHeight(spec), height, 0);
     if (maxLayers > 0) layers = Math.min(layers, maxLayers);
@@ -196,10 +307,11 @@ export function chooseUniformOrientation(
   let best = candidates[0];
   let bestCount = -1;
   for (const candidate of candidates) {
+    const layers = stackLayers(candidate[2]);
     const count =
       fitCount(Number(spec.l), candidate[0], gapValue) *
       fitCount(Number(spec.w), candidate[1], gapValue) *
-      stackLayers(candidate[2]);
+      (topOnly.has(candidate.join("|")) ? Math.min(1, layers) : layers);
     if (count > bestCount) {
       bestCount = count;
       best = candidate;
@@ -212,11 +324,13 @@ export function chooseUniformOrientation(
 export function resolveOrientationLock(
   good: Goods,
   spec: Parameters<typeof chooseUniformOrientation>[1] & { uniformOrientation?: boolean },
-  gap: number
+  gap: number,
+  allowedOrientationCodes?: readonly OrientationCode[],
 ): Dims | null {
   if (!good || good.isPallet) return null;
+  const codes = allowedOrientationCodes ?? (good.allowedOrientations?.length ? effectiveOrientationCodes(good) : undefined);
   const locked = manualOrientationLock(good);
-  if (locked) {
+  if (locked && (!codes || codes.some((code) => code === good.orientation))) {
     const doorW = Number(spec.doorW) || Number(spec.w);
     const doorH = Number(spec.doorH) || Number(spec.h);
     if (locked[1] > doorW + 0.01 || locked[2] > doorH + 0.01) {
@@ -234,12 +348,8 @@ export function resolveOrientationLock(
     }
     return locked;
   }
-  return spec.uniformOrientation ? chooseUniformOrientation(good, spec, gap) : null;
+  return spec.uniformOrientation ? chooseUniformOrientation(good, spec, gap, codes) : null;
 }
-
-/** 朝向下拉的固定排列顺序（we） */
-export const ORIENTATION_CODES = ["LWH", "WLH", "LHW", "HLW", "HWL", "WHL"] as const;
-export type OrientationCode = (typeof ORIENTATION_CODES)[number];
 
 export interface OrientationOption {
   /** "LWH" 等（与旧 option value 一致） */
@@ -251,27 +361,17 @@ export interface OrientationOption {
 }
 
 /** 朝向选项（xe）。label 文案沿用旧版中/英/日三语。 */
-export function buildOrientationOptions(good: Goods, lang: Lang = "zh-CN"): OrientationOption[] {
+export function buildOrientationOptions(
+  good: Goods,
+  lang: Lang = "zh-CN",
+  allowedOrientationCodes: readonly OrientationCode[] = effectiveOrientationCodes(good),
+): OrientationOption[] {
   const isEn = String(lang).toLowerCase().startsWith("en");
   const isJa = String(lang).toLowerCase().startsWith("ja");
   const dim: Dims = [Number(good.l) || 0, Number(good.w) || 0, Number(good.h) || 0];
   if (!(dim[0] > 0) || !(dim[1] > 0) || !(dim[2] > 0)) return [];
   const normalized = applyHandlingMarks({ ...good });
   const wedge = isWedgeGood(good);
-  const allowed = orientations({
-    L: wedge ? 1 : dim[0],
-    W: wedge ? 2 : dim[1],
-    H: wedge ? 3 : dim[2],
-    allowRotate: !!normalized.allowRotate,
-    allowSide: !!normalized.allowSide,
-    allowSideW: !!normalized.allowSideW,
-    allowStandL: !!normalized.allowStandL,
-    thisWayUp: !!normalized.thisWayUp,
-    doNotRoll: !!normalized.doNotRoll,
-    noSideLay: !!normalized.noSideLay,
-    noStand: !!normalized.noStand,
-    allowSideTop: !!normalized.allowSideTop,
-  });
   // 旧版把朝向编码（"LWH"）的字符直接传给方位名函数
   const axisName = (axis: string): string => {
     if (axis === "L") return isEn ? "L" : isJa ? "長" : "长";
@@ -283,39 +383,20 @@ export function buildOrientationOptions(good: Goods, lang: Lang = "zh-CN"): Orie
     if (isJa) return axisName(code[0]) + "を長方向・" + axisName(code[2]) + "を上";
     return axisName(code[0]) + "沿柜长、" + axisName(code[2]) + "朝上";
   };
-  const sideTopList = normalized.allowSideTop ? sideTopDims(dim[0], dim[1], dim[2]) : [];
-  const sideTopText = (o: Dims): string => {
-    const isSideTop = sideTopList.some(
-      (d) =>
-        Math.abs(d[0] - o[0]) <= PACKING_EPS &&
-        Math.abs(d[1] - o[1]) <= PACKING_EPS &&
-        Math.abs(d[2] - o[2]) <= PACKING_EPS
-    );
-    if (!isSideTop) return "";
+  const sideTopList = normalized.allowSideTop && !wedge ? selectedSideTopDims(...dim, allowedOrientationCodes) : [];
+  const sideTopText = (code: OrientationCode, dims: Dims): string => {
+    const topOnly = wedge ? normalized.allowSideTop && code[2] === "W" : sideTopList.some((o) => o.join("|") === dims.join("|"));
+    if (!topOnly) return "";
     return isEn ? "; side lay, top layer only" : isJa ? "・横積み（最上段のみ）" : "·侧放，仅顶层";
   };
   const seen = new Set<string>();
   const options: OrientationOption[] = [];
   for (const code of ORIENTATION_CODES) {
-    const dims: Dims = [
-      dim[(code[0] === "L" ? 0 : code[0] === "W" ? 1 : 2) as 0 | 1 | 2],
-      dim[(code[1] === "L" ? 0 : code[1] === "W" ? 1 : 2) as 0 | 1 | 2],
-      dim[(code[2] === "L" ? 0 : code[2] === "W" ? 1 : 2) as 0 | 1 | 2],
-    ];
+    if (!allowedOrientationCodes.includes(code)) continue;
+    const dims = orientationDims(code, ...dim);
     const key = dims.join("|");
     if (!wedge && seen.has(key)) continue;
     seen.add(key);
-    if (
-      !allowed.some(
-        (o) =>
-          wedge ? o.map((n) => "LWH"[n - 1]).join("") === code :
-          Math.abs(o[0] - dims[0]) <= PACKING_EPS &&
-          Math.abs(o[1] - dims[1]) <= PACKING_EPS &&
-          Math.abs(o[2] - dims[2]) <= PACKING_EPS
-      )
-    ) {
-      continue;
-    }
     const label =
       dims[0] +
       "×" +
@@ -324,7 +405,7 @@ export function buildOrientationOptions(good: Goods, lang: Lang = "zh-CN"): Orie
       dims[2] +
       "（" +
       orientationText(code) +
-      sideTopText(dims) +
+      sideTopText(code, dims) +
       "）";
     options.push({ value: code, label, dims });
   }

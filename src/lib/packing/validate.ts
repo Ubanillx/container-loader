@@ -15,7 +15,7 @@
  * 这里以模块级 deadline 共享，主线程默认 Infinity 与旧版一致。
  */
 import { MIN_SUPPORT_RATIO, MAX_PACKING_ITEMS, PACKING_EPS } from "./constants";
-import type { ContainerResult, ContainerSpec, Goods, Lang, PackedItem, WeightBalance } from "./types";
+import { ORIENTATION_CODES, type ContainerResult, type ContainerSpec, type Goods, type Lang, type PackedItem, type WeightBalance } from "./types";
 import { kgText, usableHeight } from "./units";
 import { translate } from "../i18n/translate";
 import { allowsWedgeMirrors, AXIS_DIM, boxClearanceOverlap, canPairWedge, clipPolygon, contactFaces, fractionBefore, isSlopeUpWedge, isWedgeItem, isWedgeShape,
@@ -1243,6 +1243,11 @@ export function validateGoodsInput(goods: Goods[], lang: Lang = "zh-CN"): void {
     throw new Error("每次最多计算 200 种货物，请分批计算");
   }
   for (const good of goods) {
+    if (good.allowedOrientations !== undefined && (!Array.isArray(good.allowedOrientations) ||
+      good.allowedOrientations.length < 1 || good.allowedOrientations.length > ORIENTATION_CODES.length ||
+      !good.allowedOrientations.every((code) => ORIENTATION_CODES.includes(code)))) {
+      throw new Error(translate(lang, "goods.orientationInvalid", { name: good.name }));
+    }
     if (!validWedgeHeight(good)) throw new Error(translate(lang, good.shape === "l_shaped" ? "goods.lShapeInvalid" : "goods.wedgeHeightInvalid", { name: good.name }));
     const fields = ["l", "w", "h", "weight", "qty", "maxTopWeight", "maxLayers"];
     if (good.isPallet) {

@@ -8,8 +8,11 @@ import { count, formatKgText, kgToGrams, num } from "./format";
 import { translate } from "./i18n/useT";
 import {
   applyHandlingMarks,
+  effectiveOrientationCodes,
   ORIENTATION_CODES,
+  orientationDims,
   orientations,
+  selectedSideTopDims,
   type Dims,
   type OrientationCode,
 } from "./packing/orientation";
@@ -181,8 +184,13 @@ export function buildManualResult(
     const code: OrientationCode = (ORIENTATION_CODES as readonly string[]).includes(row.orient)
       ? (row.orient as OrientationCode)
       : "LWH";
-    const axisIndex = (axis: string): 0 | 1 | 2 => (axis === "L" ? 0 : axis === "W" ? 1 : 2);
-    const dims: Dims = [base[axisIndex(code[0])], base[axisIndex(code[1])], base[axisIndex(code[2])]];
+    const dims = orientationDims(code, ...base);
+    const selected = normalized.doNotRoll || normalized.allowedOrientations?.length || (normalized.orientation && normalized.orientation !== "auto")
+      ? effectiveOrientationCodes(normalized) : undefined;
+    if (selected && !selected.includes(code)) {
+      fail("该朝向不符合货物的摆放方向设置");
+      return;
+    }
 
     const x = parseCoord(row.x, wedge);
     const y = parseCoord(row.y, wedge);
@@ -223,7 +231,8 @@ export function buildManualResult(
       loadAbove: 0,
       _row: rowNumber,
       baseStackable: false !== normalized.stackable,
-      sideTopDims: normalized.allowSideTop ? sideTopDims(base[0], base[1], base[2]) : null,
+      sideTopDims: normalized.allowSideTop ? normalized.allowedOrientations?.length && selected
+        ? selectedSideTopDims(...base, selected) : sideTopDims(...base) : null,
     };
     if (wedge) {
       const choices = wedgeOrientations(normalized, false);
@@ -260,7 +269,7 @@ export function buildManualResult(
       noSideLay: !!normalized.noSideLay,
       noStand: !!normalized.noStand,
       allowSideTop: !!normalized.allowSideTop,
-    });
+    }, selected);
     if (
       allowed.some(
         (o) =>
