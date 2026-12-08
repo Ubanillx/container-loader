@@ -1,24 +1,20 @@
 import "server-only";
 
 import type { NextRequest } from "next/server";
-import { isOriginAllowed, requestOrigin } from "./requestOrigin";
+import { allowedOriginsFromEnv, isOriginAllowed } from "./requestOrigin";
 
 function loopback(host: string): boolean {
   return /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|::ffff:127\.0\.0\.1)$/i.test(host);
 }
 
 export function isWorkbenchRequest(req: NextRequest): boolean {
-  if (!isOriginAllowed(req)) return false;
-  const origin = req.headers.get("origin");
-  const referer = req.headers.get("referer");
-  if (origin || referer) {
-    try {
-      return new URL(origin || referer!).origin.toLowerCase() === requestOrigin(req);
-    } catch {
-      return false;
-    }
+  const source = req.headers.get("origin") || req.headers.get("referer");
+  if (source) {
+    return URL.canParse(source) && isOriginAllowed(req, allowedOriginsFromEnv());
   }
-  if (req.headers.get("sec-fetch-site") === "same-origin") return true;
+  if (req.headers.get("sec-fetch-site") === "same-origin") {
+    return req.method === "GET" || req.method === "HEAD";
+  }
   if (req.headers.has("sec-fetch-site")) return false;
   try {
     const host = new URL(`http://${req.headers.get("host") ?? req.nextUrl.host}`).hostname;
@@ -30,6 +26,18 @@ export function isWorkbenchRequest(req: NextRequest): boolean {
 }
 
 export function workbenchMcpUrl(req: NextRequest): string {
+  const internal = process.env.INTERNAL_MCP_URL?.trim();
+  if (internal) {
+    const url = new URL(internal);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.hash) {
+      throw new Error("INTERNAL_MCP_URL must be an HTTP(S) URL without credentials or a fragment");
+    }
+    return url.toString();
+  }
+  const configuredPort = process.env.PORT?.trim();
+  if (configuredPort && /^[0-9]+$/.test(configuredPort) && Number(configuredPort) >= 1 && Number(configuredPort) <= 65535) {
+    return `http://127.0.0.1:${configuredPort}/api/mcp`;
+  }
   // nextUrl reflects the listening port behind a proxy. A direct loopback Host
   // also preserves the actual port when Next runs with a wildcard bind address.
   const local = new URL(req.nextUrl.origin);
@@ -38,7 +46,7 @@ export function workbenchMcpUrl(req: NextRequest): string {
     const direct = new URL(`http://${host}`);
     if (loopback(direct.hostname) && direct.port) local.port = direct.port;
   }
-  const port = local.port || process.env.PORT || (local.protocol === "https:" ? "443" : "80");
+  const port = local.port || (local.protocol === "https:" ? "443" : "80");
   return `http://127.0.0.1:${port}/api/mcp`;
 }
 

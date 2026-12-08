@@ -87,6 +87,10 @@ function getDb(): DatabaseSync {
   }
 }
 
+export function checkHistoryDbHealth(): void {
+  getDb().prepare("SELECT 1").get();
+}
+
 export function sanitizeClientId(raw: string | null | undefined): string {
   const cleaned = (raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
   return cleaned || "default";

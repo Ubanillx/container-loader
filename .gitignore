@@ -52,3 +52,11 @@ tsconfig.tsbuildinfo
 
 # runtime sqlite database
 /data/
+
+# container deployment artifacts
+.ci/
+.local/
+deploy/*.env
+deploy/shared/
+deploy/incoming/
+deploy/releases/

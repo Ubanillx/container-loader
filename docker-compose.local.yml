@@ -1,0 +1,12 @@
+services:
+  app:
+    extends:
+      file: docker-compose.yml
+      service: app
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+volumes:
+  container-loader-data:
+  container-loader-codex:

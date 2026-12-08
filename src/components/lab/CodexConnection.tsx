@@ -1,8 +1,12 @@
 import { Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/Button";
 import type { CodexStatus } from "@/lib/ai/client";
 import { useT } from "@/lib/i18n/useT";
+
+// A document's origin stays fixed for its lifetime.
+const subscribeToOrigin = () => () => {};
+const browserMcpEndpoint = () => `${window.location.origin}/api/mcp`;
 
 function CopyCommand({ label, value }: { label: string; value: string }) {
   const { t } = useT();
@@ -31,7 +35,7 @@ function CopyCommand({ label, value }: { label: string; value: string }) {
 
 export function CodexConnection({ status, failed }: { status: CodexStatus | null; failed: boolean }) {
   const { t } = useT();
-  const endpoint = status?.mcpUrl ?? "/api/mcp";
+  const endpoint = useSyncExternalStore(subscribeToOrigin, browserMcpEndpoint, () => status?.mcpUrl ?? "/api/mcp");
   const checking = !status && !failed;
   return <div className="codex-connection nice-scroll">
     <section>

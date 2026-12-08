@@ -1,0 +1,33 @@
+services:
+  app:
+    image: ${APP_IMAGE:-container-loader:local}
+    init: true
+    ports:
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    env_file:
+      - path: ${CODEX_PROVIDER_ENV_FILE:-/dev/null}
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HISTORY_DB_PATH: /data/container-loader.db
+      UPLOAD_DIR: /data/uploads
+      CODEX_HOME: /home/node/.codex
+      CONTAINER_LOADER_ALLOWED_ORIGINS: ${CONTAINER_LOADER_ALLOWED_ORIGINS:-}
+      CONTAINER_LOADER_TRUST_PROXY: ${CONTAINER_LOADER_TRUST_PROXY:-false}
+      INTERNAL_MCP_URL: ${INTERNAL_MCP_URL:-}
+    volumes:
+      - container-loader-data:/data
+      - container-loader-codex:/home/node/.codex
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "/usr/local/lib/container-loader/healthcheck.mjs"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+volumes:
+  container-loader-data:
+  container-loader-codex:

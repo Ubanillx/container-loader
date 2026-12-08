@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@openai/codex": "0.174.0",
     "jspdf": "2.5.1",
     "lucide-react": "^1.87.0",
     "next": "16.5.0",
@@ -18,6 +19,7 @@
     "radix-ui": "^1.8.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "smol-toml": "^1.6.0",
     "three": "0.160.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zustand": "5.1.0"
