@@ -10,6 +10,9 @@ import { registerViewerCapture } from "@/lib/viewerCapture";
 import type { ContainerSpec, Lang, PackedItem, PackingResult } from "@/lib/packing/types";
 import type { SelectionRef } from "@/lib/store";
 import { computeFleetLayout, type FleetPlacement } from "./fleetLayout";
+import { isWedgeItem, wedgePalletCarton, type ItemGeometry } from "@/lib/packing/wedge";
+import { createNameOcclusionIndex, measureNameLabel, NAME_LABEL_FONT, NAME_LABEL_LIMIT, visibleNameSurfaces } from "./nameLabels";
+import { createWedgeGeometry, wedgeGeometryKey } from "./wedgeGeometry";
 
 /**
  * three.js 场景生命周期（对应旧版 ht()，app.deobf.js 2261-3035）。
@@ -277,39 +280,32 @@ function createDimensionTexture(value: number, dark: boolean, lang: Lang): THREE
   return texture;
 }
 
-/** 顶面名称文字贴图材质（旧版 ct()） */
+/** 共用货物名称贴图材质。 */
 function createNameMaterial(name: string): THREE.MeshBasicMaterial {
-  const label = String(name || "未命名货物");
   const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 144;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     return new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
   }
-  ctx.clearRect(0, 0, 512, 144);
-  ctx.font = '700 52px system-ui, "Microsoft YaHei", -apple-system, sans-serif';
+  ctx.font = NAME_LABEL_FONT;
+  const { text, width, height } = measureNameLabel(name, (text) => ctx.measureText(text).width);
+  canvas.width = width;
+  canvas.height = height;
+  ctx.font = NAME_LABEL_FONT;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-
-  let text = label.trim() || "未命名货物";
-  if (ctx.measureText(text).width > 460) {
-    const chars = Array.from(text);
-    while (chars.length > 1 && ctx.measureText(chars.join("") + "…").width > 460) chars.pop();
-    text = chars.join("") + "…";
-  }
 
   ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
   ctx.shadowBlur = 6;
   ctx.shadowOffsetX = 0;
   ctx.shadowOffsetY = 1;
-  ctx.strokeStyle = "rgba(15, 23, 42, 0.88)";
-  ctx.lineWidth = 6;
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.94)";
+  ctx.lineWidth = 8;
   ctx.lineJoin = "round";
-  ctx.strokeText(text, 256, 72);
+  ctx.strokeText(text, width / 2, height / 2);
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(text, 256, 72);
+  ctx.fillText(text, width / 2, height / 2);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = 4;
@@ -494,6 +490,35 @@ class ViewerScene implements ViewerSceneController {
       box.dispose();
       return edges;
     });
+  }
+
+  private cargoGeometry(item: ItemGeometry): THREE.BufferGeometry {
+    if (!isWedgeItem(item)) return this.roundedBox(item.L, item.H, item.W);
+    return this.cachedGeometry(`w|${wedgeGeometryKey(item)}`, () => createWedgeGeometry(item));
+  }
+
+  private cargoEdges(item: ItemGeometry): THREE.EdgesGeometry {
+    if (!isWedgeItem(item)) return this.edgeGeometry(item.L, item.H, item.W);
+    return this.cachedGeometry(`we|${wedgeGeometryKey(item)}`, () => new THREE.EdgesGeometry(this.cargoGeometry(item)));
+  }
+
+  private addWedgePallet(item: PackedItem, index: number, containerIdx: number, material: (flipped: boolean) => THREE.Material,
+    edgeMaterial: THREE.Material, castShadow: boolean, offsetX = 0, offsetZ = 0): void {
+    if (!item.wedgePallet) return;
+    for (const carton of item.wedgePallet.cartons) {
+      const oriented = wedgePalletCarton(item, carton);
+      const mesh = new THREE.Mesh(this.cargoGeometry(oriented), material(Boolean(carton.wedgeFlip)));
+      mesh.position.set(offsetX + oriented.x + oriented.L / 2, oriented.z + oriented.H / 2,
+        offsetZ + oriented.y + oriented.W / 2);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = castShadow;
+      mesh.userData = { containerIdx, boxIdx: index, part: "goods" };
+      this.content.add(mesh);
+      const edges = new THREE.LineSegments(this.cargoEdges(oriented), edgeMaterial);
+      edges.position.copy(mesh.position);
+      edges.raycast = () => {};
+      this.content.add(edges);
+    }
   }
 
   private labelGeometry(width: number, height: number): THREE.PlaneGeometry {
@@ -778,63 +803,34 @@ class ViewerScene implements ViewerSceneController {
   }
 
   /** 未被遮挡的最高箱索引集合（旧版 _0x123908，上限 2500） */
-  private visibleLabelIndexes(items: PackedItem[]): Set<number> {
-    const tops = new Map<string, { idx: number; top: number; item: PackedItem }>();
-    items.forEach((item, idx) => {
-      const key = [item.x, item.y, item.L, item.W]
-        .map((v) => Math.round(+v || 0))
-        .join("|");
-      const top = (+item.z || 0) + (+item.H || 0);
-      const prev = tops.get(key);
-      if (!prev || top > prev.top) tops.set(key, { idx, top, item });
-    });
-    const candidates = [...tops.values()];
-    candidates.sort(
-      (a, b) => b.top - a.top || a.item.x - b.item.x || a.item.y - b.item.y
-    );
-    const visible = new Set<number>();
-    for (const candidate of candidates) {
-      const item = candidate.item;
-      const top = (+item.z || 0) + (+item.H || 0);
-      let covered = false;
-      for (const other of items) {
-        if (
-          (+other.z || 0) >= top - 2 &&
-          other.x < item.x + item.L - 2 &&
-          other.x + other.L > item.x + 2 &&
-          other.y < item.y + item.W - 2 &&
-          other.y + other.W > item.y + 2
-        ) {
-          covered = true;
-          break;
-        }
+  private addNameLabels(item: PackedItem, boxIdx: number, containerIdx: number, blocked: ReturnType<typeof createNameOcclusionIndex>,
+    budget: number, selected: boolean, offsetX = 0, offsetZ = 0): number {
+    if (budget <= 0) return 0;
+    const material = this.nameMaterial(item.name);
+    const canvas = material.map?.image as HTMLCanvasElement | undefined;
+    const surfaces = visibleNameSurfaces(item, blocked, budget, selected, canvas && canvas.width / canvas.height);
+    for (const { face, center, width, height, slope } of surfaces) {
+      const mesh = new THREE.Mesh(this.labelGeometry(1, 1), material);
+      mesh.scale.set(width, height, 1);
+      mesh.position.set(offsetX + center.x, center.z, offsetZ + center.y);
+      if (face === "z") mesh.rotation.x = -Math.PI / 2;
+      else if (face === "x") mesh.rotation.y = Math.PI / 2;
+      const normal = new THREE.Vector3(Number(face === "x"), Number(face === "z"), Number(face === "y"));
+      if (slope) {
+        const x = slope.axis === "x" ? slope.rise : 0;
+        const y = slope.axis === "y" ? slope.rise : 0;
+        const tangent = new THREE.Vector3(1, x, 0).normalize();
+        const across = new THREE.Vector3(0, -y, -1).normalize();
+        normal.crossVectors(tangent, across);
+        mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(tangent, across, normal));
+        mesh.scale.set(width * Math.hypot(1, x), height * Math.hypot(1, y), 1);
       }
-      if (!covered) visible.add(candidate.idx);
-      if (visible.size >= 2500) break;
+      mesh.position.addScaledVector(normal, Math.max(1, item.H * 0.002));
+      mesh.renderOrder = 3;
+      mesh.userData = Object.assign({}, item, { containerIdx, boxIdx, part: "nameLabel" });
+      this.content.add(mesh);
     }
-    return visible;
-  }
-
-  private addNameLabel(item: PackedItem, index: number, containerIdx: number): void {
-    const ratio = 512 / 144;
-    let planeWidth = Math.min(item.L * 0.82, 1100);
-    let planeHeight = planeWidth / ratio;
-    if (planeHeight > item.W * 0.62) {
-      planeHeight = item.W * 0.62;
-      planeWidth = planeHeight * ratio;
-    }
-    if (!(planeWidth > 0) || !(planeHeight > 0)) return;
-
-    const mesh = new THREE.Mesh(this.labelGeometry(planeWidth, planeHeight), this.nameMaterial(item.name));
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(
-      item.x + item.L / 2,
-      item.z + item.H + Math.max(1, item.H * 0.002),
-      item.y + item.W / 2
-    );
-    mesh.renderOrder = 3;
-    mesh.userData = Object.assign({}, item, { containerIdx, boxIdx: index, part: "nameLabel" });
-    this.content.add(mesh);
+    return surfaces.length;
   }
 
   private addStudioGround(spec: ContainerSpec): void {
@@ -918,7 +914,7 @@ class ViewerScene implements ViewerSceneController {
     const selectedItem = selectedContainerIndex === undefined ? undefined
       : options.result.containers[selectedContainerIndex]?.items[options.selection!.itemIdx];
     const totalItems = options.result.containers.reduce((sum, container) => sum + container.items.length, 0);
-    let labelBudget = Math.min(2500, totalItems);
+    let labelBudget = NAME_LABEL_LIMIT;
     this.sun.castShadow = totalItems <= 2500;
     const bounds = layout.bounds;
     this.sun.position.set(bounds.maxX * 0.65, Math.max(bounds.height * 2.4, 6000), bounds.maxZ * 0.7);
@@ -1054,40 +1050,46 @@ class ViewerScene implements ViewerSceneController {
       badge.userData = { containerIdx, part: "containerBadge" };
       this.content.add(badge);
 
-      const baseMaterialCache = new Map<number, THREE.Material>();
+      const baseMaterialCache = new Map<string, THREE.Material>();
       const fade = (material: THREE.Material, opacity: number) => {
         if (opacity === 1) return material;
-        const cached = baseMaterialCache.get(Math.round(opacity * 100));
+        const key = `${material.id}:${opacity}`;
+        const cached = baseMaterialCache.get(key);
         if (cached) return cached;
         const clone = this.pushTempMaterial(material.clone());
         clone.transparent = true;
         clone.opacity *= opacity;
         clone.depthWrite = false;
-        baseMaterialCache.set(Math.round(opacity * 100), clone);
+        baseMaterialCache.set(key, clone);
         return clone;
       };
-      const labelIndexes = labelBudget > 0 ? this.visibleLabelIndexes(container.items) : new Set<number>();
+      const overviewEdge = this.pushTempMaterial(new THREE.LineBasicMaterial({ color: paletteFor(dark).cargoEdge, transparent: true, opacity: 0.25, depthWrite: false }));
+      const blocked = createNameOcclusionIndex(container.items);
       container.items.forEach((item, boxIdx) => {
         const opacity = selectedItem ? (containerIdx === selectedContainerIndex && boxIdx === options.selection?.itemIdx ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22)
           : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.32;
         const material = fade(this.boxMaterial(options.shade ? shadedColor(colorForGood(item.refId), item) : colorForGood(item.refId)), opacity);
-        const cargo = new THREE.Mesh(this.roundedBox(item.L, item.H, item.W), material);
-        cargo.position.set(offsetX + item.x + item.L / 2, item.z + item.H / 2, offsetZ + item.y + item.W / 2);
+        const height = item.wedgePallet ? Number(item.palletH) : item.H;
+        const cargo = new THREE.Mesh(this.cargoGeometry(height === item.H ? item : { ...item, H: height }), material);
+        cargo.position.set(offsetX + item.x + item.L / 2, item.z + height / 2, offsetZ + item.y + item.W / 2);
         cargo.castShadow = totalItems <= 2500 && opacity === 1;
         cargo.receiveShadow = totalItems <= 2500;
         cargo.userData = Object.assign({}, item, { containerIdx, boxIdx, part: item.isPallet ? "goods" : "carton" });
         this.content.add(cargo);
-        if (opacity === 1 && labelBudget > 0 && labelIndexes.has(boxIdx)) {
-          const label = new THREE.Mesh(this.labelGeometry(Math.min(item.L * 0.7, 950), Math.min(item.W * 0.5, 280)), this.nameMaterial(item.name));
-          label.rotation.x = -Math.PI / 2;
-          label.position.set(offsetX + item.x + item.L / 2, item.z + item.H + 2, offsetZ + item.y + item.W / 2);
-          label.userData = Object.assign({}, item, { containerIdx, boxIdx, part: "nameLabel" });
-          this.content.add(label);
-          labelBudget -= 1;
+        if (isWedgeItem(item)) {
+          const outline = new THREE.LineSegments(this.cargoEdges(item), fade(overviewEdge, opacity));
+          outline.position.copy(cargo.position);
+          outline.raycast = () => {};
+          this.content.add(outline);
         }
+        if (item.wedgePallet) this.addWedgePallet(item, boxIdx, containerIdx,
+          (wedgeFlip) => fade(this.boxMaterial(options.shade ? shadedColor(colorForGood(item.refId), { ...item, wedgeFlip }) : colorForGood(item.refId)), opacity),
+          fade(overviewEdge, opacity), cargo.castShadow, offsetX, offsetZ);
+        if (opacity === 1) labelBudget -= this.addNameLabels(item, boxIdx, containerIdx, blocked, labelBudget,
+          !!containerSelection && boxIdx === options.selection?.itemIdx, offsetX, offsetZ);
       });
       if (containerSelection) {
-        const selectionBox = new THREE.LineSegments(this.edgeGeometry(containerSelection.L, containerSelection.H, containerSelection.W), this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 0xfbbf24, depthWrite: false })));
+        const selectionBox = new THREE.LineSegments(this.cargoEdges(containerSelection), this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 0xfbbf24, depthWrite: false })));
         selectionBox.position.set(offsetX + containerSelection.x + containerSelection.L / 2, containerSelection.z + containerSelection.H / 2, offsetZ + containerSelection.y + containerSelection.W / 2);
         selectionBox.scale.setScalar(1.003);
         selectionBox.raycast = () => {};
@@ -1354,7 +1356,8 @@ class ViewerScene implements ViewerSceneController {
     const cargoEdgeMaterial = this.pushTempMaterial(
       new THREE.LineBasicMaterial({ color: palette.cargoEdge, transparent: true, opacity: 0.25, depthWrite: false })
     );
-    const labelIndexes = this.visibleLabelIndexes(items);
+    const blocked = createNameOcclusionIndex(items);
+    let labelBudget = NAME_LABEL_LIMIT;
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
       const color = colorForGood(Number(item.refId ?? item.colorKey ?? 0));
@@ -1364,14 +1367,14 @@ class ViewerScene implements ViewerSceneController {
         : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.36;
       const addCargoPart = (height: number, bottom: number, material: THREE.Material, part: string, radius?: number) => {
         if (!(height > 0)) return;
-        const mesh = new THREE.Mesh(this.roundedBox(item.L, height, item.W, radius), materialAtOpacity(material, opacity));
+        const mesh = new THREE.Mesh(isWedgeItem(item) ? this.cargoGeometry(item) : this.roundedBox(item.L, height, item.W, radius), materialAtOpacity(material, opacity));
         mesh.position.set(item.x + item.L / 2, bottom + height / 2, item.y + item.W / 2);
         mesh.castShadow = smallScene && opacity === 1;
         mesh.receiveShadow = smallScene;
         mesh.userData = Object.assign({}, item, { containerIdx: options.activeIndex, boxIdx: index, part });
         this.content.add(mesh);
 
-        const edges = new THREE.LineSegments(this.edgeGeometry(item.L, height, item.W), materialAtOpacity(cargoEdgeMaterial, opacity));
+        const edges = new THREE.LineSegments(this.cargoEdges(height === item.H ? item : { ...item, H: height }), materialAtOpacity(cargoEdgeMaterial, opacity));
         edges.position.copy(mesh.position);
         edges.raycast = () => {};
         this.content.add(edges);
@@ -1381,19 +1384,22 @@ class ViewerScene implements ViewerSceneController {
         const palletHeight = Number(item.palletH) || 0;
         addCargoPart(palletHeight, item.z, this.boxMaterial(9133620, 0.75, 0.08), "pallet", 3);
         const goodsHeight = Number(item.goodsH) || 0;
-        addCargoPart(goodsHeight, item.z + palletHeight, this.boxMaterial(baseColor), "goods");
+        if (item.wedgePallet) this.addWedgePallet(item, index, options.activeIndex,
+          (wedgeFlip) => materialAtOpacity(this.boxMaterial(options.shade ? shadedColor(color, { ...item, wedgeFlip }) : color), opacity),
+          materialAtOpacity(cargoEdgeMaterial, opacity), smallScene && opacity === 1);
+        else addCargoPart(goodsHeight, item.z + palletHeight, this.boxMaterial(baseColor), "goods");
       } else {
         addCargoPart(item.H, item.z, this.boxMaterial(baseColor), "carton");
       }
 
-      if (opacity === 1 && labelIndexes.has(index)) this.addNameLabel(item, index, options.activeIndex);
+      if (opacity === 1) labelBudget -= this.addNameLabels(item, index, options.activeIndex, blocked, labelBudget, index === selectedIndex);
     }
 
     // 选中框
     if (selectedItem) {
       const item = selectedItem;
       const selectionBox = new THREE.LineSegments(
-        this.edgeGeometry(item.L, item.H, item.W),
+        this.cargoEdges(item),
         this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, depthWrite: false }))
       );
       selectionBox.position.set(item.x + item.L / 2, item.z + item.H / 2, item.y + item.W / 2);

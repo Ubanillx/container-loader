@@ -3,6 +3,8 @@ export type Unit = "mm" | "cm";
 
 export type Orientation = "auto" | "LWH" | "WLH" | "LHW" | "HLW" | "HWL" | "WHL";
 export type PackOrder = "bottom" | "inside" | "door" | "side";
+export type CargoShape = "box" | "triangle" | "trapezoid" | "l_shaped";
+export type PackingAxis = "x" | "y" | "z";
 
 /**
  * 货物（store 中尺寸恒为 mm；weight/palletWeight/palletMaxLoad/maxTopWeight 为 kg；
@@ -18,6 +20,12 @@ export interface Goods {
   w: number;
   /** mm */
   h: number;
+  shape?: CargoShape;
+  /** Low-end height for wedges, upper-corner cutout height for L shaped cartons (mm). */
+  h2?: number;
+  /** Upper-corner cutout length (mm), for L shaped cartons only. */
+  l2?: number;
+  allowWedgePair?: boolean;
   /** 单重 kg */
   weight: number;
   /** 件数；'' 或 0 = 自动装满单柜（每次仅允许一个自动项） */
@@ -137,6 +145,38 @@ export interface PackedItem {
   L: number;
   W: number;
   H: number;
+  shape?: CargoShape;
+  h1?: number;
+  h2?: number;
+  l1?: number;
+  l2?: number;
+  wedgeAxis?: PackingAxis;
+  wedgeHeightAxis?: PackingAxis;
+  wedgeFlip?: boolean;
+  wedgeSlopeReversed?: boolean;
+  wedgeHeightReversed?: boolean;
+  allowWedgePair?: boolean;
+  doNotRoll?: boolean;
+  /** Axis permutations for shapes whose lengths alone do not identify orientation. */
+  allowedWedgeOrientations?: Exclude<Orientation, "auto">[];
+  pairId?: string;
+  wedgePallet?: {
+    shape: Exclude<CargoShape, "box">;
+    l: number;
+    w: number;
+    h1: number;
+    h2: number;
+    l2?: number;
+    volume: number;
+    length: number;
+    width: number;
+    /** Grams. */
+    tareWeight: number;
+    cartonStackable?: boolean;
+    cartonAllowRotate?: boolean;
+    cartonAllowFlip?: boolean;
+    cartons: Pick<PackedItem, "x" | "y" | "z" | "L" | "W" | "H" | "shape" | "l1" | "l2" | "h1" | "h2" | "wedgeAxis" | "wedgeHeightAxis" | "wedgeFlip" | "wedgeSlopeReversed" | "wedgeHeightReversed" | "pairId">[];
+  };
   x: number;
   y: number;
   z: number;
@@ -320,6 +360,9 @@ export interface ManualBox {
   y: string;
   z: string;
   orient: string;
+  wedgeFlip?: boolean;
+  wedgeSlopeReversed?: boolean;
+  wedgeHeightReversed?: boolean;
 }
 
 export interface TheoryCapacityBoxResult {

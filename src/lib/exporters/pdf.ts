@@ -239,7 +239,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
       ["exportRowWeight", 136, true], ["pdfCoordinates", 164], ["exportLoadForm", 122], ["colGroup", 120],
     ], details.map((row) => [
       row.containerNo, row.name, `${row.L}×${row.W}×${row.H}`, row.boxCount, kg(row.rowWeightKg),
-      `${row.x}, ${row.y}, ${row.z}`, t(row.isPallet ? "colPallet" : "exportLoose"), row.group || MISSING,
+      `${row.x}, ${row.y}, ${row.z}`, row.loadForm, row.group || MISSING,
     ]), { title: "detailTitle", legend: "pdfCoordinatesLegend" });
   }
   if (unplaced.length) {

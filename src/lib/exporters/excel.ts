@@ -61,14 +61,17 @@ export function buildExcelWorkbook(lang: Lang, result: PackingResult, goods?: Go
     "xlsSumStatus", "exportWarningSummary",
   ], summaryRows, { percentColumns: [9, 12] });
 
+  const hasWedges = details.some((row) => row.wedge);
   append("xlsSheetDetail", [
     "xlsColContainer", "xlsSumType", "colName", "xlsColLength", "xlsColWidth", "xlsColHeight",
     "exportBoxQuantity", "xlsColWeight", "exportRowWeight", "exportX", "exportY", "exportZ",
     "exportLoadForm", "colGroup", "xlsColStackable", "xlsColRotatable", "xlsColSideTop",
+    ...(hasWedges ? ["xlsSumVolume"] : []),
   ], details.map((row) => [
     row.containerNo, row.containerType, row.name, row.L, row.W, row.H, row.boxCount, row.boxWeightKg ?? "-",
-    row.rowWeightKg, row.x, row.y, row.z, t(row.isPallet ? "colPallet" : "exportLoose"),
+    row.rowWeightKg, row.x, row.y, row.z, row.loadForm,
     row.group, yesNo(row.stackable), yesNo(row.allowRotate), yesNo(row.sideTop),
+    ...(hasWedges ? [row.wedge?.volumeM3 ?? (row.L * row.W * row.H) / 1e9] : []),
   ]), { filter: true });
 
   if (unplaced.length) {

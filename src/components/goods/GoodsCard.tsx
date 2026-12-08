@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
 import { Switch } from "@/components/ui/Switch";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { colorForGood } from "@/lib/colors";
 
 /**
@@ -15,16 +16,19 @@ import { useT } from "@/lib/i18n/useT";
 import { dimLabel, dimToDisplay } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useLayoutStore } from "@/lib/layoutStore";
-import { palletLevelLayoutUI } from "@/lib/packing/pallet";
+import { palletLayoutForGood, wedgePalletPlan } from "@/lib/packing/pallet";
+import { canPairWedge, goodVolume, isWedgeGood, validLShapeCutout, validWedgeHeight } from "@/lib/packing/wedge";
 import type { Unit } from "@/lib/packing/types";
 import {
   applyGoodsCheckbox,
   applyGoodsName,
   applyGoodsNumber,
   applyGoodsPriority,
+  applyGoodsShape,
   scheduleFieldRecompute,
   scheduleTheoryRecompute,
   syncPalletGood,
+  currentPalletSpec,
   useNumberDraft,
 } from "@/lib/goodsReducer";
 import { HandlingMarks, HandlingMarksSummary } from "./HandlingMarks";
@@ -39,9 +43,12 @@ function NumberField({
   value,
   unit,
   dim = false,
+  dimSuffix = false,
   step,
   placeholder,
+  title,
   missing = false,
+  invalid = false,
   onCommit,
 }: {
   field: string;
@@ -49,18 +56,25 @@ function NumberField({
   value: number | "";
   unit: Unit;
   dim?: boolean;
+  dimSuffix?: boolean;
   step?: string;
   placeholder?: string;
+  title?: string;
   missing?: boolean;
+  invalid?: boolean;
   onCommit: (raw: string) => void;
 }) {
-  const display = dim ? (typeof value === "number" && value > 0 ? dimToDisplay(value, unit) : "") : value;
+  const display = dim && step === "any" && typeof value === "number"
+    ? Number((value / (unit === "cm" ? 10 : 1)).toPrecision(12))
+    : dim ? (typeof value === "number" && value > 0 ? dimToDisplay(value, unit) : "") : value;
   const draft = useNumberDraft(display);
+  const stateClass = invalid ? "field-input-invalid" : missing ? "weight-input-missing" : undefined;
   const input = (
     <input
       data-f={field}
-      aria-label={dim ? dimLabel(label, unit) : undefined}
-      className={missing ? "weight-input-missing" : undefined}
+      aria-label={dim && !dimSuffix ? dimLabel(label, unit) : undefined}
+      className={stateClass}
+      aria-invalid={invalid || missing || undefined}
       type="number"
       min={dim ? 0 : undefined}
       step={step}
@@ -73,10 +87,21 @@ function NumberField({
       onBlur={draft.onBlur}
     />
   );
-  if (dim) return input;
+  if (dim && !dimSuffix) return input;
+  if (dimSuffix) {
+    return (
+      <label className={`dim-sub-field field-${field} flex flex-col gap-0.5`} title={title}>
+        <span>{label}</span>
+        <span className={`dim-sub-box${invalid ? " is-invalid" : missing ? " is-missing" : ""}`}>
+          {input}
+          <span className="dim-unit" aria-hidden="true">{unit}</span>
+        </span>
+      </label>
+    );
+  }
   return (
-    <label className={`number-field field-${field} flex flex-col gap-0.5`}>
-      {label}
+    <label className={`number-field field-${field} flex flex-col gap-0.5`} title={title}>
+      <span>{label}</span>
       {input}
     </label>
   );
@@ -101,6 +126,7 @@ export function GoodsCard({ id }: { id: number }) {
 
   const handleCheckbox = (field: string, checked: boolean) => {
     updateGoods(id, (g) => applyGoodsCheckbox(g, field, checked));
+    if (good.isPallet && isWedgeGood(good)) syncPalletGood(id);
     scheduleTheoryRecompute();
   };
 
@@ -115,7 +141,19 @@ export function GoodsCard({ id }: { id: number }) {
 
   const dimStep = unit === "cm" ? "0.1" : "1";
   const palletOpen = good.isPallet && !palletDismissed;
-  const palletLayout = good.isPallet ? palletLevelLayoutUI(good.palletL, good.palletW, good.l, good.w, good.palletPerLayer) : null;
+  const wedge = isWedgeGood(good);
+  const lShape = good.shape === "l_shaped";
+  const wedgePallet = wedge && good.isPallet ? wedgePalletPlan(good, currentPalletSpec()) : null;
+  const palletLayout = good.isPallet ? (wedge ? wedgePallet?.layout ?? null : palletLayoutForGood(good)) : null;
+  const validHeight = validWedgeHeight(good);
+  const highLabel = t(wedge && !lShape ? "goods.dimH1" : "goods.dimH");
+  const l2Empty = good.l2 === undefined || good.l2 === 0;
+  const l2Invalid = lShape && !l2Empty && !validLShapeCutout(good.l2, good.l);
+  const h2Empty = lShape || good.shape === "trapezoid" ? good.h2 === undefined || good.h2 === 0 : good.h2 === undefined;
+  const h2Invalid = lShape
+    ? !h2Empty && !validLShapeCutout(good.h2, good.h)
+    : wedge && !h2Empty && !validHeight;
+  const hasRangeError = l2Invalid || h2Invalid;
   const rulesSummary = [
     good.priority !== 2 && `${t("goods.priority")} ${good.priority}`,
     good.doNotRoll ? t("goods.orientationLocked") : !good.allowRotate && t("goods.rotationOff"),
@@ -125,7 +163,7 @@ export function GoodsCard({ id }: { id: number }) {
   ].filter(Boolean);
   const ruleLabel = rulesSummary.length ? rulesSummary.join(" · ") : t("goods.sectionDefault");
   const palletSummary = palletLayout && palletLayout.n > 0 && good.palletResolvedLayers > 0
-    ? `${[good.palletL, good.palletW].map((value) => dimToDisplay(value, unit).toLocaleString(lang)).join("×")} ${unit} · ${t("goods.palletLayerSummary", { n: palletLayout.n.toLocaleString(lang) })}`
+    ? `${[good.palletL, good.palletW].map((value) => dimToDisplay(value, unit).toLocaleString(lang)).join("×")} ${unit} · ${t("goods.palletLayerSummary", { n: (wedgePallet?.perLayer ?? palletLayout.n).toLocaleString(lang) })}`
     : <span className="stat-warning">{t("goods.palletNeedsFix")}</span>;
   const setSection = (section: "rules" | "marks", open: boolean) =>
     useLayoutStore.setState((state) => ({ skuSections: { ...state.skuSections, [section]: open } }));
@@ -159,16 +197,87 @@ export function GoodsCard({ id }: { id: number }) {
             }}
           />
         </label>
+        <div className="sku-shape">
+          <SegmentedControl value={good.shape ?? "box"} ariaLabel={t("goods.shape")} listClassName="sku-shape-control"
+            items={(["box", "triangle", "trapezoid", "l_shaped"] as const).map((value) => ({ value, label: t(`goods.shape.${value}`) }))}
+            onValueChange={(shape) => {
+              if (shape === (good.shape ?? "box")) return;
+              updateGoods(id, (g) => applyGoodsShape(g, shape));
+              if (good.isPallet) syncPalletGood(id);
+              scheduleTheoryRecompute();
+            }} />
+        </div>
         <fieldset className="dim-group">
-          <legend>{t("goods.dimL")} × {t("goods.dimW")} × {t("goods.dimH")}</legend>
+          <legend>{t("goods.dimL")} × {t("goods.dimW")} × {highLabel}</legend>
           <div className="dim-composite">
             <NumberField field="l" label={t("goods.dimL")} value={good.l} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.l > 0)} onCommit={handleNumber("l")} />
             <span aria-hidden="true">×</span>
             <NumberField field="w" label={t("goods.dimW")} value={good.w} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.w > 0)} onCommit={handleNumber("w")} />
             <span aria-hidden="true">×</span>
-            <NumberField field="h" label={t("goods.dimH")} value={good.h} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.h > 0)} onCommit={handleNumber("h")} />
+            <NumberField field="h" label={highLabel} value={good.h} unit={unit} dim step={dimStep} placeholder={t("goods.dimPlaceholder")} missing={!(good.h > 0)} onCommit={handleNumber("h")} />
             <span className="dim-unit" aria-hidden="true">{unit}</span>
           </div>
+          {lShape && (
+            <div className="dim-extra-grid dim-extra-2">
+              <NumberField
+                field="l2"
+                label={t("goods.dimL2Label")}
+                value={l2Empty ? "" : good.l2 ?? ""}
+                unit={unit}
+                dim
+                dimSuffix
+                step="any"
+                placeholder={t("goods.dimPlaceholder")}
+                missing={l2Empty}
+                invalid={l2Invalid}
+                onCommit={handleNumber("l2")}
+              />
+              <NumberField
+                field="h2"
+                label={t("goods.dimCutoutHLabel")}
+                value={h2Empty ? "" : good.h2 ?? ""}
+                unit={unit}
+                dim
+                dimSuffix
+                step="any"
+                placeholder={t("goods.dimPlaceholder")}
+                missing={h2Empty}
+                invalid={h2Invalid}
+                onCommit={handleNumber("h2")}
+              />
+            </div>
+          )}
+          {wedge && !lShape && (
+            <div className="dim-extra-grid dim-extra-1">
+              <NumberField
+                field="h2"
+                label={t("goods.dimH2Label")}
+                value={good.shape === "triangle" ? (good.h2 ?? 0) : (h2Empty ? "" : good.h2 ?? "")}
+                unit={unit}
+                dim
+                dimSuffix
+                step="any"
+                placeholder={good.shape === "triangle" ? "0" : t("goods.dimPlaceholder")}
+                missing={good.shape === "trapezoid" && h2Empty}
+                invalid={h2Invalid}
+                onCommit={handleNumber("h2")}
+              />
+            </div>
+          )}
+          {lShape && (
+            <p className={`wedge-hint${hasRangeError ? " is-error" : ""}`}>
+              {validHeight && good.l > 0 && good.w > 0 && good.h > 0
+                ? `${(goodVolume(good) / 1e9).toLocaleString(lang, { maximumFractionDigits: 4 })} m³ · ${t("goods.lShapeFormula")} · ${t(canPairWedge(good) ? "goods.lShapePairOn" : "goods.lShapePairOff")}`
+                : t("goods.lShapeRange")}
+            </p>
+          )}
+          {wedge && !lShape && (
+            <p className={`wedge-hint${hasRangeError ? " is-error" : ""}`}>
+              {validHeight && good.l > 0 && good.w > 0 && good.h > 0
+                ? `${(goodVolume(good) / 1e9).toLocaleString(lang, { maximumFractionDigits: 4 })} m³ · ${t(canPairWedge(good) ? "goods.wedgeSlopePair" : "goods.wedgeSlope")}`
+                : t(good.shape === "triangle" ? "goods.wedgeTriangleRange" : "goods.wedgeTrapezoidRange")}
+            </p>
+          )}
         </fieldset>
 
         <NumberField
@@ -191,36 +300,67 @@ export function GoodsCard({ id }: { id: number }) {
 
       <SkuSection title={t("goods.sectionRules")} open={sections.rules} onOpenChange={(open) => setSection("rules", open)}
         summary={!sections.rules && <span title={ruleLabel}>{ruleLabel}</span>}>
-        <div className="opt-row sku-options sku-rules-grid">
-          <label className="flex items-center gap-1">
-            {t("goods.priority")}
-            <SelectField
-              dataF="priority"
-              value={String(good.priority)}
-              variant="compact"
-              onValueChange={(value) => {
-                updateGoods(id, (g) => applyGoodsPriority(g, Number(value)));
-                scheduleTheoryRecompute();
-              }}
-              options={[
-                { value: "1", label: t("goods.priority1") },
-                { value: "2", label: t("goods.priority2") },
-                { value: "3", label: t("goods.priority3") },
-              ]}
-            />
-          </label>
-          <label className={`flex items-center gap-1${good.doNotRoll ? " is-disabled" : ""}`} title={t("goods.rotateTitle")}>
-            {t("goods.allowRotate")}
-            <Switch
-              dataF="allowRotate"
-              checked={good.allowRotate && !good.doNotRoll}
-              disabled={good.doNotRoll}
-              onCheckedChange={(checked) => handleCheckbox("allowRotate", checked)}
-            />
-          </label>
+        <div className="opt-row sku-options sku-rules-stack">
           <OrientationSelect good={good} />
-          <NumberField field="maxTopWeight" label={t("goods.maxTop")} value={good.maxTopWeight} unit={unit} onCommit={handleNumber("maxTopWeight")} />
-          <NumberField field="maxLayers" label={t("goods.maxLayers")} value={good.maxLayers} unit={unit} onCommit={handleNumber("maxLayers")} />
+          <div className="sku-rules-fields">
+            <label className="sku-rule-field field-priority flex flex-col gap-0.5">
+              <span>{t("goods.priority")}</span>
+              <SelectField
+                dataF="priority"
+                value={String(good.priority)}
+                variant="compact"
+                onValueChange={(value) => {
+                  updateGoods(id, (g) => applyGoodsPriority(g, Number(value)));
+                  scheduleTheoryRecompute();
+                }}
+                options={[
+                  { value: "1", label: t("goods.priority1") },
+                  { value: "2", label: t("goods.priority2") },
+                  { value: "3", label: t("goods.priority3") },
+                ]}
+              />
+            </label>
+            <NumberField
+              field="maxTopWeight"
+              label={t("goods.maxTop")}
+              title={t("goods.maxTopTitle")}
+              placeholder={t("goods.unlimitedPlaceholder")}
+              value={good.maxTopWeight}
+              unit={unit}
+              onCommit={handleNumber("maxTopWeight")}
+            />
+            <NumberField
+              field="maxLayers"
+              label={t("goods.maxLayers")}
+              title={t("goods.maxLayersTitle")}
+              placeholder={t("goods.unlimitedPlaceholder")}
+              value={good.maxLayers}
+              unit={unit}
+              onCommit={handleNumber("maxLayers")}
+            />
+          </div>
+          <div className="sku-rules-toggles">
+            <label className={`sku-rule-toggle${good.doNotRoll ? " is-disabled" : ""}`} title={t("goods.rotateTitle")}>
+              <span>{t("goods.allowRotate")}</span>
+              <Switch
+                dataF="allowRotate"
+                checked={good.allowRotate && !good.doNotRoll}
+                disabled={good.doNotRoll}
+                onCheckedChange={(checked) => handleCheckbox("allowRotate", checked)}
+              />
+            </label>
+            {wedge && (
+              <label className={`sku-rule-toggle${good.doNotRoll ? " is-disabled" : ""}`}>
+                <span>{t("goods.allowWedgePair")}</span>
+                <Switch
+                  dataF="allowWedgePair"
+                  checked={canPairWedge(good)}
+                  disabled={good.doNotRoll}
+                  onCheckedChange={(checked) => handleCheckbox("allowWedgePair", checked)}
+                />
+              </label>
+            )}
+          </div>
         </div>
       </SkuSection>
 

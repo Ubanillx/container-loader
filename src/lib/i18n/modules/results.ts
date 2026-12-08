@@ -293,6 +293,7 @@ export const dict: Record<string, DictEntry> = {
   "results.exportX": { "zh-CN": "X(mm)", en: "X (mm)", ja: "X (mm)" },
   "results.exportY": { "zh-CN": "Y(mm)", en: "Y (mm)", ja: "Y (mm)" },
   "results.exportZ": { "zh-CN": "Z(mm)", en: "Z (mm)", ja: "Z (mm)" },
+  "results.exportOriginalCarton": { "zh-CN": "原箱 {dims}", en: "Original carton {dims}", ja: "元箱 {dims}" },
   "results.exportLoadForm": { "zh-CN": "装载形态", en: "Load Form", ja: "積載形態" },
   "results.exportLoose": { "zh-CN": "散装", en: "Loose", ja: "バラ積み" },
   "results.exportReasonCategory": { "zh-CN": "原因分类", en: "Reason Category", ja: "理由区分" },

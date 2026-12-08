@@ -38,6 +38,49 @@ afterAll(() => {
 });
 
 describe("Container Loader Streamable HTTP MCP", () => {
+  it("sets, validates, packs and appends L-carton documents with both cutout dimensions", async () => {
+    const clientId = "l-shape-cargo-workspace";
+    const item = { name: "L-carton", l: 1000, l2: 500, w: 800, h: 1000, h2: 500, shape: "l_shaped", weight: 10, qty: 2 };
+    expect(await tool("set_goods", { clientId, mode: "replace", goods: [item] })).toMatchObject({ structuredContent: { goodsCount: 1 } });
+    expect(await tool("set_goods", { clientId, mode: "replace", goods: [{ ...item, l2: 1000 }] })).toMatchObject({ isError: true });
+    expect(readWorkspace(clientId)?.goods[0]).toMatchObject(item);
+    expect(await tool("run_packing", { clientId })).toMatchObject({ structuredContent: { result: { containerCount: 1, unplacedCount: 0 } } });
+    expect(readWorkspace(clientId)?.result?.containers[0].usedVol).toBe(1200e6);
+    const content = "38 L型箱 1000/500 * 1000/500 * 800 mm 10 kg 2 pcs";
+    expect(await tool("import_cargo_document", { clientId, content, mode: "append", dryRun: true })).toMatchObject({
+      structuredContent: { parsedCount: 1, applied: false, goods: [expect.objectContaining({ shape: "l_shaped", l2: 500, h2: 500 })] },
+    });
+    expect(readWorkspace(clientId)?.goods).toHaveLength(1);
+    expect(await tool("import_cargo_document", { clientId, content, mode: "append" })).toMatchObject({ structuredContent: { applied: true, goodsCount: 2 } });
+    expect(await tool("run_packing", { clientId })).toMatchObject({ structuredContent: { result: { containerCount: 1, unplacedCount: 0 } } });
+    expect(readWorkspace(clientId)?.result?.containers[0].usedVol).toBe(2400e6);
+  });
+
+  it("sets and loads wedge cartons, previews document drafts, and appends confirmed imports", async () => {
+    const clientId = "wedge-cargo-workspace";
+    const item = { name: "Triangle", l: 600, w: 400, h: 400, h2: 0, shape: "triangle", weight: 10, qty: 2 };
+    expect(await tool("set_goods", { clientId, mode: "replace", goods: [item] })).toMatchObject({
+      structuredContent: { added: [expect.objectContaining({ name: "Triangle" })] },
+    });
+    expect(readWorkspace(clientId)?.goods[0]).toMatchObject({ shape: "triangle", h2: 0 });
+    expect(await tool("run_packing", { clientId })).toMatchObject({ structuredContent: { result: { containerCount: 1, unplacedCount: 0 } } });
+    const packed = readWorkspace(clientId)!.result!.containers[0];
+    expect(packed.usedVol).toBe(96000000);
+    expect(packed.items.map(({ wedgeFlip }) => wedgeFlip)).toEqual([false, true]);
+    const content = "| Name | Dimensions | Shape | Qty |\n|---|---|---|---|\n| Trapezoid | 600×400×400/100 | 37 | 2 |";
+    expect(await tool("import_cargo_document", { clientId, content, mode: "append", dryRun: true })).toMatchObject({
+      structuredContent: { parsedCount: 1, applied: false, goods: [expect.objectContaining({ shape: "trapezoid", h2: 100 })] },
+    });
+    expect(readWorkspace(clientId)?.goods).toHaveLength(1);
+    expect(await tool("import_cargo_document", { clientId, content, mode: "append" })).toMatchObject({
+      structuredContent: { applied: true, goodsCount: 2 },
+    });
+    expect(await tool("run_packing", { clientId })).toMatchObject({ structuredContent: { result: { containerCount: 1, unplacedCount: 0 } } });
+    expect(readWorkspace(clientId)?.result?.containers[0].usedVol).toBe(216000000);
+    expect(await tool("set_goods", { clientId, mode: "replace", goods: [{ ...item, shape: "trapezoid" }] })).toMatchObject({ isError: true });
+    expect(readWorkspace(clientId)?.goods).toHaveLength(2);
+  });
+
   it("negotiates both versions, acknowledges notifications and publishes input schemas", async () => {
     for (const protocolVersion of ["2025-06-18", "2025-03-26"]) {
       const response = await call("initialize", { ...initParams, protocolVersion });

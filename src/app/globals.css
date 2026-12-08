@@ -715,11 +715,39 @@ html[data-resizing] :is(#canvas3d, iframe) { pointer-events: none; }
 .sku-fields .dim-composite input:hover:not(:focus-visible),
 .sku-fields .dim-composite input:focus-visible { background: transparent; border: 0; box-shadow: none; outline: none; }
 .sku-fields input.weight-input-missing:not(:focus-visible) { border-color: var(--warn-border); background: var(--warn-soft); }
+.sku-fields input.field-input-invalid:not(:focus-visible) { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.sku-fields .dim-composite input.weight-input-missing:not(:focus-visible) { border-radius: var(--radius-xs); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-border); }
 .opt-row label[data-role="orientation-wrap"] { width: 100%; }
-.opt-row label[data-role="orientation-wrap"] .select-field { min-width: 0; flex: 1; }
-.sku-core, .sku-rules-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 8px; min-width: 0; }
-.sku-core > :is(.good-name-field, .dim-group), .sku-rules-grid > [data-role="orientation-wrap"] { grid-column: 1 / -1; }
-.sku-rules-grid .number-field, .sku-rules-grid .select-field { min-width: 0; }
+.opt-row label[data-role="orientation-wrap"] .select-field { width: 100%; min-width: 0; }
+.sku-core { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 8px; min-width: 0; }
+.sku-core > :is(.good-name-field, .dim-group, .sku-shape) { grid-column: 1 / -1; }
+.sku-core label > span, .sku-rules-stack label > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sku-shape { min-width: 0; }
+.sku-shape-control { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 2px; }
+.sku-shape-control .segmented-item { min-width: 0; min-height: 28px; padding: 3px 4px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dim-extra-grid { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
+.dim-extra-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dim-extra-1 { grid-template-columns: minmax(0, 1fr); }
+.dim-sub-field { min-width: 0; }
+.dim-sub-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: 32px; border: 1px solid transparent; border-radius: var(--radius-control); background: var(--field-fill); color: var(--muted); transition: background-color 140ms, border-color 140ms, box-shadow 140ms; }
+.dim-sub-box:hover:not(:focus-within) { background: var(--field-fill-hover); }
+.dim-sub-box:focus-within { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.dim-sub-box.is-missing:not(:focus-within) { border-color: var(--warn-border); background: var(--warn-soft); }
+.dim-sub-box.is-invalid:not(:focus-within) { border-color: var(--danger-border); background: var(--danger-soft); }
+.dim-sub-box.is-invalid:focus-within { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
+.sku-fields .dim-sub-box input { min-width: 0; height: 100%; padding-inline: 8px 4px; border: 0; background: transparent; box-shadow: none; }
+.sku-fields .dim-sub-box input:hover:not(:focus-visible),
+.sku-fields .dim-sub-box input:focus-visible { border: 0; background: transparent; box-shadow: none; outline: none; }
+.sku-fields .dim-sub-box.is-invalid input { color: var(--danger); }
+.wedge-hint { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.wedge-hint.is-error { color: var(--danger); }
+.sku-rules-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sku-rules-fields { display: grid; grid-template-columns: minmax(104px, 1.15fr) repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.sku-rule-field { min-width: 0; }
+.sku-rules-fields .number-field, .sku-rules-fields .select-field { min-width: 0; width: 100%; }
+.sku-rules-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; min-height: 26px; padding-top: 2px; }
+.sku-rule-toggle { display: inline-flex; flex: none; align-items: center; gap: 7px; white-space: nowrap; color: var(--copy); font-size: 12px; cursor: pointer; }
+.sku-rule-toggle > span { color: var(--copy); font-size: 12px; white-space: nowrap; }
 .sku-section { min-width: 0; border: 0; border-top: 1px solid var(--border-soft); border-radius: 0; padding-top: 3px; }
 .sku-section-head { display: flex; align-items: center; min-height: 36px; background: transparent; }
 .sku-section-head > .switch-field { flex: none; margin-inline: 6px 2px; }
@@ -735,13 +763,16 @@ html[data-resizing] :is(#canvas3d, iframe) { pointer-events: none; }
 .sku-section-content .pallet-settings { margin: 0; padding: 0; border: 0; background: transparent; }
 .sku-section-content .pallet-plan svg { max-width: 100%; }
 @container inspector (min-width: 420px) {
-  .sku-core { grid-template-columns: minmax(0, 1fr) 96px 112px; grid-template-areas: "name qty weight" "dims dims dims"; }
+  .sku-core { grid-template-columns: minmax(0, 1fr) 88px 104px; grid-template-areas: "name qty weight" "shape shape shape" "dims dims dims"; }
+  .sku-core .sku-shape { grid-area: shape; }
   .sku-core .good-name-field { grid-area: name; }
   .sku-core .dim-group { grid-area: dims; }
   .sku-core .field-qty { grid-area: qty; }
   .sku-core .field-weight { grid-area: weight; }
-  .sku-rules-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .sku-rules-grid > [data-role="orientation-wrap"] { grid-area: 2 / 1 / 3 / -1; }
+}
+@container inspector (max-width: 315px) {
+  .sku-rules-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sku-rules-fields .field-priority { grid-column: 1 / -1; }
 }
 @container inspector (min-width: 520px) { .handling-marks { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @container inspector (max-width: 300px) { .handling-marks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

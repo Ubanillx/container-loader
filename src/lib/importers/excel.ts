@@ -9,6 +9,7 @@
  */
 import { createGoods, normalizeHandlingMarks } from "@/lib/goods";
 import type { Goods } from "@/lib/packing/types";
+import { isWedgeShape, parseCargoShape } from "@/lib/packing/wedge";
 
 export interface ImportGoodsOptions {
   /** 每货一行调用一次，返回新的自增 id（对应旧版 ++r） */
@@ -19,12 +20,55 @@ export interface ImportGoodsOptions {
 
 export const cargoColumnAliases = {
   name: ["名称", "Name", "品名"],
-  l: ["长", "Length", "L", "長"],
+  l: ["长", "Length", "L", "長", "长/次长", "L/L2", "長/欠き長"],
+  l2: ["次长", "缺口长", "L2", "Cutout Length", "欠き長"],
   w: ["宽", "Width", "W", "幅"],
-  h: ["高", "Height", "H"],
+  h: ["高", "Height", "H", "高1", "高度1", "H1", "高1/高2", "高/次高", "H/H2", "高/欠き高"],
+  h2: ["高2", "次高", "H2", "Low Height", "低い側の高さ", "缺口高", "Cutout Height", "欠き高"],
+  shape: ["箱型", "包装名称", "Shape", "箱の形状"],
+  allowWedgePair: ["允许反扣配对", "AllowWedgePair", "反転ペアを許可"],
   weight: ["单重", "Weight", "Wt", "単重"],
   qty: ["数量", "Qty", "Quantity"],
+  dimensions: ["尺寸", "外箱尺寸", "包装尺寸", "长宽高", "長幅高", "寸法", "梱包サイズ", "サイズ", "Dimensions", "Carton Size", "Size", "LWH",
+    "长/次长*高/次高*宽", "长/次长*宽*高/次高"],
 };
+
+const dimensionNumber = String.raw`[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)`;
+const dimensionToken = String.raw`${dimensionNumber}(?:\s*(?:mm|cm|m)\b)?`;
+const splitDimension = String.raw`${dimensionToken}\s*/\s*${dimensionToken}`;
+const lShapeDimensions = new RegExp(String.raw`(?<![\d.])(${splitDimension})\s*[x×*]\s*(?:(${splitDimension})\s*[x×*]\s*(${dimensionToken})|(${dimensionToken})\s*[x×*]\s*(${splitDimension}))(?!\d|[.,]\d|\s*/)`, "i");
+const triplet = new RegExp(String.raw`(?<![\d./])(${dimensionToken})\s*[x×*]\s*(${dimensionToken})\s*[x×*]\s*(${splitDimension}|${dimensionToken})(?!\d|[.,]\d|\s*/)`, "i");
+
+function dimensionMeasure(matched: string, defaultUnit: string) {
+  const factors: Record<string, number> = { mm: 1, cm: 10, m: 1000 };
+  const unit = matched.match(/(?:mm|cm|m)\b/gi)?.at(-1)?.toLowerCase() ?? defaultUnit;
+  return (text: string) => {
+    const suffix = /\s*(mm|cm|m)$/i.exec(text);
+    return Number((suffix ? text.slice(0, suffix.index) : text).replaceAll(",", "")) * factors[suffix?.[1].toLowerCase() ?? unit];
+  };
+}
+
+/** A slash marks both the length and height cutouts, in either supported column order. */
+export function parseLShapeDimensions(value: unknown, defaultUnit = "mm") {
+  const match = lShapeDimensions.exec(String(value ?? "").normalize("NFKC"));
+  if (!match) return null;
+  const measure = dimensionMeasure(match[0], defaultUnit);
+  const [l, l2] = match[1].split("/").map(measure);
+  const [h, h2] = (match[2] ?? match[5]).split("/").map(measure);
+  return { l, l2, h, h2, w: measure(match[3] ?? match[4]), index: match.index, end: match.index + match[0].length };
+}
+
+export function parseCargoDimensions(value: unknown, defaultUnit = "mm"): {
+  l: number; w: number; h: number; l2?: number; h2?: number; index: number; end: number;
+} | null {
+  const lShape = parseLShapeDimensions(value, defaultUnit);
+  if (lShape) return lShape;
+  const match = triplet.exec(String(value ?? "").normalize("NFKC"));
+  if (!match) return null;
+  const measure = dimensionMeasure(match[0], defaultUnit);
+  const [h, h2] = match[3].split("/").map(measure);
+  return { l: measure(match[1]), w: measure(match[2]), h, h2, index: match.index, end: match.index + match[0].length };
+}
 
 /** 旧版 xt()：parseFloat，NaN → 0 */
 function toNumber(value: unknown): number {
@@ -44,7 +88,7 @@ function toBool(value: unknown, fallback: boolean): boolean {
 /** 表头别名查找（旧版 _0x13c735，按顺序取第一个命中） */
 function findColumn(header: string[], ...aliases: string[]): number {
   for (const alias of aliases) {
-    const index = header.indexOf(alias);
+    const index = header.findIndex((label) => label.toLowerCase() === alias.toLowerCase());
     if (index >= 0) return index;
   }
   return -1;
@@ -61,7 +105,7 @@ function cell(row: unknown[], column: number): unknown {
 export async function importGoodsFromFile(file: File, options: ImportGoodsOptions): Promise<Goods[]> {
   const buffer = await file.arrayBuffer();
   const XLSX = await import("xlsx");
-  const workbook = XLSX.read(new Uint8Array(buffer), { type: "array" });
+  const workbook = XLSX.read(new Uint8Array(buffer), { type: "array", raw: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) return [];
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
@@ -71,8 +115,16 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
 
   const nameCol = findColumn(header, ...cargoColumnAliases.name);
   const lengthCol = findColumn(header, ...cargoColumnAliases.l);
+  const cutoutLengthCol = findColumn(header, ...cargoColumnAliases.l2);
   const widthCol = findColumn(header, ...cargoColumnAliases.w);
   const heightCol = findColumn(header, ...cargoColumnAliases.h);
+  const lowHeightCol = findColumn(header, ...cargoColumnAliases.h2);
+  const dimensionLabels = header.map((label) => label.normalize("NFKC").replace(/\s*(?:\((?:mm|cm|m)\)|[\s/_-](?:mm|cm|m))$/i, "")
+    .replace(/\s*\(l\s*[x×*]\s*w\s*[x×*]\s*h\)\s*$/i, ""));
+  const dimensionsCol = findColumn(dimensionLabels, ...cargoColumnAliases.dimensions);
+  const dimensionsUnit = /\b(mm|cm|m)\)?$/i.exec(header[dimensionsCol] ?? "")?.[1].toLowerCase();
+  const shapeCol = findColumn(header, ...cargoColumnAliases.shape);
+  const pairCol = findColumn(header, ...cargoColumnAliases.allowWedgePair);
   const weightCol = findColumn(header, ...cargoColumnAliases.weight);
   const qtyCol = findColumn(header, ...cargoColumnAliases.qty);
   const isPalletCol = findColumn(header, "是否托盘", "IsPallet", "Pallet", "パレット");
@@ -122,9 +174,25 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
 
     const rawName = cell(row, nameCol);
     g.name = rawName == null ? options.defaultName(id) : String(rawName);
-    g.l = toNumber(cell(row, lengthCol));
-    g.w = toNumber(cell(row, widthCol));
-    g.h = toNumber(cell(row, heightCol));
+    const combined = parseCargoDimensions(cell(row, dimensionsCol), dimensionsUnit);
+    const [length, cutoutLength] = String(cell(row, lengthCol) ?? "").normalize("NFKC").split("/");
+    const rawCutoutLength = cell(row, cutoutLengthCol);
+    const l2 = rawCutoutLength != null && String(rawCutoutLength).trim() ? Number(rawCutoutLength) : combined?.l2 ??
+      (cutoutLength === undefined ? undefined : Number(cutoutLength));
+    g.l = combined?.l ?? toNumber(length);
+    g.w = combined?.w ?? toNumber(cell(row, widthCol));
+    const [high, low] = String(cell(row, heightCol) ?? "").normalize("NFKC").split("/");
+    g.h = combined?.h ?? toNumber(high);
+    const rawLow = cell(row, lowHeightCol);
+    const h2Text = (rawLow == null || String(rawLow).trim() === "") ? combined?.h2 ?? low : rawLow;
+    const h2 = h2Text === undefined ? undefined : Number(h2Text);
+    const shape = parseCargoShape(cell(row, shapeCol)) ?? (l2 !== undefined ? "l_shaped" : h2 === undefined ? undefined : h2 === 0 ? "triangle" : "trapezoid");
+    if (isWedgeShape(shape)) {
+      g.shape = shape;
+      if (shape === "l_shaped" && l2 !== undefined) g.l2 = l2;
+      if (h2 !== undefined) g.h2 = h2;
+      if (cell(row, pairCol) !== undefined) g.allowWedgePair = toBool(cell(row, pairCol), true);
+    }
     g.weight = toNumber(cell(row, weightCol));
     g.qty = toNumber(cell(row, qtyCol));
 

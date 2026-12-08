@@ -18,6 +18,7 @@ import type { ManualBox } from "@/lib/packing/types";
 import { useAppStore } from "@/lib/store";
 import { CONTAINER_TYPES } from "@/lib/goods";
 import { gramsToKg } from "@/lib/format";
+import { canPairWedge, isWedgeGood, isWedgeItem, wedgeH2 } from "@/lib/packing/wedge";
 
 /** 手动摆放面板（原 Le/ve + 工具条事件，app.deobf.js:1355-1390,4192-4345） */
 export function ManualPanel() {
@@ -32,6 +33,7 @@ export function ManualPanel() {
     getManualValidationSnapshot,
     getManualValidationSnapshot
   );
+  const hasWedges = goods.some((good) => !good.isPallet && isWedgeGood(good));
 
   // 旧版切换到手动模式时：若已有行，500ms 后自动校验一次
   useEffect(() => {
@@ -127,13 +129,15 @@ export function ManualPanel() {
     for (const item of source.items) {
       const good = goods.find((g) => g.id === item.refId);
       if (good && !good.isPallet) {
+        const wedge = isWedgeItem(item);
         rows.push({
           key: ++nextKey,
           goodId: good.id,
-          x: String(Math.round(item.x)),
-          y: String(Math.round(item.y)),
-          z: String(Math.round(item.z)),
+          x: String(wedge ? item.x : Math.round(item.x)),
+          y: String(wedge ? item.y : Math.round(item.y)),
+          z: String(wedge ? item.z : Math.round(item.z)),
           orient: orientationFromItem(good, item),
+          ...(wedge ? { wedgeFlip: item.wedgeFlip, wedgeSlopeReversed: item.wedgeSlopeReversed, wedgeHeightReversed: item.wedgeHeightReversed } : {}),
         });
       } else {
         skipped += item.count || 1;
@@ -215,6 +219,7 @@ export function ManualPanel() {
               <th>{t("manual.colY")}</th>
               <th>{t("manual.colZ")}</th>
               <th>{t("manual.orientation")}</th>
+              {hasWedges && <th>{t(goods.some((g) => g.shape === "l_shaped") ? "manual.profileFace" : "manual.wedgeFace")}</th>}
               <th></th>
             </tr>
           </thead>
@@ -242,6 +247,8 @@ export function ManualPanel() {
                           patchRow(row.key, {
                             goodId,
                             orient: nextGood ? defaultOrientation(nextGood, lang) : row.orient,
+                            ...(row.wedgeFlip || row.wedgeSlopeReversed || row.wedgeHeightReversed ?
+                              { wedgeFlip: false, wedgeSlopeReversed: false, wedgeHeightReversed: false } : {}),
                           });
                           scheduleManualCompute();
                         }}
@@ -250,7 +257,7 @@ export function ManualPanel() {
                           .map((g) => {
                             const dims =
                               +g.l > 0 && +g.w > 0 && +g.h > 0
-                                ? ` ${g.l}×${g.w}×${g.h}`
+                                ? ` ${g.l}${g.shape === "l_shaped" ? `/${g.l2 ?? "?"}` : ""}×${g.w}×${g.h}${isWedgeGood(g) ? `/${wedgeH2(g)}` : ""}`
                                 : "";
                             return { value: String(g.id), label: `${g.name}${dims}` };
                           })}
@@ -262,7 +269,7 @@ export function ManualPanel() {
                           data-f={field}
                           type="number"
                           min={0}
-                          step={1}
+                          step={good && isWedgeGood(good) ? "any" : 1}
                           aria-label={field.toUpperCase()}
                           value={row[field]}
                           onChange={(e) => {
@@ -279,12 +286,18 @@ export function ManualPanel() {
                         variant="compact"
                         value={row.orient}
                         onValueChange={(orient) => {
-                          patchRow(row.key, { orient });
+                          patchRow(row.key, { orient, ...(good && isWedgeGood(good) ? { wedgeSlopeReversed: false, wedgeHeightReversed: false } : {}) });
                           scheduleManualCompute();
                         }}
                         options={options}
                       />
                     </td>
+                    {hasWedges && <td>{good && isWedgeGood(good) && <SelectField
+                      dataF="wedgeFlip" ariaLabel={t(good.shape === "l_shaped" ? "manual.lShapeFace" : "manual.wedgeFace")} variant="compact"
+                      value={row.wedgeFlip ? "flip" : "base"}
+                      onValueChange={(value) => { patchRow(row.key, { wedgeFlip: value === "flip" }); scheduleManualCompute(); }}
+                      options={[{ value: "base", label: t("goods.wedgeBase") },
+                        ...(canPairWedge(good) ? [{ value: "flip", label: t("goods.wedgeFlip") }] : [])]} />}</td>}
                     <td>
                       <Button
                         type="button"
@@ -307,7 +320,7 @@ export function ManualPanel() {
               })
             ) : (
               <tr>
-                <td colSpan={7} className="m-empty">
+                <td colSpan={hasWedges ? 8 : 7} className="m-empty">
                   {t("manual.empty")}
                 </td>
               </tr>

@@ -25,8 +25,8 @@ export function OrientationSelect({ good }: { good: Goods }) {
 
   if (good.doNotRoll) {
     return (
-      <label className="flex items-center gap-1" data-role="orientation-wrap" title={wrapTitle}>
-        {t("goods.orientation")}
+      <label className="sku-rule-field flex flex-col gap-0.5" data-role="orientation-wrap" title={wrapTitle}>
+        <span>{t("goods.orientation")}</span>
         <SelectField dataF="orientation" variant="compact" disabled value="auto" onValueChange={() => {}}
           options={[{ value: "auto", label: t("goods.orientationLocked") }]} />
       </label>
@@ -46,8 +46,8 @@ export function OrientationSelect({ good }: { good: Goods }) {
       : good.orientation;
 
   return (
-    <label className="flex items-center gap-1" data-role="orientation-wrap" title={wrapTitle}>
-      {t("goods.orientation")}
+    <label className="sku-rule-field flex flex-col gap-0.5" data-role="orientation-wrap" title={wrapTitle}>
+      <span>{t("goods.orientation")}</span>
       <SelectField
         dataF="orientation"
         value={selected}

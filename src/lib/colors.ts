@@ -18,9 +18,9 @@ export function colorForGood(id: number): string {
 }
 
 /** 按层排奇偶交替明度，保持柔和的结构深度。 */
-export function shadedColor(base: string, item: { z: number; H: number; x: number; L: number }): string {
+export function shadedColor(base: string, item: { z: number; H: number; x: number; L: number; wedgeFlip?: boolean }): string {
   const parity = (Math.round(item.z / Math.max(1, item.H)) + Math.round(item.x / Math.max(1, item.L))) & 1;
-  return base.replace(/\d+%\)$/, parity ? "57%)" : "50%)");
+  return base.replace(/\d+%\)$/, item.wedgeFlip ? "64%)" : parity ? "57%)" : "50%)");
 }
 
 /** 测试/调试用：清空色表 */

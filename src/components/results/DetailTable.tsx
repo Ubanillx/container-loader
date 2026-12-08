@@ -6,6 +6,7 @@ import { colorForGood } from "@/lib/colors";
 import { kgToGrams } from "@/lib/format";
 import { useT } from "@/lib/i18n/useT";
 import type { ContainerResult, PackedItem } from "@/lib/packing/types";
+import { itemVolume, wedgeDimsText } from "@/lib/packing/wedge";
 import { useAppStore } from "@/lib/store";
 import { displayKg } from "./resultMetrics";
 
@@ -17,14 +18,15 @@ export function countDetailRows(container: ContainerResult | undefined, grouped:
 interface DetailItem { item: PackedItem; index: number; containerIdx: number }
 
 function detailRows(items: DetailItem[], groupBySku: boolean, selection: { containerIdx: number; itemIdx: number } | null) {
-  const groups = new Map<string, { item: PackedItem; index: number; containerIdx: number; count: number; positions: number; pallets: number; weight: number }>();
+  const groups = new Map<string, { item: PackedItem; index: number; containerIdx: number; count: number; positions: number; pallets: number; weight: number; volume: number }>();
   items.forEach(({ item, index, containerIdx }) => {
     const key = groupBySku ? `${containerIdx}:${item.refId}` : `${containerIdx}:${index}`;
-    const group = groups.get(key) ?? { item, index, containerIdx, count: 0, positions: 0, pallets: 0, weight: 0 };
+    const group = groups.get(key) ?? { item, index, containerIdx, count: 0, positions: 0, pallets: 0, weight: 0, volume: 0 };
     group.count += item.count;
     group.positions += 1;
     group.pallets += Number(item.isPallet);
     group.weight += item.weight;
+    group.volume += itemVolume(item);
     if (selection?.containerIdx === containerIdx && index === selection.itemIdx) {
       group.item = item;
       group.index = index;
@@ -86,16 +88,18 @@ export function DetailTable({ container, containers, overview = false, activeCon
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ item, index, containerIdx, count, positions, pallets, weight }) => {
+          {rows.map(({ item, index, containerIdx, count, positions, pallets, weight, volume }) => {
             const good = goodsById.get(item.refId);
             const name = grouped ? good?.name ?? item.name : item.name;
-            const dims = (good && grouped ? [good.l, good.w, good.h] : [item.L, item.W, item.H]).map(groupFormat).join(" × ");
+            const shape = item.shape ?? item.wedgePallet?.shape;
+            const dims = shape ? wedgeDimsText(item) : (good && grouped ? [good.l, good.w, good.h] : [item.L, item.W, item.H]).map(groupFormat).join(" × ");
             const coordinates = `(${[item.x, item.y, item.z].map(groupFormat).join(", ")})`;
             const missingWeight = good ? !(good.weight > 0) : !(weight > 0) || pallets > 0;
             const weightChanged = good && weight !== count * kgToGrams(good.weight) + pallets * kgToGrams(good.palletWeight || 0);
             const validationClass = missingWeight || weightChanged ? "validation-pending" : "validation-ok";
             const weightLabel = missingWeight ? t("results.weightMissingRow") : weightChanged ? t("results.weightRecalculate") : t("results.weightVerified", { kg: displayKg(weight) });
-            const form = pallets ? t("results.palletCount", { n: pallets.toLocaleString() }) : t("results.looseCargo");
+            const loadForm = pallets ? t("results.palletCount", { n: pallets.toLocaleString() }) : t("results.looseCargo");
+            const form = shape ? `${t(`goods.shape.${shape}`)}${pallets ? ` · ${loadForm}` : item.wedgeFlip && !grouped ? ` · ${t("goods.wedgeFlip")}` : ""}` : loadForm;
             const selected = selection?.containerIdx === containerIdx && selection.itemIdx === index;
             const active = selectedGoodId === item.refId;
             const locate = () => { onSelectGood(item.refId); onLocate(index, containerIdx); };
@@ -113,6 +117,7 @@ export function DetailTable({ container, containers, overview = false, activeCon
                 </button></td>}
                 <td className="detail-spec" title={`${positions > 1 ? t("results.representativePosition") + " " : ""}${coordinates}`}>
                   <span>{dims}<span className="mobile-dimension-unit"> mm <span className={`load-tag${pallets ? " load-tag-pallet" : ""}`}>{form}</span></span></span>
+                  {shape && <span className="wedge-hint block">{(volume / 1e9).toLocaleString(lang, { maximumFractionDigits: 6 })} m³</span>}
                 </td>
                 {showCoords && <td className="detail-position"><span className="detail-coords" title={coordinates}>{coordinates}{item.sideTop ? t("results.sideTop") : ""}</span></td>}
                 <td className="detail-quantity">{t("goods.boxCount", { n: count.toLocaleString() })}</td>

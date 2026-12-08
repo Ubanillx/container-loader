@@ -15,7 +15,7 @@ import { Box } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
-import { num } from "@/lib/format";
+import { kgToGrams, num } from "@/lib/format";
 import { theoryCapacity } from "@/lib/packing/theory";
 import type { TheoryCapacityResult } from "@/lib/packing/types";
 import {
@@ -69,9 +69,11 @@ export function useTheoryCapacityState() {
       w: num(c.cw),
       h: num(c.ch),
       topGap: c.topGap,
+      strictStackLayers: c.strictStackLayers,
       doorW: num(c.cdw),
       doorH: num(c.cdh),
       uniformOrientation: c.uniformOrientation,
+      maxLoad: kgToGrams(c.cm),
     };
     const gap = num(c.cgap);
 

@@ -12,6 +12,7 @@ import { summarizeSnapshot } from "@/lib/workspaceSummary";
 import type { WorkspaceSnapshot } from "@/lib/persistence";
 import type { ContainerFormState, FleetConfig } from "@/lib/store";
 import type { Goods, Lang, PackingResult } from "@/lib/packing/types";
+import { isWedgeGood, validWedgeHeight } from "@/lib/packing/wedge";
 import { MAX_DOCUMENT_CHARS, MAX_SPREADSHEET_BASE64, parseCargoDocument, type CargoDocumentInput } from "./documentParser";
 import type { WorkbenchCommand } from "./events";
 import { emptyWorkspace } from "./snapshot";
@@ -25,6 +26,7 @@ const dim = number(1, 1_000_000);
 const weight = number(0, 1_000_000);
 const goodFields = {
   name: str(160), l: dim, w: dim, h: dim, weight, qty: { anyOf: [integer(0), choice("")], description: "件数，0 或空字符串表示自动装满" },
+  shape: choice("box", "triangle", "trapezoid", "l_shaped"), l2: number(0, 1_000_000), h2: number(0, 1_000_000), allowWedgePair: boolean,
   thisWayUp: boolean, doNotStack: boolean, doNotRoll: boolean, allowRotate: boolean, noSideLay: boolean, noStand: boolean, sideTopOnly: boolean,
   isPallet: boolean, palletL: dim, palletW: dim, palletH: dim, palletWeight: weight, palletMaxLoad: weight,
   palletPerLayer: integer(0), palletLayers: integer(0), perPalletManual: integer(0), palletFace: choice("", "long", "short"),
@@ -44,7 +46,7 @@ const tool = (name: string, description: string, inputSchema: ReturnType<typeof 
 
 export const mcpTools = [
   tool("get_workspace_state", "读取当前工作台和最近装柜结果摘要。货物和柜源尺寸均为 mm，重量为 kg，装载率为 0–1。", object({ clientId }), true),
-  tool("set_goods", "替换或追加货物。所有尺寸以 mm 输入，重量以 kg，maxStack 是堆码层数上限（0 为不限）。", object({ clientId, mode: choice("replace", "append"), goods: array(object(goodFields, ["name", "l", "w", "h", "weight", "qty"]), 0, 200) }, ["mode", "goods"]), false, true),
+  tool("set_goods", "替换或追加货物。尺寸用 mm，重量用 kg。36 三角箱用 triangle，37 梯形箱用 trapezoid，h 和 h2 分别为高端与矮端。38 L型箱用 l_shaped，l2 和 h2 分别为右上角缺口长与缺口高。maxStack 为堆码层数上限（0 为不限）。", object({ clientId, mode: choice("replace", "append"), goods: array(object(goodFields, ["name", "l", "w", "h", "weight", "qty"]), 0, 200) }, ["mode", "goods"]), false, true),
   tool("update_good", "按 id 或唯一名称更新一个货物，patch 字段与 set_goods 一致。", {
     ...object({ clientId, ...selectorFields, patch: object(goodFields) }, ["patch"]), oneOf: [{ required: ["id"], type: "object" }, { required: ["name"], type: "object" }],
   }, false, true),
@@ -119,6 +121,15 @@ function patchGood(good: Goods, patch: GoodPatch): Goods {
   const { maxStack, ...fields } = patch;
   if (maxStack !== undefined && fields.maxLayers !== undefined) throw new Error("maxStack 与 maxLayers 只能选一个");
   const changed = { ...good, ...fields };
+  if (changed.shape !== "l_shaped") delete changed.l2;
+  if ((good.shape === "l_shaped") !== (changed.shape === "l_shaped") && fields.h2 === undefined) delete changed.h2;
+  if (!isWedgeGood(changed)) {
+    delete changed.shape;
+    delete changed.h2;
+    delete changed.allowWedgePair;
+  } else if (!validWedgeHeight(changed)) {
+    throw new Error(`货物「${changed.name}」的${changed.shape === "l_shaped" ? "缺口长或缺口高" : "矮端高度"}无效`);
+  }
   if (fields.name !== undefined) changed.name = fields.name.trim();
   for (const mark of HANDLING_MARK_FIELDS) if (fields[mark] !== undefined) toggleHandlingMark(changed, mark, fields[mark]);
   if (maxStack !== undefined) changed.maxLayers = maxStack;
@@ -177,7 +188,7 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
     case "import_cargo_document": {
       const { goods, ...stats } = parseCargoDocument(cargoInput);
       if (!stats.parsedCount) return { ...stats, applied: false, needsExtraction: true,
-        hint: "未能直接从格式中提取标准长宽高，请从单据中提取 name/l/w/h/weight/qty 后调用 set_goods 写入" };
+        hint: "未能直接从格式中提取尺寸，请提取 name/l/w/h/weight/qty。三角箱和梯形箱另填 shape 与 h2，L型箱另填 shape、l2、h2，再调用 set_goods 写入。" };
       if (args.dryRun === true) return { ...stats, goods, applied: false, needsExtraction: false };
       return { ...stats, ...setGoods(goods, args.mode === "append" ? "append" : "replace"), applied: true, needsExtraction: false };
     }

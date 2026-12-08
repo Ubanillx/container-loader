@@ -1,7 +1,7 @@
 /**
  * 货物导入模板下载（对应旧版 app.deobf.js:3832-3841 的 btnTpl）。
  *
- * 24 列三语表头 + 示例行 + sheet 名 + 文件名逐字对照旧版。
+ * 三语表头与方箱、梯形箱示例。
  * 仅 xlsx 模板；导入侧另见 ./excel.ts（CSV 仅导入）。
  */
 import type { Lang } from "@/lib/packing/types";
@@ -42,6 +42,9 @@ const TEMPLATE_TEXT: Record<Lang, TemplateText> = {
       "最大上层承重",
       "堆码限制层数",
       "顶层可侧放",
+      "箱型",
+      "高2",
+      "允许反扣配对",
     ],
     sample: ["样品A", 400, 300, 300, 20, 50, "是", 1200, 1000, "", "", "", 1000, 0, 150, "是", "是", "否", "否", 1, "", 0, 0, "否"],
     sheetName: "模板",
@@ -73,6 +76,9 @@ const TEMPLATE_TEXT: Record<Lang, TemplateText> = {
       "MaxTopLoad",
       "MaxStackLayers",
       "SideLayTopOnly",
+      "Shape",
+      "H2",
+      "AllowWedgePair",
     ],
     sample: [
       "Sample A",
@@ -129,6 +135,9 @@ const TEMPLATE_TEXT: Record<Lang, TemplateText> = {
       "天面耐荷重",
       "段積み上限",
       "最上段のみ横積み可",
+      "箱の形状",
+      "低い側の高さ",
+      "反転ペアを許可",
     ],
     sample: [
       "サンプルA",
@@ -166,7 +175,24 @@ export async function downloadTemplate(lang: Lang): Promise<void> {
   const text = TEMPLATE_TEXT[lang] ?? TEMPLATE_TEXT["zh-CN"];
   const XLSX = await import("xlsx");
   const workbook = XLSX.utils.book_new();
-  const sheet = XLSX.utils.aoa_to_sheet([text.headers, text.sample]);
+  const wedge = [...text.sample];
+  wedge[0] = `${text.sample[0]} · 37`;
+  wedge[3] = 400;
+  wedge[6] = "No";
+  wedge[19] = 2;
+  wedge.push("37 Trapezoid Carton", 100, "Yes");
+  const lShape = [...wedge];
+  const shapeIndex = text.headers.length - 3;
+  lShape[0] = `${text.sample[0]} · 38`;
+  lShape[1] = 1000;
+  lShape[2] = 800;
+  lShape[3] = 1000;
+  lShape[5] = 2;
+  lShape[shapeIndex] = "38 L-shaped Carton";
+  lShape[shapeIndex + 1] = 500;
+  lShape.push(500);
+  const cutoutLength = { "zh-CN": "次长", en: "Cutout Length", ja: "欠き長" }[lang];
+  const sheet = XLSX.utils.aoa_to_sheet([[...text.headers, cutoutLength], text.sample, wedge, lShape]);
   XLSX.utils.book_append_sheet(workbook, sheet, text.sheetName);
   XLSX.writeFile(workbook, text.fileName);
 }

@@ -7,6 +7,9 @@ import type { DictEntry } from "../dictionary";
  * 逐行校验错误（app.deobf.js:1476-1656）旧版中文-only，不在此收录。
  */
 export const dict: Record<string, DictEntry> = {
+  "manual.wedgeFace": { "zh-CN": "斜面摆放", en: "Slope position", ja: "傾斜面の向き" },
+  "manual.lShapeFace": { "zh-CN": "缺口朝向", en: "Cutout position", ja: "欠きの向き" },
+  "manual.profileFace": { "zh-CN": "正放 / 反扣", en: "Standard / Flipped", ja: "標準 / 反転" },
   "manual.title": { "zh-CN": "手动摆放", en: "Manual Placement", ja: "手動配置" },
   "manual.hint": { "zh-CN": "逐箱指定位置", en: "Place each box", ja: "箱単位で指定" },
   "manual.coordHint": {

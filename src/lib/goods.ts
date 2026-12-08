@@ -1,6 +1,8 @@
-import type { ContainerPreset, Goods, Unit } from "./packing/types";
+import type { ContainerPreset, Goods, Lang, Unit } from "./packing/types";
 import { dimInputToMm } from "./format";
 import { applyHandlingMarks } from "./packing/orientation";
+import { validWedgeHeight } from "./packing/wedge";
+import { translate } from "./i18n/translate";
 
 export const CONTAINER_TYPES: Record<string, ContainerPreset> = {
   "20GP": { l: 5940, w: 2340, h: 2390, doorW: 2340, doorH: 2280, maxLoad: 28300 },
@@ -10,7 +12,7 @@ export const CONTAINER_TYPES: Record<string, ContainerPreset> = {
 };
 
 /** 尺寸类字段（录入时按单位换算并取整，对应原版 b 集合） */
-export const DIM_FIELDS = new Set(["l", "w", "h", "palletL", "palletW", "palletH"]);
+export const DIM_FIELDS = new Set(["l", "w", "h", "l2", "h2", "palletL", "palletW", "palletH"]);
 
 /** 创建默认货物（对应原版 k()） */
 export function createGoods(id: number): Goods {
@@ -99,7 +101,10 @@ export const HANDLING_MARK_FIELDS = [
 
 /** 数字字段写入（对应原版 number 分支：尺寸按单位取整，其余保留原值；perPallet 等联动） */
 export function applyNumberField(g: Goods, field: string, raw: number, unit: Unit): void {
-  const value = DIM_FIELDS.has(field) && Number.isFinite(raw) ? dimInputToMm(raw, unit) : Number.isFinite(raw) ? raw : 0;
+  if (field === "l2" && g.shape !== "l_shaped") return;
+  const finite = Number.isFinite(raw) ? raw : 0;
+  const exact = field === "h2" || field === "l2" || (g.shape === "l_shaped" && ["l", "w", "h"].includes(field));
+  const value = exact ? finite * (unit === "cm" ? 10 : 1) : DIM_FIELDS.has(field) ? dimInputToMm(finite, unit) : finite;
   (g as unknown as Record<string, unknown>)[field] = value;
   if (field === "perPallet") {
     g.perPalletManual = Math.max(0, Math.floor(raw));
@@ -113,11 +118,12 @@ export function isValidGoodSize(g: Pick<Goods, "l" | "w" | "h">): boolean {
 }
 
 /** 计算前货物校验（对应原版 Z()，错误文案与旧版逐字一致） */
-export function validateGoodsListForCompute(goods: Goods[]): void {
+export function validateGoodsListForCompute(goods: Goods[], lang: Lang = "zh-CN"): void {
   if (!Array.isArray(goods) || goods.length > 200) {
     throw new Error("每次最多计算 200 种货物，请分批计算");
   }
   for (const g of goods) {
+    if (!validWedgeHeight(g)) throw new Error(translate(lang, g.shape === "l_shaped" ? "goods.lShapeInvalid" : "goods.wedgeHeightInvalid", { name: g.name }));
     if (!(g.l > 0 && g.w > 0 && g.h > 0)) {
       throw new Error(`货物「${g.name}」的长、宽、高必须大于 0`);
     }

@@ -1,6 +1,7 @@
 import { orientations } from "./orientation";
 import { usableHeight } from "./units";
 import type { FleetOption, Goods, Lang, PackedItem, UnplacedReasonCode } from "./types";
+import { isWedgeItem } from "./wedge";
 
 export interface UnplacedDiagnosis {
   reasonCode: UnplacedReasonCode;
@@ -73,7 +74,7 @@ export function diagnoseFleetUnplaced(input: {
   }
 
   const unitWeight = Number(item.weight) || 0;
-  const orientList = orientations(item);
+  const orientList = (isWedgeItem(item) && item.allowedOrientations) || orientations(item);
   const gapSpan = Math.max(0, Number(gap) || 0) * 2;
 
   const evals = activeOptions.map(({ option, idx }) => {

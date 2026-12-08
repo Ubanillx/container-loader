@@ -17,6 +17,7 @@ import { PACKING_EPS } from "./constants";
 import type { Goods, Lang } from "./types";
 import { sideTopDims } from "./validate";
 import { fitCount, toMm, usableHeight } from "./units";
+import { isWedgeGood } from "./wedge";
 
 export type Dims = [number, number, number];
 
@@ -256,10 +257,11 @@ export function buildOrientationOptions(good: Goods, lang: Lang = "zh-CN"): Orie
   const dim: Dims = [Number(good.l) || 0, Number(good.w) || 0, Number(good.h) || 0];
   if (!(dim[0] > 0) || !(dim[1] > 0) || !(dim[2] > 0)) return [];
   const normalized = applyHandlingMarks({ ...good });
+  const wedge = isWedgeGood(good);
   const allowed = orientations({
-    L: dim[0],
-    W: dim[1],
-    H: dim[2],
+    L: wedge ? 1 : dim[0],
+    W: wedge ? 2 : dim[1],
+    H: wedge ? 3 : dim[2],
     allowRotate: !!normalized.allowRotate,
     allowSide: !!normalized.allowSide,
     allowSideW: !!normalized.allowSideW,
@@ -301,11 +303,12 @@ export function buildOrientationOptions(good: Goods, lang: Lang = "zh-CN"): Orie
       dim[(code[2] === "L" ? 0 : code[2] === "W" ? 1 : 2) as 0 | 1 | 2],
     ];
     const key = dims.join("|");
-    if (seen.has(key)) continue;
+    if (!wedge && seen.has(key)) continue;
     seen.add(key);
     if (
       !allowed.some(
         (o) =>
+          wedge ? o.map((n) => "LWH"[n - 1]).join("") === code :
           Math.abs(o[0] - dims[0]) <= PACKING_EPS &&
           Math.abs(o[1] - dims[1]) <= PACKING_EPS &&
           Math.abs(o[2] - dims[2]) <= PACKING_EPS

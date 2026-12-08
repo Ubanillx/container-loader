@@ -1,8 +1,9 @@
 import "server-only";
 
 import * as XLSX from "xlsx";
-import { cargoColumnAliases } from "@/lib/importers/excel";
+import { cargoColumnAliases, parseCargoDimensions } from "@/lib/importers/excel";
 import type { Goods } from "@/lib/packing/types";
+import { isWedgeShape, parseCargoShape, validWedgeHeight } from "@/lib/packing/wedge";
 import { isRecord } from "@/lib/server/workbenchRequest";
 
 export const MAX_DOCUMENT_CHARS = 200_000;
@@ -12,7 +13,7 @@ const MAX_GOODS = 200;
 
 export type DimensionUnit = "mm" | "cm" | "m";
 type WeightUnit = "kg" | "g";
-type CargoDraft = Pick<Goods, "name" | "l" | "w" | "h" | "weight"> & { qty: number };
+type CargoDraft = Pick<Goods, "name" | "l" | "w" | "h" | "weight" | "shape" | "l2" | "h2" | "allowWedgePair"> & { qty: number };
 
 export interface CargoDocumentInput {
   content?: string;
@@ -25,7 +26,7 @@ export interface CargoDocumentInput {
 const dimensionFactors = { mm: 1, cm: 10, m: 1000 };
 const numeric = String.raw`[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)`;
 const dimension = String.raw`(${numeric})(?:\s*(mm|cm|m)(?![a-z]))?`;
-const triplet = new RegExp(String.raw`(?<![\d.])${dimension}\s*[x×*]\s*${dimension}\s*[x×*]\s*${dimension}(?!\d|[.,]\d)`, "i");
+const heightCell = new RegExp(String.raw`^${dimension}(?:\s*/\s*${dimension})?$`, "i");
 const dimensionCell = new RegExp(`^${dimension}$`, "i");
 const weightCell = new RegExp(String.raw`^(${numeric})\s*(kg|g)?$`, "i");
 const lineWeight = new RegExp(String.raw`(?<![\d.])(${numeric})\s*(kg|g)\b`, "i");
@@ -37,11 +38,15 @@ const summaryRow = /^(?:grand\s+total|sub\s*total|total)(?:$|\s|[:：])|^(?:合�
 const aliases = {
   name: [...cargoColumnAliases.name, "Product", "Product Name", "Item", "Item Name", "Description", "SKU", "产品", "产品名称", "货物名称", "商品名"],
   l: [...cargoColumnAliases.l, "长度", "長さ", "奥行", "奥行き"],
+  l2: cargoColumnAliases.l2,
   w: [...cargoColumnAliases.w, "宽度", "横幅"],
   h: [...cargoColumnAliases.h, "高度", "高さ"],
+  h2: cargoColumnAliases.h2,
+  shape: cargoColumnAliases.shape,
+  allowWedgePair: cargoColumnAliases.allowWedgePair,
   weight: [...cargoColumnAliases.weight, "Unit Weight", "Net Weight", "N.W.", "重量", "単品重量"],
   qty: [...cargoColumnAliases.qty, "件数", "箱数", "個数", "入り数", "Pcs", "Count"],
-  dimensions: ["尺寸", "外箱尺寸", "包装尺寸", "长宽高", "長幅高", "寸法", "梱包サイズ", "サイズ", "Dimensions", "Carton Size", "Size", "LWH"],
+  dimensions: cargoColumnAliases.dimensions,
 };
 
 function text(value: unknown): string {
@@ -65,10 +70,11 @@ function identifyColumn(value: unknown) {
 function tableHeader(row: unknown[]) {
   const columns = row.map(identifyColumn);
   const get = (field: keyof typeof aliases) => {
-    const index = columns.findIndex((column) => column.field === field);
+    const index = columns.findIndex((column) => column?.field === field);
     return { index, unit: columns[index]?.unit };
   };
-  const header = { name: get("name"), l: get("l"), w: get("w"), h: get("h"), dimensions: get("dimensions"), weight: get("weight"), qty: get("qty") };
+  const header = { name: get("name"), l: get("l"), l2: get("l2"), w: get("w"), h: get("h"), h2: get("h2"), shape: get("shape"),
+    allowWedgePair: get("allowWedgePair"), dimensions: get("dimensions"), weight: get("weight"), qty: get("qty") };
   return header.dimensions.index >= 0 || [header.l, header.w, header.h].every(({ index }) => index >= 0) ? header : null;
 }
 
@@ -85,9 +91,19 @@ function measure(value: unknown, unit: DimensionUnit): number {
   return match ? number(match[1]) * dimensionFactors[dimensionUnit(match[2]?.toLowerCase(), unit)] : NaN;
 }
 
-function sizes(match: RegExpExecArray, defaultUnit: DimensionUnit): [number, number, number] {
-  const unit = dimensionUnit((match[6] ?? match[4] ?? match[2])?.toLowerCase(), defaultUnit);
-  return [measure(match[1] + (match[2] ?? ""), unit), measure(match[3] + (match[4] ?? ""), unit), measure(match[5] + (match[6] ?? ""), unit)];
+function splitSpan(value: unknown, defaultUnit: DimensionUnit): [number, number?] {
+  const match = heightCell.exec(text(value));
+  if (!match) return [NaN];
+  const unit = dimensionUnit((match[4] ?? match[2])?.toLowerCase(), defaultUnit);
+  return [measure(match[1] + (match[2] ?? ""), unit), match[3] === undefined ? undefined : measure(match[3] + (match[4] ?? ""), unit)];
+}
+
+function shapeFields(shapeText: unknown, h2?: number, pair?: unknown, l2?: number): Pick<CargoDraft, "shape" | "l2" | "h2" | "allowWedgePair"> {
+  const shape = parseCargoShape(shapeText) ?? (l2 !== undefined ? "l_shaped" : h2 === undefined ? undefined : h2 === 0 ? "triangle" : "trapezoid");
+  if (!isWedgeShape(shape)) return {};
+  const pairText = String(pair ?? "").trim().toLowerCase();
+  return { shape, ...(h2 === undefined ? {} : { h2 }), ...(shape === "l_shaped" && l2 !== undefined ? { l2 } : {}),
+    ...(pairText ? { allowWedgePair: !/^(?:false|0|no|n|否|無|いいえ)$/.test(pairText) } : {}) };
 }
 
 function weight(value: unknown, fallback: WeightUnit = "kg"): number {
@@ -102,31 +118,44 @@ function quantity(value: unknown): number {
 
 function fromTable(row: unknown[], header: NonNullable<ReturnType<typeof tableHeader>>, defaultUnit: DimensionUnit): CargoDraft {
   const get = (field: keyof typeof header) => row[header[field].index];
-  const combined = triplet.exec(text(get("dimensions")));
-  const [l, w, h] = combined ? sizes(combined, dimensionUnit(header.dimensions.unit, defaultUnit)) :
-    (["l", "w", "h"] as const).map((field) => measure(get(field), dimensionUnit(header[field].unit, defaultUnit)));
-  return { name: text(get("name")), l, w, h, weight: weight(get("weight"), header.weight.unit === "g" ? "g" : "kg"), qty: quantity(get("qty")) };
+  const unit = dimensionUnit(header.dimensions.unit ?? header.h.unit, defaultUnit);
+  const combined = parseCargoDimensions(get("dimensions"), unit);
+  const [length, splitL2] = splitSpan(get("l"), dimensionUnit(header.l.unit, defaultUnit));
+  const [l, w, h, splitH2] = combined ? [combined.l, combined.w, combined.h, combined.h2] : [
+    length, measure(get("w"), dimensionUnit(header.w.unit, defaultUnit)), ...splitSpan(get("h"), unit)];
+  const l2 = text(get("l2")) ? measure(get("l2"), dimensionUnit(header.l2.unit, unit)) : combined?.l2 ?? splitL2;
+  const h2 = text(get("h2")) ? measure(get("h2"), dimensionUnit(header.h2.unit, unit)) : splitH2;
+  return { name: text(get("name")), l, w, h, ...shapeFields(get("shape"), h2, get("allowWedgePair"), l2),
+    weight: weight(get("weight"), header.weight.unit === "g" ? "g" : "kg"), qty: quantity(get("qty")) };
 }
 
 function fromLine(line: string, defaultUnit: DimensionUnit): CargoDraft | null {
   if (summaryRow.test(line)) return null;
-  const match = triplet.exec(line);
-  if (!match) return null;
-  const before = line.slice(0, match.index);
-  const after = line.slice(match.index + match[0].length);
+  const dimensions = parseCargoDimensions(line, defaultUnit);
+  if (!dimensions) return null;
+  const before = line.slice(0, dimensions.index);
+  const after = line.slice(dimensions.end);
   const metadata = `${before} ${after}`;
   const mass = lineWeight.exec(metadata);
   const qty = lineQty.exec(metadata);
   const name = before.replace(lineWeight, "").replace(lineQty, "")
     .replace(/^(?:[-•]\s+|\d+[.)、]\s*)/, "").replace(/[\s|:;,\-]+$/, "").trim();
-  const [l, w, h] = sizes(match, defaultUnit);
-  return { name, l, w, h, weight: mass ? weight(mass[0]) : 0, qty: qty ? number(qty[1] ?? qty[2] ?? qty[3]) : 0 };
+  const { l, w, h, h2, l2 } = dimensions;
+  const explicit = /(?:箱型|包装名称|\bshape)\s*[:：=]\s*(36|37|38|l[\s_-]*shaped|\S+)/i.exec(metadata)?.[1];
+  const named = /三角箱|三角形|梯形箱|台形箱|l\s*[型形字]箱|l[\s_-]*shaped|(?:triangle|trapezoid)\s+carton/i.exec(metadata)?.[0];
+  const code = /^\s*(36|37|38)(?:\s|$)/.exec(metadata)?.[1];
+  const shape = explicit ?? named ?? code ?? (h2 === undefined ? undefined : metadata);
+  return { name, l, w, h, ...shapeFields(shape, h2, undefined, l2), weight: mass ? weight(mass[0]) : 0, qty: qty ? number(qty[1] ?? qty[2] ?? qty[3]) : 0 };
 }
 
 function fromJson(row: unknown, defaultUnit: DimensionUnit): CargoDraft | null {
   if (!isRecord(row)) return null;
   const unit = dimensionUnit(text(row.unit).toLowerCase(), defaultUnit);
-  return { name: text(row.name), l: measure(row.l, unit), w: measure(row.w, unit), h: measure(row.h, unit), weight: weight(row.weight), qty: quantity(row.qty) };
+  const [h, splitH2] = splitSpan(row.h, unit);
+  const [l, splitL2] = splitSpan(row.l, unit);
+  return { name: text(row.name), l, w: measure(row.w, unit), h,
+    ...shapeFields(row.shape, text(row.h2) ? measure(row.h2, unit) : splitH2, row.allowWedgePair,
+      text(row.l2) ? measure(row.l2, unit) : splitL2), weight: weight(row.weight), qty: quantity(row.qty) };
 }
 
 function* parseRows(rows: unknown[][], defaultUnit: DimensionUnit) {
@@ -202,7 +231,7 @@ export function parseCargoDocument({ content, spreadsheetBase64, workbook, filen
     ? parseRows(spreadsheetRows(spreadsheetBase64, filename), defaultUnit) : parseContent(content ?? "", defaultUnit);
   for (const row of rows) {
     if (!row || summaryRow.test(row.name) || ![row.l, row.w, row.h].every((size) => Number.isFinite(size) && size > 0) ||
-      !Number.isFinite(row.weight) || row.weight < 0 || !Number.isSafeInteger(row.qty) || row.qty < 0) {
+      !validWedgeHeight(row) || !Number.isFinite(row.weight) || row.weight < 0 || !Number.isSafeInteger(row.qty) || row.qty < 0) {
       skippedCount++;
     } else if (goods.length === MAX_GOODS) {
       truncatedCount++;

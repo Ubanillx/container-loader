@@ -3,10 +3,12 @@ import { DEFAULT_FLEET_TIME_BUDGET_MS } from "./constants";
 import { manualOrientationLock, orientations, resolveOrientationLock } from "./orientation";
 import type { createPackingProgress } from "./progress";
 import { diagnoseFleetUnplaced } from "./unplacedReason";
-import { toCount, toGrams, toMm, usableHeight } from "./units";
+import { toCount, toGrams, usableHeight } from "./units";
 import { getPackingDeadline, setPackingDeadline } from "./validate";
 import type { buildItems, calculateAutoQuantity, pack } from "./engine";
 import type { ContainerResult, FleetOption, Goods, PackedItem, PackOrder, PackingJob, PackingProgress, PackingResult, UnplacedItem } from "./types";
+import { goodVolume, isWedgeGood, itemVolume } from "./wedge";
+import { unpackUnplacedWedge, wedgeUnit } from "./wedgePacking";
 
 const TRIAL_BUDGET_MS = 2500;
 const COST_EPS = 1e-9;
@@ -28,7 +30,7 @@ interface State {
 type Trial = (optionIndex: number, goods: Goods[], fillAuto?: boolean, recovery?: boolean, searchDeadline?: number) => ContainerResult | undefined;
 
 const optionCost = (option: FleetOption) => option.cost ?? 1;
-const unitVolume = (good: Goods) => toMm(good.l) * toMm(good.w) * toMm(good.h);
+const unitVolume = goodVolume;
 const unitWeight = (good: Goods) => toGrams(good.weight);
 const capacityVolume = ({ spec }: FleetOption) => spec.l * spec.w * usableHeight(spec);
 const cargoCount = (goods: Goods[]) => goods.reduce((sum, good) => sum + toCount(good.qty), 0);
@@ -50,14 +52,14 @@ type Stock = { count: number; weight: number; volume: number; cost: number };
 function canGoodFitOption(good: Goods, option: FleetOption, gap: number, buildItemsFn: typeof buildItems): boolean {
   const spec = option.spec;
   const candidate = { ...good, qty: 1 };
-  if (!candidate.isPallet) {
+  if (!candidate.isPallet && !isWedgeGood(candidate)) {
     try {
       candidate.lockedOrientation = resolveOrientationLock(candidate, spec, gap);
     } catch {
       return false;
     }
   }
-  const units = buildItemsFn([candidate], spec);
+  const units = buildItemsFn([candidate], { ...spec, gap });
   if (!units.length) return false;
   const unit = units[0];
   if ((Number(unit.weight) || 0) > spec.maxLoad + 0.01) return false;
@@ -67,7 +69,7 @@ function canGoodFitOption(good: Goods, option: FleetOption, gap: number, buildIt
   const usableH = Math.max(0, usableHeight(spec));
   const doorW = spec.doorW || spec.w;
   const doorH = spec.doorH || spec.h;
-  return orientations(unit).some(
+  return (wedgeUnit(unit)?.orientations.map((o) => o.dims) ?? orientations(unit)).some(
     ([l, w, h]) => l <= usableL + 0.01 && w <= usableW + 0.01 && h <= usableH + 0.01 && w <= doorW + 0.01 && h <= doorH + 0.01
   );
 }
@@ -250,7 +252,6 @@ function partitionCargo(
   const bins = combination.map((index) => ({ option: options[index], weight: 0, volume: 0, quantities: new Map<number, number>() }));
   // Construct groups in descending unit weight, density or volume, and choose the
   // bin with the lowest projected joint weight/volume utilization for each unit.
-  const itemVolume = (item: PackedItem) => item.L * item.W * item.H;
   const sorted = [...units].sort([
     (a: PackedItem, b: PackedItem) => b.weight - a.weight,
     (a: PackedItem, b: PackedItem) => b.weight / itemVolume(b) - a.weight / itemVolume(a),
@@ -368,6 +369,7 @@ export function solveFleet(
   };
   const totalUnits = cargoCount(fixed);
   const large = totalUnits > 600;
+  const mixedShapes = fixed.length > 1 && fixed.some(isWedgeGood);
   const initial: State = { remaining: fixed.map((good) => toCount(good.qty)), counts: options.map(() => 0), loads: [], cost: 0, autoQty: 0 };
   const types = options.map((_, index) => index).filter((index) => options[index].maxCount > 0);
   let bestComplete: State | undefined;
@@ -405,7 +407,7 @@ export function solveFleet(
   const orders = [job.order, ...TRIAL_ORDERS.filter((order) => order !== job.order)];
   const trialMemo = new Map<string, ContainerResult | null>();
   const compatible = (goods: Goods[], option: FleetOption) => goods.flatMap((good) => {
-    if (good.isPallet) return [{ ...good }];
+    if (good.isPallet || isWedgeGood(good)) return [{ ...good }];
     try {
       return [{ ...good, lockedOrientation: resolveOrientationLock(good, option.spec, job.gap) }];
     } catch (error) {
@@ -440,13 +442,14 @@ export function solveFleet(
       }
     };
     const packBest = (selected: Goods[]) => {
-      const units = attempt(() => engine.buildItems(selected, option.spec));
+      const units = attempt(() => engine.buildItems(selected, { ...option.spec, gap: job.gap }));
       if (!units?.length) return undefined;
       let best: ContainerResult | undefined;
       for (const [i, order] of orders.entries()) {
         if (i > 0 && (recovery || timedOut || units.length > 400 || Date.now() >= trialDeadline)) break;
         // pack finalizes every nonempty container through the independent physical validator.
         const result = attempt(() => engine.pack(units, option.spec, job.gap, order, true));
+        if (result?.budgetExhausted) timedOut = exhausted = true;
         const candidate = result?.containers[0];
         if (candidate?.items.length && (placedCount(candidate) > placedCount(best) ||
           (placedCount(candidate) === placedCount(best) && candidate.loadRate > (best?.loadRate ?? 0)))) best = candidate;
@@ -478,7 +481,7 @@ export function solveFleet(
   try {
     progress?.finish("prepare", progress.text("cargoSummary", { skus: job.goods.length, units: totalUnits }), 0, metrics());
 
-    // Establish complete pure-type incumbents before the mixed beam can discard a cheap start.
+    // Try all remaining SKUs first, advancing the incumbent after each validated cabinet.
     const baselineTypes = large ? [...types].sort((a, b) => capacityVolume(options[b]) - capacityVolume(options[a])) : types;
     let checkedTypes = 0;
     if (baselineTypes.length && job.fleetMaxTotal !== 0) {
@@ -501,7 +504,14 @@ export function solveFleet(
         }
         attempted = true;
         const goods = remainingGoods(fixed, state);
-        let load = tryLoad(index, goods, Boolean(auto && !state.autoQty && !goods.length), false, baselineDeadline);
+        const availableCabinets = Math.min(options[index].maxCount - state.counts[index], (job.fleetMaxTotal ?? Infinity) - state.loads.length);
+        let load: ContainerResult | undefined;
+        if (mixedShapes && goods.length > 1 && availableCabinets > 1) {
+          const share = Math.min(availableCabinets, Math.max(2, Math.ceil(sumDemand(goods).volume / capacityVolume(options[index]))));
+          const portion = goods.map((good) => ({ ...good, qty: Math.ceil(toCount(good.qty) / share) }));
+          load = tryLoad(index, portion, false, false, baselineDeadline);
+        }
+        if (!load) load = tryLoad(index, goods, Boolean(auto && !state.autoQty && !goods.length), false, baselineDeadline);
         if (!load) break;
         if (auto && !state.autoQty && goods.length && placedCount(load) === cargoCount(goods) && hasTime()) {
           const withAuto = tryLoad(index, goods, true, false, baselineDeadline);
@@ -522,6 +532,7 @@ export function solveFleet(
     }
 
     progress?.start("search", progress.text("checkingFit"), null, 0, metrics());
+    setPackingDeadline(previousDeadline);
     const fitMap = new Map<number, boolean[]>(
       fixed.map((good) => [good.id, options.map((option) => canGoodFitOption(good, option, job.gap, engine.buildItems))])
     );
@@ -545,6 +556,8 @@ export function solveFleet(
           const option = options[index];
           if (!hasTime()) break;
           if (bestComplete && state.cost + optionCost(option) > bestComplete.cost + COST_EPS) continue;
+          if (mixedShapes && bestComplete && state.cost + optionCost(option) >= bestComplete.cost - COST_EPS &&
+            state.loads.length + 1 >= bestComplete.loads.length) continue;
           for (const variant of cargoVariants(goods, option, large)) {
             if (!hasTime()) break;
             const load = tryLoad(index, variant);
@@ -691,6 +704,7 @@ export function solveFleet(
         units = engine.buildItems([{ ...fallback }], spec);
         if (units.length) break;
       }
+      units = units.flatMap(unpackUnplacedWedge);
       const diagnosis = diagnoseFleetUnplaced({ item: units[0] ?? null, good, options, counts: winner.counts,
         fleetMaxTotal: job.fleetMaxTotal, gap: job.gap, exhausted, lang: job.lang });
       if (units.length) unplaced.push(...units.map((item) => ({ ...item, ...diagnosis })));

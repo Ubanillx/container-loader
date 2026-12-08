@@ -11,12 +11,14 @@ import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import type { Goods } from "@/lib/packing/types";
 import { dimLabel, dimToDisplay } from "@/lib/format";
-import { palletLevelLayoutUI, palletPlanText } from "@/lib/packing/pallet";
+import { palletLayoutForGood, palletPlanText, wedgePalletPlan } from "@/lib/packing/pallet";
+import { isWedgeGood } from "@/lib/packing/wedge";
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
 import { SelectField } from "@/components/ui/SelectField";
 import {
   applyGoodsNumber,
   applyGoodsPalletFace,
+  currentPalletSpec,
   scheduleFieldRecompute,
   scheduleTheoryRecompute,
   useNumberDraft,
@@ -79,11 +81,13 @@ export function PalletSettings({ good }: { good: Goods }) {
     updateGoods(good.id, (g) => applyGoodsNumber(g, field, value, unit));
   };
 
+  const wedge = isWedgeGood(good);
+  const wedgePlan = wedge && good.isPallet ? wedgePalletPlan(good, currentPalletSpec()) : null;
   const layout = good.isPallet
-    ? palletLevelLayoutUI(good.palletL, good.palletW, good.l, good.w, good.palletPerLayer)
+    ? (wedge ? wedgePlan?.layout ?? null : palletLayoutForGood(good))
     : null;
   const validLayout = layout && layout.n > 0 && good.palletResolvedLayers > 0 ? layout : null;
-  const note = good.palletLayerNote || "";
+  const note = wedge ? "" : good.palletLayerNote || "";
   const noteColor = note.includes("已调整") ? "text-amber-600" : "text-emerald-600";
 
   return (
@@ -193,7 +197,9 @@ export function PalletSettings({ good }: { good: Goods }) {
           <>
             <div className={`text-[11px] ${noteColor} mb-1`}>{note}</div>
             <div className="text-[11px] text-[var(--copy)] mb-1">
-              <b>{t("goods.palletPlanTitle")}</b> · {palletPlanText(good)}
+              <b>{t("goods.palletPlanTitle")}</b> · {wedgePlan ? t(wedgePlan.paired ? "goods.wedgePalletPaired" : "goods.wedgePalletLoose", {
+                boxes: wedgePlan.perPallet, layers: wedgePlan.layers, perLayer: wedgePlan.perLayer,
+              }) : palletPlanText(good)}
             </div>
             <div className="border border-[var(--border)] bg-[var(--surface)] p-2">
               <PalletPlanSvg layout={validLayout} palletL={good.palletL} palletW={good.palletW} size={220} />

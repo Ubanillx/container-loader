@@ -16,8 +16,9 @@
 import { useState } from "react";
 import { applyNumberField, toggleHandlingMark } from "./goods";
 import { resolvePerPallet, type PalletSpec } from "./packing/pallet";
-import type { Goods, Orientation, Unit } from "./packing/types";
+import type { CargoShape, Goods, Orientation, Unit } from "./packing/types";
 import { useAppStore } from "./store";
+import { kgToGrams } from "./format";
 
 /** St() 的 350ms */
 export const DEBOUNCE_THEORY_MS = 350;
@@ -29,7 +30,11 @@ export const PALLET_PREVIEW_FIELDS: ReadonlySet<string> = new Set([
   "l",
   "w",
   "h",
+  "h2",
+  "l2",
   "weight",
+  "maxLayers",
+  "maxTopWeight",
   "palletL",
   "palletW",
   "palletPerLayer",
@@ -56,6 +61,19 @@ export function applyGoodsNumber(g: Goods, field: string, rawValue: number, unit
 
 export function applyGoodsName(g: Goods, value: string): void {
   g.name = value;
+}
+
+export function applyGoodsShape(g: Goods, shape: CargoShape): void {
+  if (shape !== "l_shaped") delete g.l2;
+  if (g.shape === "l_shaped" && shape !== "l_shaped") delete g.h2;
+  if (shape === "box") {
+    delete g.shape;
+    delete g.h2;
+    delete g.allowWedgePair;
+  } else {
+    g.shape = shape;
+    if (shape === "triangle") g.h2 ??= 0;
+  }
 }
 
 export function applyGoodsPriority(g: Goods, value: number): void {
@@ -145,8 +163,10 @@ export function currentPalletSpec(): PalletSpec {
   return {
     h: Math.max(0, Number(c.ch) || 0),
     topGap: mode === "auto" ? c.topGap : 0,
+    strictStackLayers: c.strictStackLayers,
     doorW: Math.max(0, Number(c.cdw) || 0),
     doorH: Math.max(0, Number(c.cdh) || 0),
+    maxLoad: kgToGrams(c.cm),
   };
 }
 

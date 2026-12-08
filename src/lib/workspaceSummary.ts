@@ -1,5 +1,6 @@
 import type { WorkspaceSnapshot } from "./persistence";
 import type { HistorySummary } from "./server/historyDb";
+import { itemVolume } from "./packing/wedge";
 
 export function summarizeSnapshot(snapshot: WorkspaceSnapshot, customTitle?: string): Omit<HistorySummary, "id" | "pinned" | "createdAt" | "updatedAt"> {
   const result = snapshot.result;
@@ -21,7 +22,7 @@ export function summarizeSnapshot(snapshot: WorkspaceSnapshot, customTitle?: str
       for (const item of c.items) {
         boxCount += item.count;
         totalWeightG += item.weight;
-        totalUsedVol += item.L * item.W * item.H;
+        totalUsedVol += itemVolume(item);
       }
     }
   } else {

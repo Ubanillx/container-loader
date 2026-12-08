@@ -33,10 +33,17 @@ import {
   sideTopDims,
   SpatialHash,
   supportIsSafe,
+  hasSteepSlopePair,
+  slopePairWarning,
+  validateShapeLayout,
   syncSideTop,
   validateGoodsInput,
+  validPlacedShape,
 } from "./packing/validate";
 import { useAppStore } from "./store";
+import { canPairWedge, isWedgeGood, isWedgeItem, itemVolume, matchingWedgeMate, validWedgeHeight, wedgeAxes, wedgeH2, wedgeOrientationCode } from "./packing/wedge";
+import { wedgeOrientations } from "./packing/wedgePacking";
+import { usableHeight } from "./packing/units";
 
 /** 手动校验展示状态（旧版 manualErrors 区域；错误行 key 另行写入 store） */
 export interface ManualValidationSnapshot {
@@ -98,8 +105,9 @@ function cancelScheduled(): void {
 /** 已装单元尺寸 → 朝向编码（原 Se，app.deobf.js:1770-1782） */
 export function orientationFromItem(
   good: Goods,
-  item: Pick<PackedItem, "L" | "W" | "H">
+  item: PackedItem
 ): OrientationCode {
+  if (isWedgeItem(item)) return wedgeOrientationCode(item);
   const source: Record<string, number> = {
     L: num(good.l),
     W: num(good.w),
@@ -118,10 +126,10 @@ export function orientationFromItem(
 }
 
 /** 坐标解析（原 $e 内 toCoord）：空/负/非数字 → null，否则四舍五入 */
-function parseCoord(value: string): number | null {
+function parseCoord(value: string, precise = false): number | null {
   if (value === "" || value == null) return null;
   const parsed = Number(value);
-  if (Number.isFinite(parsed) && parsed >= 0) return Math.round(parsed);
+  if (Number.isFinite(parsed) && parsed >= 0) return precise ? parsed : Math.round(parsed);
   return null;
 }
 
@@ -130,7 +138,7 @@ interface ManualBuildResult {
   rowErrors: ManualRowError[];
 }
 
-function buildManualResult(
+export function buildManualResult(
   spec: ContainerSpec,
   gap: number,
   rows: ManualBox[],
@@ -163,8 +171,10 @@ function buildManualResult(
     }
     // S() 归一化（副本，不回写 store）
     const normalized = applyHandlingMarks({ ...current });
-    const base: Dims = [num(normalized.l), num(normalized.w), num(normalized.h)];
-    if (!(base[0] > 0) || !(base[1] > 0) || !(base[2] > 0)) {
+    const wedge = isWedgeGood(normalized);
+    const base: Dims = normalized.shape === "l_shaped" ? [normalized.l, normalized.w, normalized.h] :
+      [num(normalized.l), num(normalized.w), num(normalized.h)];
+    if (!base.every((dim) => Number.isFinite(dim) && dim > 0) || !validWedgeHeight(normalized)) {
       fail("货物「" + normalized.name + "」尺寸无效");
       return;
     }
@@ -174,9 +184,9 @@ function buildManualResult(
     const axisIndex = (axis: string): 0 | 1 | 2 => (axis === "L" ? 0 : axis === "W" ? 1 : 2);
     const dims: Dims = [base[axisIndex(code[0])], base[axisIndex(code[1])], base[axisIndex(code[2])]];
 
-    const x = parseCoord(row.x);
-    const y = parseCoord(row.y);
-    const z = parseCoord(row.z);
+    const x = parseCoord(row.x, wedge);
+    const y = parseCoord(row.y, wedge);
+    const z = parseCoord(row.z, wedge);
     if (x == null) {
       fail("X 坐标未填写或无效");
       return;
@@ -215,6 +225,26 @@ function buildManualResult(
       baseStackable: false !== normalized.stackable,
       sideTopDims: normalized.allowSideTop ? sideTopDims(base[0], base[1], base[2]) : null,
     };
+    if (wedge) {
+      const choices = wedgeOrientations(normalized, false);
+      const choice = choices.find((o) => o.code === code);
+      const mirrored = row.wedgeSlopeReversed || row.wedgeHeightReversed;
+      if (!choice || (mirrored && (normalized.allowRotate === false || normalized.doNotRoll)) ||
+        (row.wedgeHeightReversed && normalized.thisWayUp) || (row.wedgeFlip && !canPairWedge(normalized))) {
+        fail("该朝向不符合运输标志或反扣设置");
+        return;
+      }
+      Object.assign(item, wedgeAxes(code), { shape: normalized.shape, h1: normalized.h, h2: wedgeH2(normalized),
+        doNotRoll: normalized.doNotRoll, allowWedgePair: normalized.allowWedgePair,
+        allowSideW: normalized.allowSideW, allowStandL: normalized.allowStandL,
+        ...(normalized.shape === "l_shaped" ? { l1: normalized.l, l2: normalized.l2 } : {}),
+        wedgeFlip: !!row.wedgeFlip, wedgeSlopeReversed: !!row.wedgeSlopeReversed, wedgeHeightReversed: !!row.wedgeHeightReversed,
+        sideTop: choice.sideTop, stackable: normalized.stackable !== false && !choice.sideTop,
+        allowedOrientations: choices.map((o) => o.dims), allowedWedgeOrientations: choices.map((o) => o.code) });
+      delete item.sideTopDims;
+      parsed.push(syncSideTop(item));
+      return;
+    }
     syncSideTop(item);
 
     const allowed = orientations({
@@ -247,13 +277,20 @@ function buildManualResult(
   });
 
   const state = {
+    hasWedge: false,
     items: [] as PackedItem[],
     hash: new SpatialHash(500),
     supportLinks: new Map<PackedItem, { box: PackedItem; area: number }[]>(),
   };
-  const ordered = parsed
-    .map((item, index) => ({ item, index }))
-    .sort((a, b) => a.item.z - b.item.z);
+  const wedgeRows = parsed.filter(isWedgeItem);
+  for (const item of wedgeRows) {
+    if (!item.wedgeFlip) continue;
+    const mate = wedgeRows.find((other) => !other.pairId && matchingWedgeMate(item, other, false));
+    if (mate) item.pairId = mate.pairId = `manual:${item._row}`;
+  }
+  const hasSpecialShape = wedgeRows.length > 0;
+  const ordered = parsed.map((item, index) => ({ item, index }));
+  if (!hasSpecialShape) ordered.sort((a, b) => a.item.z - b.item.z);
   let usedWeight = 0;
   let usedVol = 0;
 
@@ -270,7 +307,7 @@ function buildManualResult(
       const outAxes: string[] = [];
       if (item.x < gap - 0.01 || item.x + item.L > spec.l - gap + 0.01) outAxes.push("X");
       if (item.y < gap - 0.01 || item.y + item.W > spec.w - gap + 0.01) outAxes.push("Y");
-      if (item.z < -0.01 || item.z + item.H > spec.h + 0.01) outAxes.push("Z");
+      if (item.z < -0.01 || item.z + item.H > usableHeight(spec) + 0.01) outAxes.push("Z");
       if (outAxes.length) {
         fail("超界：" + outAxes.join("/") + "方向超出柜内空间（或墙边间隙不足）");
         failed = true;
@@ -282,6 +319,13 @@ function buildManualResult(
     ) {
       fail("当前朝向无法通过柜门");
       failed = true;
+    }
+    if (hasSpecialShape) {
+      if (!failed && validPlacedShape(item)) state.items.push(item);
+      else if (!failed) fail("异形箱尺寸无效");
+      usedWeight += item.weight;
+      usedVol += itemVolume(item);
+      continue;
     }
     if (!failed) {
       const neighbor = clearanceNeighbors(state, item, gap).find((other) =>
@@ -301,11 +345,11 @@ function buildManualResult(
     if (!failed) {
       const support = packingSupport(state, item);
       if (supportIsSafe(support, item, sameSku, noLoose)) {
-        const deltas = packingLoadDeltas(state, item, support, sameSku, noLoose);
+        const deltas = packingLoadDeltas(state, item, support, sameSku, noLoose, spec.strictStackLayers);
         if (deltas) {
           commitPackingSupport(state, item, support, deltas);
         } else {
-          const supportArea = support.supporters.reduce((sum, link) => sum + link.area, 0);
+          const supportArea = support.supporters.reduce((sum, link) => sum + link.area, support.floorArea ?? 0);
           const offender = support.supporters.find(
             (link) =>
               Number(link.box.maxTopWeight) > 0 &&
@@ -396,9 +440,13 @@ function buildManualResult(
     }
     // 旧版：无论该行是否通过落位检查，均计入总重/体积（用于汇总与告警）
     usedWeight += item.weight;
-    usedVol += item.L * item.W * item.H;
+    usedVol += itemVolume(item);
   }
 
+  if (hasSpecialShape) {
+    validateShapeLayout(state.items, spec, gap, (item, error) => pushRowError(Number(item._row), item.name, error));
+    for (const item of state.items) delete item._tag;
+  }
   const container: ContainerResult = {
     index: 0,
     items: parsed,
@@ -421,6 +469,7 @@ function buildManualResult(
       "超重：本柜 " + formatKgText(usedWeight) + "kg / 限重 " + formatKgText(spec.maxLoad) + "kg"
     );
   }
+  if (hasSpecialShape && hasSteepSlopePair(parsed)) container.warnings.push(slopePairWarning);
   container.weightBalance = computeWeightBalance(container, spec);
   const balance = container.weightBalance;
   if (balance && parsed.length > 1) {
@@ -492,6 +541,7 @@ export function runManualCompute(): void {
     // 旧版 $e 的 spec 未携带该字段（手动模式隐藏该开关）；计划 §3.1(9) 要求
     // 手动校验包含「禁散货上托」，故按当前选项透传。
     noLooseOnPallet: !!form.noLooseOnPallet,
+    ...(store.goods.some(isWedgeGood) ? { topGap: form.topGap, strictStackLayers: form.strictStackLayers } : {}),
   };
   const gap = num(form.cgap);
 
@@ -506,7 +556,7 @@ export function runManualCompute(): void {
   }
 
   try {
-    validateGoodsInput(store.goods);
+    validateGoodsInput(store.goods, lang);
   } catch (e) {
     alert((e as Error).message);
     return;

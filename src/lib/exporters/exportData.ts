@@ -2,6 +2,7 @@ import { deriveResultMetrics } from "@/components/results/resultMetrics";
 import { translate } from "@/lib/i18n/translate";
 import { classifyUnplacedReason } from "@/lib/packing/unplacedReason";
 import type { Goods, Lang, PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
+import { isWedgeShape, itemVolume, wedgeDimensions } from "@/lib/packing/wedge";
 
 const kgFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 
@@ -62,6 +63,13 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
     const { containerNo, type } = containers[index];
     return container.items.map((item) => {
       const good = goodsById.get(item.refId);
+      const shape = item.shape ?? item.wedgePallet?.shape;
+      const original = isWedgeShape(shape) ? wedgeDimensions(item) : undefined;
+      const wedge = original ? { dimensions: original, volumeM3: itemVolume(item) / 1e9,
+        label: translate(lang, `goods.shape.${shape}`), flipped: item.wedgeFlip ? translate(lang, "goods.wedgeFlip") : null } : undefined;
+      const originalSpec = wedge && t("exportOriginalCarton", { dims: wedge.dimensions.join("×") });
+      const loadForm = wedge ? [wedge.label, originalSpec, wedge.flipped,
+        item.isPallet && t("colPallet")].filter(Boolean).join(" · ") : t(item.isPallet ? "colPallet" : "exportLoose");
       const boxWeightKg = good && good.weight > 0
         ? good.weight
         : !item.isPallet && item.count > 0 ? roundKg(item.weight / item.count) : null;
@@ -76,14 +84,16 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
         boxWeightKg,
         rowWeightKg: roundKg(item.weight),
         palletTareKg: item.isPallet && good && good.palletWeight > 0 ? good.palletWeight : null,
-        x: Math.round(item.x),
-        y: Math.round(item.y),
-        z: Math.round(item.z),
+        x: wedge ? item.x : Math.round(item.x),
+        y: wedge ? item.y : Math.round(item.y),
+        z: wedge ? item.z : Math.round(item.z),
         isPallet: Boolean(item.isPallet),
         group: item.group ?? "",
         stackable: item.stackable !== false,
         allowRotate: item.allowRotate !== false,
         sideTop: Boolean(item.sideTop),
+        loadForm,
+        ...(wedge ? { wedge } : {}),
       };
     });
   });

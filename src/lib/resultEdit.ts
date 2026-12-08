@@ -11,7 +11,8 @@
  * alert / confirm 交互留在组件层（PickInfo）。
  */
 import { recomputeContainer, revalidateContainer } from "@/lib/packing/validate";
-import type { ContainerResult, PackingResult } from "@/lib/packing/types";
+import type { ContainerResult, PackedItem, PackingAxis, PackingResult } from "@/lib/packing/types";
+import { isWedgeItem, matchingWedgeMate } from "@/lib/packing/wedge";
 
 /** 校验失败（errors 为旧版 K/se 的中文错误数组） */
 export class ResultEditError extends Error {
@@ -79,9 +80,23 @@ export function rotateItem(result: PackingResult, cIdx: number, iIdx: number): P
   const item = container?.items[iIdx];
   if (!container || !item) fail(["未找到目标货物"]);
 
+  const pair = isWedgeItem(item) && item.pairId ? container.items.find((other) => matchingWedgeMate(item, other)) : undefined;
+  const members = pair ? [item, pair] : [item];
+  if (members.some((member) => isWedgeItem(member) && member.allowRotate === false)) fail(["当前货物禁止水平旋转"]);
+  const cx = (Math.min(...members.map((member) => member.x)) + Math.max(...members.map((member) => member.x + member.L))) / 2;
+  const cy = (Math.min(...members.map((member) => member.y)) + Math.max(...members.map((member) => member.y + member.W))) / 2;
+  const rotatedAxis = (axis: PackingAxis): PackingAxis => axis === "x" ? "y" : axis === "y" ? "x" : "z";
+  const rotateWedge = (it: PackedItem): PackedItem => {
+    if (!isWedgeItem(it)) return it;
+    return { ...it, x: cx + cy - it.y - it.W, y: cy - cx + it.x, L: it.W, W: it.L,
+      wedgeAxis: rotatedAxis(it.wedgeAxis), wedgeHeightAxis: rotatedAxis(it.wedgeHeightAxis),
+      wedgeSlopeReversed: Boolean(it.wedgeSlopeReversed) !== (it.wedgeAxis === "y"),
+      wedgeHeightReversed: Boolean(it.wedgeHeightReversed) !== (it.wedgeHeightAxis === "y") };
+  };
   const candidate = {
     ...container,
-    items: container.items.map((it, idx) => (idx === iIdx ? { ...it, L: it.W, W: it.L } : it)),
+    items: container.items.map((it, idx) => isWedgeItem(it) && members.includes(it) ? rotateWedge(it) :
+      idx === iIdx ? { ...it, L: it.W, W: it.L } : it),
   };
   const validation = revalidateContainer(candidate, container.spec, container.gap ?? next.gap ?? 0);
   if (!validation.ok) fail(validation.errors);
@@ -97,16 +112,24 @@ export function deleteItem(result: PackingResult, cIdx: number, iIdx: number): P
   const container = next.containers[cIdx];
   const removed = container?.items[iIdx];
   if (!container || !removed) fail(["未找到目标货物"]);
+  const mate = removed.pairId && container.items.find((other) => matchingWedgeMate(removed, other));
 
+  const removeMate = removed.shape === "l_shaped" && mate;
   const candidate = {
     ...container,
-    items: container.items.filter((_, idx) => idx !== iIdx),
+    items: container.items.filter((item, idx) => idx !== iIdx && item !== removeMate).map((item) => {
+      if (item !== mate) return item;
+      const loose = { ...item };
+      delete loose.pairId;
+      return loose;
+    }),
   };
   const validation = revalidateContainer(candidate, container.spec, container.gap ?? next.gap ?? 0);
   if (!validation.ok) fail(validation.errors);
 
   applyRevalidated(container, next, validation);
   next.unplaced.push({ ...removed, reason: "手动从装载方案移除" });
+  if (removeMate) next.unplaced.push({ ...removeMate, reason: "手动从装载方案移除" });
   markEdited(next);
   return next;
 }

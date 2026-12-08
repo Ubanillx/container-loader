@@ -7,9 +7,11 @@
  */
 import type { Goods, TheoryCapacityPalletResult, TheoryCapacityResult } from "./types";
 import { orientations, resolveOrientationLock } from "./orientation";
-import { palletLevelLayout, resolvePalletLayers } from "./pallet";
+import { makeWedgePallet, palletLevelLayout, resolvePalletLayers, syncPalletQuantity, wedgePalletPlan } from "./pallet";
 import { checkPackingTime, sideTopDims } from "./validate";
-import { fitCount, toCount, toMm, usableHeight } from "./units";
+import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
+import { isWedgeGood, validWedgeHeight } from "./wedge";
+import { wedgeGridCapacity } from "./wedgePacking";
 
 export interface TheoryContainerSpec {
   l: number;
@@ -19,6 +21,8 @@ export interface TheoryContainerSpec {
   doorW: number;
   doorH: number;
   uniformOrientation?: boolean;
+  maxLoad?: number;
+  strictStackLayers?: boolean;
 }
 
 export function theoryCapacity(
@@ -34,6 +38,7 @@ export function theoryCapacity(
   const gapL = +gap || 0;
   const gapW = +gap || 0;
   if (!(contL > 0) || !(contW > 0) || !(contH > 0)) return null;
+  if (!validWedgeHeight(good)) return null;
 
   if (good.isPallet) {
     const boxL = +good.l;
@@ -43,15 +48,19 @@ export function theoryCapacity(
     const palletW = +good.palletW;
     const palletH = Math.max(1, +good.palletH || 150);
     if (!(boxL > 0) || !(boxW > 0) || !(boxH > 0) || !(palletL > 0) || !(palletW > 0)) return null;
-    const layout = palletLevelLayout(palletL, palletW, boxL, boxW, good.palletPerLayer);
+    const wedge = isWedgeGood(good);
+    const wedgePlan = wedge ? wedgePalletPlan(good, container) : null;
+    if (wedge && !wedgePlan) return null;
+    if (wedgePlan) syncPalletQuantity(good, container);
+    const layout = wedgePlan?.layout ?? palletLevelLayout(palletL, palletW, boxL, boxW, good.palletPerLayer);
     const perLayerFallback =
       Math.max(1, Math.floor(palletL / boxL)) * Math.max(1, Math.floor(palletW / boxW));
-    const perLayer0 = layout && layout.n > 0 ? layout.n : perLayerFallback;
-    const boxLayers = resolvePalletLayers(good, perLayer0, layout, container).layers;
+    const perLayer0 = wedgePlan?.perLayer ?? (layout && layout.n > 0 ? layout.n : perLayerFallback);
+    const boxLayers = wedgePlan?.layers ?? resolvePalletLayers(good, perLayer0, layout, container).layers;
     if (!(boxLayers > 0)) return null;
     good.palletResolvedLayers = boxLayers;
     const perPallet = Math.max(1, toCount(good.perPallet) || perLayer0 * boxLayers);
-    const goodsStackH = boxLayers * boxH;
+    const goodsStackH = wedgePlan ? makeWedgePallet(good, wedgePlan, perPallet, palletL, palletW, palletH).height : boxLayers * boxH;
     good.perPallet = perPallet;
     const palletHmm = palletH + goodsStackH;
     if (palletHmm > contH + 0.01) return null;
@@ -97,7 +106,17 @@ export function theoryCapacity(
         if (count > perLayer) perLayer = count;
       }
     }
+    if (wedgePlan && container.maxLoad !== undefined) {
+      const tare = toGrams(good.palletWeight);
+      const weight = toGrams(good.weight);
+      const full = perPallet * weight + tare;
+      const fullPallets = Math.min(perLayer, full > 0 ? Math.floor(container.maxLoad / full) : perLayer);
+      const remainder = fullPallets < perLayer && weight > 0 ? Math.max(0, Math.floor((container.maxLoad - fullPallets * full - tare) / weight)) : 0;
+      return { unit: "托", total: fullPallets + Number(remainder > 0), perLayer, layers: 1,
+        boxEquiv: fullPallets * perPallet + remainder, palletHmm, boxLayers, perLayer0 };
+    }
     let palletLayers = Math.max(1, Math.floor(contH / palletHmm));
+    if (wedgePlan) palletLayers = 1;
     if ((+good.maxLayers || 0) >= 1) {
       palletLayers = Math.min(palletLayers, Math.floor(+good.maxLayers));
     }
@@ -112,6 +131,11 @@ export function theoryCapacity(
       perLayer0,
     };
     return result;
+  }
+
+  if (isWedgeGood(good)) {
+    const choice = wedgeGridCapacity(good, container, gap);
+    return choice ? { unit: "箱", total: choice.total, perLayer: choice.perLayer, layers: choice.layers } : null;
   }
 
   const boxL = toMm(good.l);

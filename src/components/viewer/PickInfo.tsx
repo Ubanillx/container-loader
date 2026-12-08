@@ -4,7 +4,8 @@ import { ArrowUpRight, RotateCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
-import { palletLevelLayout, palletPlanText } from "@/lib/packing/pallet";
+import { palletLayoutForGood, palletPlanText } from "@/lib/packing/pallet";
+import { itemVolume, wedgeDimsText } from "@/lib/packing/wedge";
 import { ResultEditError, deleteItem, rotateItem } from "@/lib/resultEdit";
 import { useAppStore } from "@/lib/store";
 import { useT } from "@/lib/i18n/useT";
@@ -25,7 +26,7 @@ export function PickInfo({
   selection: SelectionRef | null;
   isOverview?: boolean;
 }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const setSelection = useAppStore((s) => s.setSelection);
   const setResult = useAppStore((s) => s.setResult);
   const goods = useAppStore((s) => s.goods);
@@ -38,15 +39,16 @@ export function PickInfo({
   if (!container || !item) return null;
 
   const good = goods.find((g) => g.id === item.refId) ?? null;
+  const shape = item.shape ?? item.wedgePallet?.shape;
   const layout =
     item.isPallet && good && good.palletL && good.palletW && good.l && good.w
-      ? palletLevelLayout(good.palletL, good.palletW, good.l, good.w, good.palletPerLayer)
+      ? palletLayoutForGood(good, item.wedgePallet ? (item.wedgePallet.cartons.some((carton) => carton.wedgeFlip) ? 2 : 1) : undefined)
       : null;
   const palletBlock =
     layout && layout.n && good ? (
       <>
         <div className="text-[11px] text-slate-200 mt-2 mb-1">
-          <b>{t("goods.palletPlanTitle")}</b> · {palletPlanText(good)}
+          <b>{t("goods.palletPlanTitle")}</b> · {item.wedgePallet ? t("goods.boxCount", { n: item.count }) : palletPlanText(good)}
         </div>
         <div className="bg-white border border-slate-600/40 p-1.5 inline-block">
           <PalletPlanSvg layout={layout} palletL={+good.palletL} palletW={+good.palletW} size={200} />
@@ -94,7 +96,8 @@ export function PickInfo({
     try {
       // 旧版先做 K 校验，校验通过后才 confirm（cancel 时丢弃新结果，无副作用）
       const next = deleteItem(result, selection.containerIdx, selection.itemIdx);
-      if (!confirm(t("viewer.pickRemoveConfirm"))) return;
+      const removedCount = next.unplaced.length - result.unplaced.length;
+      if (!confirm(t(removedCount > 1 ? "viewer.pickRemovePairConfirm" : "viewer.pickRemoveConfirm"))) return;
       setResult(next);
       setSelection(null);
     } catch (err) {
@@ -112,9 +115,11 @@ export function PickInfo({
       <b>{item.name}</b>
       <br />
       {t("viewer.pickDims", {
-        dims: [item.L, item.W, item.H].map((n) => n.toLocaleString()).join(" × "),
-        kind: t(item.isPallet ? "results.colPallet" : "viewer.pickBox"),
+        dims: shape ? wedgeDimsText(item) : [item.L, item.W, item.H].map((n) => n.toLocaleString()).join(" × "),
+        kind: t(shape ? `goods.shape.${shape}` : item.isPallet ? "results.colPallet" : "viewer.pickBox"),
       })}
+      {shape && <div>{!item.isPallet && `${t(item.wedgeFlip ? "goods.wedgeFlip" : "goods.wedgeBase")} · `}
+        {(itemVolume(item) / 1e9).toLocaleString(lang, { maximumFractionDigits: 6 })} m³</div>}
       {item.sideTop ? t("results.sideTop") : ""}
       <br />
       {t("viewer.pickCoords", { coords: [item.x, item.y, item.z].map((n) => Math.round(n).toLocaleString()).join(", ") })}

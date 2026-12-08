@@ -60,7 +60,7 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
   }
 
   try {
-    validateGoodsListForCompute(packingInputs.goods);
+    validateGoodsListForCompute(packingInputs.goods, lang);
   } catch (e) {
     alert((e as Error).message);
     return;

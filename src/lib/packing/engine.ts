@@ -1,8 +1,8 @@
 /**
  * 装箱引擎：旧版 container-loader-worker.js（.reference/worker.beauty.js）的完整移植。
- * 行为唯一准绳是旧代码；判断顺序、循环结构、数值常量、舍入、文案保持逐字一致。
+ * 方箱沿用旧版算法；斜面箱以独立的几何与朝向规则扩展落位。
  *
- * 与旧版的唯一结构性差异（均为契约要求）：
+ * 旧版移植时的结构调整：
  *   1. currentPalletSpec()（读 document）→ 显式 PalletSpec 参数，缺省不提供默认值。
  *   2. window.__clPlanIdx → 模块级 planIndex（setPlanIndex）；packUniformGrid 读取该值。
  *   3. isEn/isJa 由 runPackingJob 根据 job.lang 设置（旧版在 worker onmessage 设置）。
@@ -25,23 +25,26 @@ import { solveFleet } from "./fleetSolver";
 import { createPackingProgress, type PackingProgressObserver } from "./progress";
 import {
   SpatialHash,
-  type SupportLink,
   type SupportResult,
   type SupportState,
   checkPackingTime,
+  clearanceNeighbors,
+  clearanceOverlap,
   commitPackingSupport,
   getPackingDeadline,
   packingLoadDeltas,
   packingSupport,
+  inside,
   recomputeContainer,
   setPackingDeadline,
   sideTopDims,
-  supportIsSafe,
   syncSideTop,
   validateGoodsInput,
 } from "./validate";
-import { palletLevelLayout, syncPalletQuantity, type PalletSpec } from "./pallet";
+import { makeWedgePallet, palletLevelLayout, syncPalletQuantity, wedgePalletPlan, type PalletSpec } from "./pallet";
 import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
+import { contactFaces, goodVolume, isLShapeItem, isWedgeGood, isWedgeItem, itemVolume, pointInPolygon, pointInsideItem, polygonIntersectionArea } from "./wedge";
+import { createWedgeUnits, singleWedgeUnit, unpackUnplacedWedge, wedgeGridPlans, wedgeUnit, wedgeUnitParts, type WedgeOrientation } from "./wedgePacking";
 
 // 供主线程复用的 Worker 侧符号（contract §3）
 export { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
@@ -83,11 +86,9 @@ interface Point {
   z: number;
 }
 
-interface WorkContainer extends ContainerResult {
+interface WorkContainer extends ContainerResult, SupportState {
   points: Point[];
   pointSet: Set<string>;
-  hash: SpatialHash;
-  supportLinks: Map<PackedItem, SupportLink[]>;
 }
 
 interface ZoneRange {
@@ -121,6 +122,11 @@ function zoneOf(item: PackedItem): ZoneRange | undefined {
   return item._zone as unknown as ZoneRange | undefined;
 }
 
+function packingUnitVolume(item: PackedItem): number {
+  const wedge = wedgeUnit(item);
+  return wedge ? goodVolume({ l: item.L, w: item.W, h: wedge.h1, h2: wedge.h2, l2: wedge.l2, shape: wedge.shape }) * item.count : itemVolume(item);
+}
+
 function setZone(item: PackedItem, zone: ZoneRange, index: number): void {
   item._zone = zone as unknown as number;
   item._zoneIdx = index;
@@ -135,14 +141,15 @@ export function isValidGoodSize(good: Pick<Goods, "l" | "w" | "h">): boolean {
 }
 
 /** 把 Goods[] 展开为装柜单元（托盘按整托展开），需显式传入容器托盘参数 */
-export function buildItems(goodsList: Goods[], palletSpec: PalletSpec): PackedItem[] {
+export function buildItems(goodsList: Goods[], palletSpec: PalletSpec & Partial<ContainerSpec> & { gap?: number }): PackedItem[] {
   validateGoodsInput(goodsList);
   const out: PackedItem[] = [];
   for (const good of goodsList) {
     applyHandlingMarks(good);
-    const dimL = toMm(good.l);
-    const dimW = toMm(good.w);
-    const dimH = toMm(good.h);
+    const wedge = isWedgeGood(good);
+    const dimL = wedge ? good.l : toMm(good.l);
+    const dimW = wedge ? good.w : toMm(good.w);
+    const dimH = wedge ? good.h : toMm(good.h);
     const unitWeight = toGrams(good.weight);
     const qty = toCount(good.qty);
     if (!(dimL > 0 && dimW > 0 && dimH > 0 && qty > 0)) continue;
@@ -151,8 +158,15 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec): PackedIt
       const palletL = toMm(good.palletL);
       const palletW = toMm(good.palletW);
       const palletH = Math.max(1, toMm(good.palletH) || 150);
-      const perLayer = syncPalletQuantity(good, palletSpec);
-      const layout = palletLevelLayout(palletL, palletW, dimL, dimW, Number(good.palletPerLayer));
+      const wedgePlan = wedge ? wedgePalletPlan({ ...good, palletL, palletW, palletH }, palletSpec) : null;
+      if (wedge && !wedgePlan) continue;
+      const perLayer = wedgePlan?.perLayer ?? syncPalletQuantity(good, palletSpec);
+      if (wedgePlan) {
+        good.perPallet = wedgePlan.perPallet;
+        good.palletResolvedLayers = wedgePlan.layers;
+        good.palletLayerNote = wedgePlan.reason;
+      }
+      const layout = wedgePlan?.layout ?? palletLevelLayout(palletL, palletW, dimL, dimW, Number(good.palletPerLayer));
       const resolvedLayers = toCount(good.palletResolvedLayers);
       if (!(perLayer > 0 && resolvedLayers > 0 && layout)) continue;
       const perPallet = Math.max(1, toCount(good.perPallet) || perLayer * resolvedLayers);
@@ -166,7 +180,8 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec): PackedIt
       for (let k = 0; k < units; k++) {
         const count = k < units - 1 ? perPallet : qty - perPallet * (units - 1);
         if (count <= 0) continue;
-        const goodsHeight = Math.max(1, Math.ceil(count / perLayer)) * dimH;
+        const wedgePallet = wedgePlan && makeWedgePallet(good, wedgePlan, count, palletL, palletW, palletH);
+        const goodsHeight = wedgePallet ? wedgePallet.height : Math.max(1, Math.ceil(count / perLayer)) * dimH;
         out.push({
           refId: good.id,
           name: good.name + (units > 1 ? " 托" + (k + 1) : ""),
@@ -188,17 +203,17 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec): PackedIt
           palletW,
           overhangL: Math.max(0, (unitL - palletL) / 2),
           overhangW: Math.max(0, (unitW - palletW) / 2),
-          stackable: good.stackable !== false,
+          stackable: !wedge && good.stackable !== false,
           maxTopWeight: toGrams(good.maxTopWeight),
           maxLayers: toCount(good.maxLayers),
+          ...(wedgePallet ? { wedgePallet: wedgePallet.cargo } : {}),
         } as unknown as PackedItem);
       }
     } else {
       if (out.length + qty > MAX_PACKING_ITEMS) {
         throw new Error("装载单元超过 " + MAX_PACKING_ITEMS + " 件，请分批计算");
       }
-      for (let k = 0; k < qty; k++) {
-        out.push({
+      const base = {
           refId: good.id,
           name: good.name,
           L: dimL,
@@ -221,8 +236,9 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec): PackedIt
           allowSideTop: !!good.allowSideTop,
           sideTopDims: good.allowSideTop ? sideTopDims(dimL, dimW, dimH) : null,
           baseStackable: good.stackable !== false,
-        } as unknown as PackedItem);
-      }
+      } as unknown as PackedItem;
+      if (wedge) out.push(...createWedgeUnits(base, good, qty, palletSpec));
+      else for (let k = 0; k < qty; k++) out.push({ ...base });
     }
   }
   return out;
@@ -232,7 +248,8 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec): PackedIt
 // 落位辅助（placedItem / overlap / inside）
 // ---------------------------------------------------------------------------
 
-function insideBox(x: number, y: number, z: number, box: PackedItem): boolean {
+function insideBox(x: number, y: number, z: number, box: Parameters<typeof pointInsideItem>[0]): boolean {
+  if (isWedgeItem(box)) return pointInsideItem(box, { x, y, z });
   return x > box.x && x < box.x + box.L && y > box.y && y < box.y + box.W && z > box.z && z < box.z + box.H;
 }
 
@@ -260,7 +277,7 @@ export function planZones(items: PackedItem[], x0: number, x1: number, overlap?:
       byKey.set(key, zone);
     }
     zone.items.push(item);
-    zone.vol += item.L * item.W * item.H;
+    zone.vol += packingUnitVolume(item);
     const priority = +item.priority || 2;
     if (priority > zone.priority) zone.priority = priority;
     const maxDim = Math.max(item.L, item.W, item.H);
@@ -551,6 +568,11 @@ export function pack(
     throw new Error("货物尺寸或重量无效");
   }
   const items = inputItems.slice();
+  const hasWedgeUnits = items.some((item) => wedgeUnit(item));
+  const hasLShapes = hasWedgeUnits && items.some((item) => wedgeUnit(item)?.shape === "l_shaped");
+  const hasWedge = hasWedgeUnits || items.some((item) => item.wedgePallet || (item.shape && item.shape !== "box"));
+  const sample = items[Math.floor(items.length / 2)];
+  const cellSize = hasWedge && sample ? Math.max(80, Math.min(500, Math.max(sample.L, sample.W, sample.H))) : 500;
   const startedAt = Date.now();
   const contL = +spec.l;
   const contW = +spec.w;
@@ -599,7 +621,16 @@ export function pack(
     }
   }
   // 同规格散货：优先统一网格
-  if (!zones && items.length > 0 && items.every((item) => !item.isPallet)) {
+  if (!zones && hasWedgeUnits && wedgeUnit(items[0]) && items.every((item) =>
+    item.refId === items[0].refId && wedgeUnit(item))) {
+    try {
+      const grid = packWedgeGrid(items, spec, gap, packOrder, items[0], fleetTrial);
+      if (grid) return grid;
+    } catch (err) {
+      if ((err as { code?: string }).code !== "INVALID_PACKING_LAYOUT") throw err;
+    }
+  }
+  if (!hasWedgeUnits && !zones && items.length > 0 && items.every((item) => !item.isPallet)) {
     const first = items[0];
     if (
       items.every(
@@ -632,14 +663,19 @@ export function pack(
   const containers: WorkContainer[] = [];
   const warnings: string[] = [];
 
+  const pointKey = (x: number, y: number, z: number) => {
+    const digits = hasLShapes ? 3 : 0;
+    return x.toFixed(digits) + "," + y.toFixed(digits) + "," + z.toFixed(digits);
+  };
+
   function addPoint(container: WorkContainer, x: number, y: number, z: number): void {
     if (x < bounds.x0 - 1e-6 || y < bounds.y0 - 1e-6 || z < bounds.z0 - 1e-6) return;
     if (x > bounds.x1 + 1e-6 || y > bounds.y1 + 1e-6 || z > bounds.z1 + 1e-6) return;
-    const key = x.toFixed(0) + "," + y.toFixed(0) + "," + z.toFixed(0);
+    const key = pointKey(x, y, z);
     if (container.pointSet.has(key)) return;
-    const occupied = container.hash
-      .query({ x, y, z, L: 1, W: 1, H: 1 })
-      .some((box) => insideBox(x, y, z, box));
+    const occupied = container.hash.intersects({ x, y, z, L: 1, W: 1, H: 1 }, hasWedge
+      ? (box) => insideBox(x, y, z, box)
+      : (box) => inside(x, y, z, box));
     if (occupied) return;
     container.pointSet.add(key);
     container.points.push({ x, y, z });
@@ -661,6 +697,12 @@ export function pack(
   ): Point {
     let top = bounds.z0;
     for (const item of container.items) {
+      if (hasLShapes && isLShapeItem(item)) {
+        for (const face of contactFaces(item, true)) {
+          if (face.z <= zLimit + PACKING_EPS && pointInPolygon([x, y], face.polygon)) top = Math.max(top, face.z);
+        }
+        continue;
+      }
       const itemTop = item.z + item.H;
       if (itemTop > zLimit + 0.01) continue;
       if (x >= item.x - 0.01 && x <= item.x + item.L + 0.01 && y >= item.y - 0.01 && y <= item.y + item.W + 0.01) {
@@ -681,8 +723,9 @@ export function pack(
       loadRate: 0,
       points: [],
       pointSet: new Set(),
-      hash: new SpatialHash(500),
+      hash: new SpatialHash(cellSize),
       supportLinks: new Map(),
+      hasWedge,
     };
     containers.push(container);
     addPoint(container, bounds.x0, bounds.y0, bounds.z0);
@@ -703,7 +746,7 @@ export function pack(
     if (threshold <= 0) return;
     container.points = container.points.filter((point) => point.z >= threshold - 1e-6);
     container.pointSet = new Set(
-      container.points.map((point) => point.x.toFixed(0) + "," + point.y.toFixed(0) + "," + point.z.toFixed(0))
+      container.points.map(({ x, y, z }) => pointKey(x, y, z))
     );
   }
 
@@ -733,17 +776,21 @@ export function pack(
     refId: number;
     support: SupportResult;
     deltas: Map<PackedItem, number>;
+    wedgeParts?: SupportedPart[];
   }
 
-  const gridCache = new Map<string, { ors: [number, number, number][]; gridOf: Map<string, number> }>();
+  const gridCache = new Map<string, PlacementChoice[]>();
 
   function findPlacement(item: PackedItem, container: WorkContainer): Placement | null {
     if (container.usedWeight + (Number(item.weight) || 0) > maxLoad + 1e-6) return null;
     let bestPlacement: Placement | null = null;
     let bestScore = Infinity;
     let foundZ: number | null = null;
-    checkPackingTime();
-    const cacheKey = [
+    if (fleetTrial) {
+      if (Date.now() > getPackingDeadline()) return null;
+    } else checkPackingTime();
+    const wedge = hasWedgeUnits ? wedgeUnit(item) : undefined;
+    const cacheKey = wedge ? "" : [
       item.L,
       item.W,
       item.H,
@@ -759,11 +806,11 @@ export function pack(
       item.allowSideTop,
       item.lockedOrientation,
     ].join("|");
-    let cached = gridCache.get(cacheKey);
-    if (!cached) {
-      const orientationList = orientations(item);
-      const gridOf = new Map<string, number>();
-      for (const orientation of orientationList) {
+    let choices: readonly PlacementChoice[] | undefined = wedge?.orientations ?? gridCache.get(cacheKey);
+    if (!choices) {
+      const boxChoices: PlacementChoice[] = [];
+      for (const orientation of orientations(item)) {
+        if (!canPassDoor(orientation[1], orientation[2])) continue;
         let layers = fitCount(contH, orientation[2], 0);
         if (Number(item.maxLayers) > 0) layers = Math.min(layers, Number(item.maxLayers));
         if (item.stackable === false) layers = Math.min(layers, 1);
@@ -773,27 +820,28 @@ export function pack(
         if (item.sideTopDims && item.sideTopDims.some((d) => d.join("|") === orientation.join("|"))) {
           layers = Math.min(layers, 1);
         }
-        gridOf.set(
-          orientation.join("|"),
-          canPassDoor(orientation[1], orientation[2])
-            ? fitCount(contL, orientation[0], gapL) * fitCount(contW, orientation[1], gapW) * layers
-            : 0
-        );
+        const grid = fitCount(contL, orientation[0], gapL) * fitCount(contW, orientation[1], gapW) * layers;
+        boxChoices.push({ dims: orientation, gridBonus: hasWedgeUnits ? 0 : -1e12 * grid });
       }
-      cached = { ors: orientationList, gridOf };
-      gridCache.set(cacheKey, cached);
+      gridCache.set(cacheKey, boxChoices);
+      choices = boxChoices;
     }
-    const { ors, gridOf } = cached;
+    const fastBox = !container.hasWedge;
+    const zone = zoneOf(item);
+    const { hash } = container;
 
     for (const point of container.points) {
-      checkPackingTime();
+      if (fleetTrial) {
+        if (Date.now() > getPackingDeadline()) return bestPlacement;
+      } else checkPackingTime();
       if (packOrder === "bottom" && foundZ !== null && point.z > foundZ + 1e-6) break;
-      for (const orientation of ors) {
-        const dimL = orientation[0];
-        const dimW = orientation[1];
-        const dimH = orientation[2];
-        if (!canPassDoor(dimW, dimH)) continue;
-        const candidate: Placement = {
+      if (point.x < bounds.x0 - 0.01 || point.y < bounds.y0 - 0.01 || point.z < bounds.z0 - 0.01) continue;
+      for (const choice of choices) {
+        const [dimL, dimW, dimH] = choice.dims;
+        const right = point.x + dimL;
+        if (right > bounds.x1 + 0.01 || point.y + dimW > bounds.y1 + 0.01 || point.z + dimH > bounds.z1 + 0.01) continue;
+        if (zone && (point.x < zone.x0 - 0.01 || right > zone.x1 + 0.01)) continue;
+        const candidate = {
           x: point.x,
           y: point.y,
           z: point.z,
@@ -803,36 +851,34 @@ export function pack(
           weight: item.weight,
           maxLayers: item.maxLayers,
           refId: item.refId,
-          support: { ratio: 0, centerSupported: false, supporters: [], depth: 1 },
-          deltas: new Map(),
         };
-        if (candidate.x + dimL > bounds.x1 + 0.01 || candidate.y + dimW > bounds.y1 + 0.01 || candidate.z + dimH > bounds.z1 + 0.01) {
+        if (choice.code) {
+          const parts = checkWedgePlacement(container, wedgeUnitParts(item, candidate, choice), spec, gap);
+          if (!parts) continue;
+          const score = placementScore(candidate, item);
+          if (score < bestScore) {
+            bestScore = score;
+            bestPlacement = { ...candidate, support: parts[0].support, deltas: parts[0].deltas, wedgeParts: parts };
+          }
+          foundZ ??= point.z;
           continue;
         }
-        if (candidate.x < bounds.x0 - 0.01 || candidate.y < bounds.y0 - 0.01 || candidate.z < bounds.z0 - 0.01) continue;
-        const zone = zoneOf(item);
-        if (zone && (candidate.x < zone.x0 - 0.01 || candidate.x + dimL > zone.x1 + 0.01)) continue;
-        if (
-          clearanceNeighborsSafe(container, candidate, gap).some((other) =>
-            clearanceOverlapSafe(candidate, other, gap)
-          )
-        ) {
-          continue;
+        let supported = candidate as PackedItem;
+        if (fastBox) {
+          if (hash.hasBoxCollision(candidate, gap) || hash.hasBoxAbove(candidate)) continue;
+        } else {
+          if (clearanceNeighbors(container, candidate, gap).some((other) => clearanceOverlap(candidate, other, gap))) continue;
+          const top = candidate.z + dimH;
+          if (hash.intersects({ x: candidate.x, y: candidate.y, z: top - PACKING_EPS, L: dimL, W: dimW, H: 2 * PACKING_EPS },
+            (other) => touchesAbove(candidate, other))) continue;
+          supported = { ...candidate, isPallet: item.isPallet, wedgePallet: item.wedgePallet,
+            palletH: item.palletH, palletL: item.palletL, palletW: item.palletW } as PackedItem;
         }
-        const topEdge = candidate.z + dimH;
-        if (
-          container.hash
-            .query({ x: candidate.x, y: candidate.y, z: topEdge - PACKING_EPS, L: dimL, W: dimW, H: 2 * PACKING_EPS })
-            .some((other) => Math.abs(other.z - topEdge) <= PACKING_EPS && overlapArea2DSafe(candidate, other) > 0)
-        ) {
-          continue;
-        }
-        const support = packingSupport(container, candidate as unknown as PackedItem);
-        if (!supportIsSafe(support, candidate as unknown as PackedItem, sameSku, noLoose)) continue;
-        const deltas = packingLoadDeltas(container, candidate as unknown as PackedItem, support, sameSku, noLoose, spec.strictStackLayers);
+        const support = packingSupport(container, supported);
+        const deltas = packingLoadDeltas(container, supported, support, sameSku, noLoose, spec.strictStackLayers);
         if (!deltas) continue;
         if (foundZ === null) foundZ = point.z;
-        const score = 1e12 * -(gridOf.get(orientation.join("|")) || 0) + placementScore(candidate, item);
+        const score = choice.gridBonus + placementScore(candidate, item);
         if (score < bestScore) {
           bestScore = score;
           bestPlacement = { ...candidate, support, deltas };
@@ -843,13 +889,14 @@ export function pack(
   }
 
   function placeItem(item: PackedItem, container: WorkContainer, placement: Placement): void {
-    const { support, deltas, ...geometry } = placement;
-    const placed = placedItem(item, geometry);
-    commitPackingSupport(container, placed, support, deltas);
-    container.items.push(placed);
-    container.usedVol += placement.L * placement.W * placement.H;
+    const { support, deltas, wedgeParts, ...geometry } = placement;
+    const placed = wedgeParts ? geometry : placedItem(item, geometry);
+    if (wedgeParts) {
+      for (const part of wedgeParts) commitPart(container, part.item, part.support, part.deltas);
+    } else {
+      commitPart(container, placed as PackedItem, support, deltas);
+    }
     container.usedWeight += item.weight;
-    container.hash.insert(placed);
     const neighborOrigins = [
       { x: placed.x + placed.L + gapL, y: placed.y, z: placed.z },
       { x: placed.x, y: placed.y + placed.W + gapW, z: placed.z },
@@ -859,21 +906,46 @@ export function pack(
       const top = supportTopAt(container, origin.x, origin.y, origin.z);
       addPoint(container, top.x, top.y, top.z);
     }
-    container.points = container.points.filter((point) => !insideBox(point.x, point.y, point.z, placed));
-    const originKey = bounds.x0.toFixed(0) + "," + bounds.y0.toFixed(0) + "," + bounds.z0.toFixed(0);
+    if (wedgeParts && hasLShapes && wedgeParts.some(({ item }) => isLShapeItem(item))) {
+      for (const { item } of wedgeParts) {
+        for (const { z, polygon } of contactFaces(item, true)) addPoint(container, polygon[0][0], polygon[0][1], z);
+      }
+      container.points = container.points.filter(({ x, y, z }) => !wedgeParts.some(({ item }) => insideBox(x, y, z, item)));
+    } else {
+      container.points = container.points.filter((point) => !inside(point.x, point.y, point.z, placed));
+    }
+    const originKey = pointKey(bounds.x0, bounds.y0, bounds.z0);
     if (!container.pointSet.has(originKey)) {
       container.points.push({ x: bounds.x0, y: bounds.y0, z: bounds.z0 });
       container.pointSet.add(originKey);
     }
     container.pointSet = new Set(
-      container.points.map((point) => point.x.toFixed(0) + "," + point.y.toFixed(0) + "," + point.z.toFixed(0))
+      container.points.map(({ x, y, z }) => pointKey(x, y, z))
     );
     prunePoints(container);
   }
 
+  function placeWedgePairAsSingles(item: PackedItem, index: number, candidates: WorkContainer[]): number {
+    const single = singleWedgeUnit(item);
+    if (zoneOf(item)) setZone(single, zoneOf(item)!, item._zoneIdx!);
+    let placed = 0;
+    for (let carton = 0; carton < 2; carton++) {
+      for (const container of candidates) {
+        const placement = findPlacement(single, container);
+        if (!placement) continue;
+        placeItem(single, container, placement);
+        if (single.group) noteGroup(single.group, container);
+        placed++;
+        break;
+      }
+    }
+    if (placed === 1) items.splice(index + 1, 0, single);
+    return placed;
+  }
+
   function unplacedReason(item: PackedItem): string {
     if ((Number(item.weight) || 0) > maxLoad) return "单件重量超过柜型限重";
-    const fits = orientations(item).filter(
+    const fits = (wedgeUnit(item)?.orientations.map((o) => o.dims) ?? orientations(item)).filter(
       (o) => o[0] <= bounds.x1 - bounds.x0 + 0.01 && o[1] <= bounds.y1 - bounds.y0 + 0.01 && o[2] <= bounds.z1 - bounds.z0 + 0.01
     );
     if (fits.length === 0) return "单件尺寸超过柜内可用空间";
@@ -894,20 +966,36 @@ export function pack(
   };
 
   let failedItem: PackedItem | undefined;
+  const failedWedgeUnits = hasWedgeUnits ? new Set<string>() : undefined;
+  let partialTrial = false;
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
+    if (fleetTrial && Date.now() > getPackingDeadline()) {
+      for (let rest = index; rest < items.length; rest++) {
+        unplaced.push(...unpackUnplacedWedge(items[rest]).map((part) => ({ ...part, reason: "试排时间预算已用完" })));
+      }
+      partialTrial = true;
+      break;
+    }
     checkPackingTime();
     if (Date.now() - startedAt > 25e3) {
       for (let rest = index; rest < items.length; rest++) {
-        unplaced.push({ ...items[rest], reason: "计算超时，未继续装载" });
+        unplaced.push(...unpackUnplacedWedge(items[rest]).map((part) => ({ ...part, reason: "计算超时，未继续装载" })));
       }
       warnings.push("计算超时(25s)，剩余 " + (items.length - index) + " 件未装入");
       break;
     }
     // Repeated boxes of a failed SKU have the same placements until the layout changes.
-    if (fleetTrial && failedItem && item.refId === failedItem.refId && item.L === failedItem.L &&
+    if (fleetTrial && !hasWedgeUnits && failedItem && item.refId === failedItem.refId && item.L === failedItem.L &&
       item.W === failedItem.W && item.H === failedItem.H && item.weight === failedItem.weight) {
       unplaced.push({ ...item, reason: "限定单柜：当前方案未找到满足尺寸、承重及堆叠条件的位置" });
+      continue;
+    }
+    const wedge = hasWedgeUnits ? wedgeUnit(item) : undefined;
+    const failureKey = wedge ? `${item.refId}:${item.count}` : "";
+    const full = spec.singleContainer && containers.length > 0;
+    if (full && failedWedgeUnits?.has(failureKey)) {
+      unplaced.push(...unpackUnplacedWedge(item).map((part) => ({ ...part, reason: "限定单柜：当前方案未找到安全位置" })));
       continue;
     }
     failedItem = undefined;
@@ -923,13 +1011,19 @@ export function pack(
         placeItem(item, container, placement);
         if (item.group) noteGroup(item.group, container);
         placed = true;
+        failedWedgeUnits?.clear();
         break;
       }
     }
     if (!placed) {
-      if (spec.singleContainer && containers.length) {
+      if (wedge?.pairId && candidates.length && placeWedgePairAsSingles(item, index, candidates) > 0) {
+        failedWedgeUnits?.clear();
+        continue;
+      }
+      if (full) {
+        if (wedge) failedWedgeUnits?.add(failureKey);
         if (fleetTrial) failedItem = item;
-        unplaced.push({ ...item, reason: "限定单柜：当前方案未找到满足尺寸、承重及堆叠条件的位置" });
+        unplaced.push(...unpackUnplacedWedge(item).map((part) => ({ ...part, reason: "限定单柜：当前方案未找到满足尺寸、承重及堆叠条件的位置" })));
         continue;
       }
       const container = newContainer();
@@ -939,15 +1033,25 @@ export function pack(
         if (item.group) noteGroup(item.group, container);
       } else {
         containers.pop();
-        unplaced.push({ ...item, reason: unplacedReason(item) });
+        if (wedge?.pairId) {
+          const single = singleWedgeUnit(item);
+          if (zoneOf(item)) setZone(single, zoneOf(item)!, item._zoneIdx!);
+          items.splice(index + 1, 0, single, single);
+        } else unplaced.push(...unpackUnplacedWedge(item).map((part) => ({ ...part, reason: unplacedReason(item) })));
       }
     }
   }
 
   const interiorVol = contL * contW * spec.h;
-  for (const container of containers) {
-    recomputeContainer(container, spec, gap, interiorVol, maxLoad, true);
-    clearPackingInternals(container);
+  const trialDeadline = getPackingDeadline();
+  if (fleetTrial) setPackingDeadline(Infinity);
+  try {
+    for (const container of containers) {
+      recomputeContainer(container, spec, gap, interiorVol, maxLoad, true);
+      clearPackingInternals(container);
+    }
+  } finally {
+    if (fleetTrial) setPackingDeadline(trialDeadline);
   }
   if (unplaced.length) {
     warnings.push(
@@ -959,6 +1063,7 @@ export function pack(
   return {
     containers,
     unplaced: unplaced as UnplacedItem[],
+    ...(partialTrial ? { budgetExhausted: true } : {}),
     warnings,
     spec,
     gap,
@@ -967,39 +1072,48 @@ export function pack(
   };
 }
 
-// 支撑函数以小包装适配 Placement（运行时字段完全一致）
-function clearanceNeighborsSafe(container: SupportState, box: PlacementLike, gap: number): PackedItem[] {
-  return container.hash.query({
-    x: box.x - gap,
-    y: box.y - gap,
-    z: box.z,
-    L: box.L + 2 * gap,
-    W: box.W + 2 * gap,
-    H: box.H,
-  });
+interface SupportedPart {
+  item: PackedItem;
+  support: SupportResult;
+  deltas: Map<PackedItem, number>;
 }
 
-function clearanceOverlapSafe(a: PlacementLike, b: PackedItem, gap: number): boolean {
-  if (Math.min(a.z + a.H, b.z + b.H) - Math.max(a.z, b.z) <= PACKING_EPS) return false;
-  const dx = Math.max(a.x, b.x) - Math.min(a.x + a.L, b.x + b.L);
-  const dy = Math.max(a.y, b.y) - Math.min(a.y + a.W, b.y + b.W);
-  return dx < gap - PACKING_EPS && dy < gap - PACKING_EPS;
+type PlacementChoice = WedgeOrientation | { dims: [number, number, number]; gridBonus: number; code?: undefined };
+
+function touchesAbove(a: Parameters<typeof contactFaces>[0], b: PackedItem): boolean {
+  if (isLShapeItem(a) || isLShapeItem(b)) return contactFaces(a, true).some((top) => contactFaces(b, false).some((bottom) =>
+    Math.abs(top.z - bottom.z) <= PACKING_EPS && polygonIntersectionArea(top.polygon, bottom.polygon) > 0));
+  if (Math.abs(b.z - (a.z + a.H)) > PACKING_EPS) return false;
+  if (isWedgeItem(a) || isWedgeItem(b)) return contactFaces(a, true).some((top) => contactFaces(b, false).some((bottom) =>
+    polygonIntersectionArea(top.polygon, bottom.polygon) > 0));
+  return Math.min(a.x + a.L, b.x + b.L) > Math.max(a.x, b.x) && Math.min(a.y + a.W, b.y + b.W) > Math.max(a.y, b.y);
 }
 
-function overlapArea2DSafe(a: PlacementLike, b: PackedItem): number {
-  return (
-    Math.max(0, Math.min(a.x + a.L, b.x + b.L) - Math.max(a.x, b.x)) *
-    Math.max(0, Math.min(a.y + a.W, b.y + b.W) - Math.max(a.y, b.y))
-  );
+function checkWedgePlacement(state: SupportState, parts: PackedItem[], spec: ContainerSpec, gap: number): SupportedPart[] | null {
+  const checked: SupportedPart[] = [];
+  for (const item of parts) {
+    if (item.W > (spec.doorW || spec.w) + PACKING_EPS || item.H > (spec.doorH || spec.h) + PACKING_EPS) return null;
+    if (clearanceNeighbors(state, item, gap).some((other) => clearanceOverlap(item, other, gap) || touchesAbove(item, other))) return null;
+    const prior = checked[0];
+    if (prior && clearanceOverlap(item, prior.item, gap)) return null;
+    const seamBase = prior?.item;
+    const support = packingSupport(state, item, seamBase);
+    if (prior) (state.supports ??= new Map()).set(prior.item, prior.support);
+    const deltas = packingLoadDeltas(state, item, support, spec.sameSkuStackOnly, spec.noLooseOnPallet,
+      spec.strictStackLayers, prior?.deltas);
+    if (prior) state.supports!.delete(prior.item);
+    if (!deltas) return null;
+    item.stackDepth = support.depth;
+    checked.push({ item, support, deltas });
+  }
+  return checked;
 }
 
-interface PlacementLike {
-  x: number;
-  y: number;
-  z: number;
-  L: number;
-  W: number;
-  H: number;
+function commitPart(state: WorkContainer, item: PackedItem, support: SupportResult, deltas: Map<PackedItem, number>): void {
+  commitPackingSupport(state, item, support, deltas);
+  state.items.push(item);
+  state.hash.insert(item);
+  state.usedVol += state.hasWedge ? itemVolume(item) : item.L * item.W * item.H;
 }
 
 function clearPackingInternals(container: ContainerResult): void {
@@ -1008,7 +1122,16 @@ function clearPackingInternals(container: ContainerResult): void {
   delete record.points;
   delete record.pointSet;
   delete record.supportLinks;
-  for (const item of container.items) delete (item as unknown as Record<string, unknown>)._tag;
+  delete record.hasWedge;
+  delete record.supports;
+  delete record.loads;
+  for (const item of container.items) {
+    delete item._tag;
+    if ((item.shape && item.shape !== "box") || item.wedgePallet) {
+      delete item._zone;
+      delete item._zoneIdx;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1022,6 +1145,7 @@ export function packUniformGrid(
   order: PackOrder,
   sample: PackedItem
 ): PackingResult | null {
+  if (wedgeUnit(sample)) return packWedgeGrid(items, spec, gap, order, sample);
   const contL = +spec.l;
   const contW = +spec.w;
   const contH = usableHeight(spec);
@@ -1287,12 +1411,76 @@ export function packUniformGrid(
   };
 }
 
+function packWedgeGrid(items: PackedItem[], spec: ContainerSpec, gap: number, order: PackOrder, sample: PackedItem, fleetTrial = false): PackingResult | null {
+  const info = wedgeUnit(sample)!;
+  const interiorVol = spec.l * spec.w * spec.h;
+  const maxLoad = spec.maxLoad;
+  const options = wedgeGridPlans(info.good!, spec, gap, !!info.pairId, spec.uniformOrientation ? info.single[0]?.code : undefined).slice(0, 3);
+  if (!options.length) return null;
+  const selected = Math.min(Math.max(0, planIndex | 0), options.length - 1);
+  const plan = options[selected];
+  const single = singleWedgeUnit(sample);
+  const demand = items.reduce((sum, item) => sum + item.count, 0);
+  const containers: ContainerResult[] = [];
+  let remaining = demand;
+  let truncated = false;
+  while (remaining && (!spec.singleContainer || !containers.length)) {
+    const container: ContainerResult = { index: containers.length, items: [], usedVol: 0, usedWeight: 0, warnings: [], spec, loadRate: 0 };
+    let room = Math.min(remaining, plan.total);
+    const put = (cell: (typeof plan.cells)[number], column: number, row: number, z: number, paired: boolean) => {
+      const orientation = paired ? cell.orientation : info.single.find(({ code }) => code === cell.orientation.code)!;
+      const [L, W, H] = orientation.dims;
+      const [length, width] = cell.orientation.dims;
+      const x = cell.x + (order === "door" ? cell.nx - column - 1 : column) * (length + gap);
+      const y = cell.y + row * (width + gap);
+      const parts = wedgeUnitParts(paired ? sample : single, { x, y, z, L, W, H }, orientation,
+        paired ? `${sample.refId}:${demand - remaining + container.items.length + 1}` : undefined);
+      container.items.push(...parts);
+      room -= parts.length;
+    };
+    for (const cell of plan.cells) {
+      const height = cell.orientation.dims[2];
+      for (let level = 0; level < cell.pairs + cell.singles && room; level++) {
+        for (let row = 0; row < cell.ny && room; row++) {
+          for (let column = 0; column < cell.nx && room; column++) {
+            if (!(container.items.length & 63) && Date.now() > getPackingDeadline()) {
+              if (!fleetTrial) checkPackingTime();
+              truncated = true;
+              room = 0;
+              break;
+            }
+            put(cell, column, row, level * height, level < cell.pairs && room > 1);
+          }
+        }
+      }
+    }
+    if (!container.items.length) break;
+    const trialDeadline = getPackingDeadline();
+    if (fleetTrial) setPackingDeadline(Infinity);
+    try {
+      recomputeContainer(container, spec, gap, interiorVol, maxLoad, true);
+    } finally {
+      if (fleetTrial) setPackingDeadline(trialDeadline);
+    }
+    containers.push(container);
+    remaining -= container.items.length;
+    if (truncated) break;
+  }
+  const reason = truncated ? "试排时间预算已用完" : "限定单柜：当前方案容量不足";
+  const loose = unpackUnplacedWedge(single)[0];
+  const unplaced = Array.from({ length: remaining }, () => ({ ...loose, reason }));
+  const volume = itemVolume(loose);
+  return { containers, unplaced, warnings: [], spec, gap, interiorVol, maxLoad,
+    ...(truncated ? { budgetExhausted: true } : {}),
+    _plans: options.map(({ cells, total }) => ({ desc: cells[0].orientation.dims.join("×"), total, loadRate: total * volume / interiorVol })), _planSel: selected };
+}
+
 // ---------------------------------------------------------------------------
 // 自动数量（calculateAutoQuantity）
 // ---------------------------------------------------------------------------
 
 export function autoQuantityUpperBound(good: Goods, spec: ContainerSpec, gap: number): number {
-  const unitVolume = toMm(good.l) * toMm(good.w) * toMm(good.h);
+  const unitVolume = goodVolume(good);
   if (!(unitVolume > 0)) return 0;
   let bound = Math.floor(((spec.l - 2 * gap) * (spec.w - 2 * gap) * usableHeight(spec)) / unitVolume);
   if (toGrams(good.weight) > 0) {
@@ -1320,6 +1508,12 @@ export function calculateAutoQuantity(
   }
   let lo = 0;
   let hi = upper;
+  if (isWedgeGood(good) && !good.isPallet && goodsList.length === 1 && !spec.zonePacking) {
+    const candidates = wedgeGridPlans(good, spec, gap);
+    const plans = (spec.uniformOrientation && candidates[0] ? wedgeGridPlans(good, spec, gap, true, candidates[0].code) : candidates).slice(0, 3);
+    const plan = plans[Math.min(Math.max(0, planIndex | 0), plans.length - 1)];
+    if (plan) return { qty: Math.min(upper, plan.total) };
+  }
   const originalQty = good.qty;
   const orderList = [order, ...PACK_ORDERS.filter((o) => o !== order)];
   try {
@@ -1327,7 +1521,7 @@ export function calculateAutoQuantity(
       checkPackingTime();
       const mid = Math.ceil((lo + hi) / 2);
       good.qty = mid;
-      const units = buildItems(goodsList, spec);
+      const units = buildItems(goodsList, { ...spec, gap });
       let fits = false;
       for (const candidateOrder of orderList) {
         const result = pack(units, spec, gap, candidateOrder);
@@ -1441,7 +1635,7 @@ export function packFleet(job: PackingJob, onProgress?: PackingProgressObserver)
   if (!job.fleet.length) throw new Error("请至少选择一种可用货柜");
   setPackingLang(job.lang);
   setPlanIndex(job.planIndex);
-  validateGoodsInput(job.goods);
+  validateGoodsInput(job.goods, job.lang);
   if (!job.goods.length || job.goods.some((good) => !isValidGoodSize(good))) {
     throw new Error("请为全部货物填写有效的长、宽、高");
   }
@@ -1497,7 +1691,7 @@ export function runPackingJob(
   setPackingDeadline(Date.now() + budget);
   try {
     progress?.start("prepare", progress.text("checkingCargo"));
-    validateGoodsInput(job.goods);
+    validateGoodsInput(job.goods, job.lang);
     const goodsList: Goods[] = job.goods.map((good) => ({ ...good }));
     setPlanIndex(Math.max(0, Number(job.planIndex) || 0));
     if (!goodsList.length || goodsList.some((good) => !isValidGoodSize(good))) {
@@ -1512,7 +1706,7 @@ export function runPackingJob(
       }
     }
     for (const good of goodsList) {
-      if (good.isPallet) continue;
+      if (good.isPallet || isWedgeGood(good)) continue;
       const locked = resolveOrientationLock(good, spec, gap);
       if (locked) (good as unknown as Record<string, unknown>).lockedOrientation = locked;
     }
@@ -1529,7 +1723,7 @@ export function runPackingJob(
       autoGoods[0].qty = estimate.qty;
       autoFilled = { name: autoGoods[0].name, qty: estimate.qty };
     }
-    const units = buildItems(goodsList, spec);
+    const units = buildItems(goodsList, { ...spec, gap });
     if (!units.length) throw new Error("请先录入有效货物");
     if (autoFilled) {
       progress?.finish("auto", progress.text("unitCount", { units: autoFilled.qty }));
