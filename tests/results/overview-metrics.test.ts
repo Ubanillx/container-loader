@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { countDetailRows } from "@/components/results/DetailTable";
 import { collectWarnings } from "@/components/results/WarningsBox";
+import { deriveResultMetrics } from "@/components/results/resultMetrics";
 import { useAppStore } from "@/lib/store";
 import type { ContainerResult, PackingResult } from "@/lib/packing/types";
 import { containerSpec } from "../packing/fixtures";
@@ -30,6 +31,13 @@ describe("overview scope", () => {
       selection: null, focus: null, skuFocus: null,
     });
   });
+
+  it.each([{}, [null], [{ order: "inside", loadRate: "0.5" }]].map((orderComparison) => ({ orderComparison })))(
+    "ignores corrupt saved order comparisons $orderComparison", ({ orderComparison }) => {
+    const saved = { ...result([container(0)]), wonOrder: "inside", orderComparison } as PackingResult;
+    expect(deriveResultMetrics(saved, []).orderTieSummary).toBeNull();
+    },
+  );
 
   it("switches between single and all while clearing transient focus", () => {
     useAppStore.getState().setSelection({ containerIdx: 1, itemIdx: 0 });

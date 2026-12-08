@@ -64,4 +64,18 @@ describe("fleet form configuration", () => {
     expect(containerSourceSignature({ ...initial, fleet: [{ ...initial.fleet[0], maxCount: 4 }] })).not.toBe(signature);
     expect(getFleetDimensionErrors({ ...custom.dimensions!, doorW: 2390, doorH: 0 })).toEqual({ doorW: "doorLimit", doorH: "positive" });
   });
+
+  it("resets desktop top clearance when the target mode's cabinet is too short", () => {
+    const initial = useAppStore.getInitialState();
+    const { container } = initial;
+    const short = { ...custom, type: "Short", dimensions: { ...custom.dimensions!, h: 400, doorH: 400 } };
+    try {
+      useAppStore.setState({ mode: "auto", container: { ...container, topGap: 399.6 }, manualSource: short });
+      useAppStore.getState().setMode("manual");
+      expect(useAppStore.getState()).toMatchObject({ mode: "manual", container: { ch: 400, topGap: 0 } });
+      useAppStore.setState({ fleet: [custom, short], container: { ...container, topGap: 399.6 } });
+      useAppStore.getState().setMode("auto");
+      expect(useAppStore.getState()).toMatchObject({ mode: "auto", container: { ch: custom.dimensions!.h, topGap: 0 } });
+    } finally { useAppStore.setState(initial); }
+  });
 });

@@ -20,7 +20,7 @@ import type {
   PlanOption,
   UnplacedItem,
 } from "./types";
-import { applyHandlingMarks, effectiveOrientationCodes, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
+import { applyHandlingMarks, clearDerivedHandlingMarks, effectiveOrientationCodes, manualOrientationLock, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
 import { solveFleet } from "./fleetSolver";
 import { createPackingProgress, type PackingProgressObserver } from "./progress";
 import {
@@ -144,9 +144,15 @@ export function isValidGoodSize(good: Pick<Goods, "l" | "w" | "h">): boolean {
 export function buildItems(goodsList: Goods[], palletSpec: PalletSpec & Partial<ContainerSpec> & { gap?: number }): PackedItem[] {
   validateGoodsInput(goodsList);
   const out: PackedItem[] = [];
-  for (const good of goodsList) {
+  for (const input of goodsList) {
+    const good = palletSpec.legacyCartonLayout ? input : { ...input };
+    if (!palletSpec.legacyCartonLayout) clearDerivedHandlingMarks(good);
     applyHandlingMarks(good);
     const wedge = isWedgeGood(good);
+    if (!palletSpec.legacyCartonLayout && !good.isPallet && !wedge) {
+      good.lockedOrientation = palletSpec.gap === undefined ? manualOrientationLock(good) :
+        resolveOrientationLock(good, { ...palletSpec, w: palletSpec.w ?? palletSpec.doorW }, palletSpec.gap);
+    }
     const dimL = wedge ? good.l : toMm(good.l);
     const dimW = wedge ? good.w : toMm(good.w);
     const dimH = wedge ? good.h : toMm(good.h);
@@ -166,7 +172,8 @@ export function buildItems(goodsList: Goods[], palletSpec: PalletSpec & Partial<
         good.palletResolvedLayers = wedgePlan.layers;
         good.palletLayerNote = wedgePlan.reason;
       }
-      const layout = wedgePlan?.layout ?? palletLevelLayout(palletL, palletW, dimL, dimW, Number(good.palletPerLayer));
+      const layout = wedgePlan?.layout ?? palletLevelLayout(palletL, palletW, dimL, dimW, Number(good.palletPerLayer),
+        palletSpec.legacyCartonLayout || good.allowRotate !== false);
       const resolvedLayers = toCount(good.palletResolvedLayers);
       if (!(perLayer > 0 && resolvedLayers > 0 && layout)) continue;
       const perPallet = Math.max(1, toCount(good.perPallet) || perLayer * resolvedLayers);
@@ -1505,7 +1512,8 @@ export function calculateAutoQuantity(
   spec: ContainerSpec,
   gap: number,
   order: PackOrder,
-  goodsList: Goods[]
+  goodsList: Goods[],
+  legacyCartonLayout = false,
 ): { qty: number; error?: string } {
   const upper = autoQuantityUpperBound(good, spec, gap);
   if (!(upper > 0)) {
@@ -1532,7 +1540,7 @@ export function calculateAutoQuantity(
       checkPackingTime();
       const mid = Math.ceil((lo + hi) / 2);
       good.qty = mid;
-      const units = buildItems(goodsList, { ...spec, gap });
+      const units = buildItems(goodsList, { ...spec, gap, legacyCartonLayout });
       let fits = false;
       for (const candidateOrder of orderList) {
         const result = pack(units, spec, gap, candidateOrder);
@@ -1653,7 +1661,10 @@ export function packFleet(job: PackingJob, onProgress?: PackingProgressObserver)
   const goods = job.goods.map((good) => ({ ...good }));
   const auto = goods.filter((good) => toCount(good.qty) === 0);
   if (auto.length > 1) throw new Error("每次只能有一个货物数量留空或填 0");
-  goods.forEach(applyHandlingMarks);
+  for (const good of goods) {
+    clearDerivedHandlingMarks(good);
+    applyHandlingMarks(good);
+  }
   const fixed = goods.filter((good) => toCount(good.qty) > 0);
   const options = job.fleet.map((option) => ({
     ...option,
@@ -1684,11 +1695,16 @@ export function runPackingJob(
 ): PackingJobOutput {
   if (job.fleet) {
     const result = packFleet(job, onProgress);
-    const goods = job.goods.map((good) => ({ ...good, ...(result.autoFilled && toCount(good.qty) === 0 ? { qty: result.autoFilled.qty } : {}) }));
+    const goods = job.goods.map((good) => {
+      const updated = { ...good, ...(result.autoFilled && toCount(good.qty) === 0 ? { qty: result.autoFilled.qty } : {}) };
+      clearDerivedHandlingMarks(updated);
+      return applyHandlingMarks(updated);
+    });
     return { result, goods };
   }
   setPackingLang(job.lang);
   const spec = packingSpec(job, job.spec);
+  const legacyCartonLayout = !job.palletCartonRules;
   const gap = job.gap;
   if (job.sameSkuStackOnly !== undefined) spec.sameSkuStackOnly = !!job.sameSkuStackOnly;
   if (job.uniformOrientation !== undefined) spec.uniformOrientation = !!job.uniformOrientation;
@@ -1709,17 +1725,20 @@ export function runPackingJob(
       throw new Error("请为全部货物填写有效的长、宽、高");
     }
     for (const good of goodsList) {
+      if (!legacyCartonLayout) clearDerivedHandlingMarks(good);
       applyHandlingMarks(good);
-      if (good.isPallet && !(syncPalletQuantity(good, spec) > 0)) {
+      if (good.isPallet && !(syncPalletQuantity(good, { ...spec, legacyCartonLayout }) > 0)) {
         throw new Error(
           "货物「" + good.name + "」托盘配置无效：" + (good.palletLayerNote || "请核对尺寸、门高和承重")
         );
       }
     }
-    for (const good of goodsList) {
-      if (good.isPallet || isWedgeGood(good)) continue;
-      const locked = resolveOrientationLock(good, spec, gap);
-      if (locked) (good as unknown as Record<string, unknown>).lockedOrientation = locked;
+    if (legacyCartonLayout) {
+      for (const good of goodsList) {
+        if (good.isPallet || isWedgeGood(good)) continue;
+        const locked = resolveOrientationLock({ ...good, doNotRoll: false }, spec, gap);
+        if (locked) good.lockedOrientation = locked;
+      }
     }
     const autoGoods = goodsList.filter((good) => toCount(good.qty) === 0);
     if (autoGoods.length > 1) throw new Error("每次只能有一个货物数量留空或填 0");
@@ -1729,12 +1748,12 @@ export function runPackingJob(
         skus: goodsList.length, units: goodsList.reduce((sum, good) => sum + toCount(good.qty), 0),
       }));
       progress?.start("auto", autoGoods[0].name, null);
-      const estimate = calculateAutoQuantity(autoGoods[0], spec, gap, primaryOrder, goodsList);
+      const estimate = calculateAutoQuantity(autoGoods[0], spec, gap, primaryOrder, goodsList, legacyCartonLayout);
       if (estimate.error) throw new Error(estimate.error);
       autoGoods[0].qty = estimate.qty;
       autoFilled = { name: autoGoods[0].name, qty: estimate.qty };
     }
-    const units = buildItems(goodsList, { ...spec, gap });
+    const units = buildItems(goodsList, { ...spec, gap, legacyCartonLayout });
     if (!units.length) throw new Error("请先录入有效货物");
     if (autoFilled) {
       progress?.finish("auto", progress.text("unitCount", { units: autoFilled.qty }));

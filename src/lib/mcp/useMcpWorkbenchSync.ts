@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { applyRemoteWorkspaceSync, getClientId, getWorkspaceReplayCursor } from "@/lib/persistence";
+import { applyRemoteWorkspaceSync, getClientId, getWorkspaceReplayCursor, loadHistoryList } from "@/lib/persistence";
 import type { WorkspaceEvent } from "./events";
 
 let latestRevision = 0;
@@ -19,7 +19,8 @@ export function acceptWorkspaceEvent(event: WorkspaceEvent): void {
     recentCommands.add(key);
     if (recentCommands.size > 32) recentCommands.delete(recentCommands.values().next().value!);
   }
-  applyRemoteWorkspaceSync(event.type === "workspace_sync" ? event.snapshot : undefined, event.uiCommands);
+  applyRemoteWorkspaceSync(event.type === "workspace_sync" ? event.snapshot : undefined, event.uiCommands,
+    event.type === "workspace_sync" && event.restoreSnapshot);
   for (const listener of listeners) listener(event);
 }
 
@@ -27,6 +28,11 @@ export function useMcpWorkbenchSync(onWorkspaceEvent: (event: WorkspaceEvent) =>
   const [toast, setToast] = useState<WorkspaceEvent | null>(null);
   useEffect(() => {
     const feed = new EventSource(`/api/mcp/events?clientId=${encodeURIComponent(getClientId())}&since=${getWorkspaceReplayCursor()}`);
+    let hasOpened = false;
+    feed.addEventListener("open", () => {
+      if (hasOpened) void loadHistoryList();
+      hasOpened = true;
+    });
     const onEvent = (event: MessageEvent<string>) => {
       try { acceptWorkspaceEvent(JSON.parse(event.data) as WorkspaceEvent); }
       catch { /* A malformed event cannot block the native workbench. */ }

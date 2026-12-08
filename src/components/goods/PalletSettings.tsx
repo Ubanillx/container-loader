@@ -11,16 +11,16 @@ import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import type { Goods } from "@/lib/packing/types";
 import { dimLabel, dimToDisplay } from "@/lib/format";
-import { palletLayoutForGood, palletPlanText, wedgePalletPlan } from "@/lib/packing/pallet";
+import { palletLayoutForGood, palletPlanText, type wedgePalletPlan } from "@/lib/packing/pallet";
 import { isWedgeGood } from "@/lib/packing/wedge";
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
 import { SelectField } from "@/components/ui/SelectField";
 import {
   applyGoodsNumber,
   applyGoodsPalletFace,
-  currentPalletSpec,
   scheduleFieldRecompute,
   scheduleTheoryRecompute,
+  syncPalletGood,
   useNumberDraft,
 } from "@/lib/goodsReducer";
 
@@ -70,7 +70,7 @@ function NumberField({
   );
 }
 
-export function PalletSettings({ good }: { good: Goods }) {
+export function PalletSettings({ good, wedgePlan }: { good: Goods; wedgePlan: ReturnType<typeof wedgePalletPlan> }) {
   const { t } = useT();
   const unit = useAppStore((s) => s.unit);
   const updateGoods = useAppStore((s) => s.updateGoods);
@@ -82,7 +82,6 @@ export function PalletSettings({ good }: { good: Goods }) {
   };
 
   const wedge = isWedgeGood(good);
-  const wedgePlan = wedge && good.isPallet ? wedgePalletPlan(good, currentPalletSpec()) : null;
   const layout = good.isPallet
     ? (wedge ? wedgePlan?.layout ?? null : palletLayoutForGood(good))
     : null;
@@ -176,6 +175,7 @@ export function PalletSettings({ good }: { good: Goods }) {
             value={good.palletFace || AUTO_PALLET_FACE}
             onValueChange={(value) => {
               updateGoods(good.id, (g) => applyGoodsPalletFace(g, value === AUTO_PALLET_FACE ? "" : value));
+              syncPalletGood(good.id);
               scheduleTheoryRecompute();
             }}
             options={[

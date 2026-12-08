@@ -49,7 +49,11 @@ export function GoodsToolbar() {
         defaultName: (id) => t("goods.defaultName", { id }),
       });
       if (goods.length > 0) {
-        withInternalWrite(() => useAppStore.getState().replaceGoodsList(goods));
+        withInternalWrite(() => {
+          const store = useAppStore.getState();
+          store.replaceGoodsList(goods);
+          store.setSelectedGoodId(goods[0].id);
+        });
         syncAllPalletGoods();
         recomputeTheoryNow();
       }
@@ -63,7 +67,11 @@ export function GoodsToolbar() {
   };
 
   const handleClear = () => {
-    withInternalWrite(() => useAppStore.getState().replaceGoodsList([]));
+    withInternalWrite(() => {
+      const store = useAppStore.getState();
+      store.replaceGoodsList([]);
+      store.setSelectedGoodId(null);
+    });
     recomputeTheoryNow();
   };
 

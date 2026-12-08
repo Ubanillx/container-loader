@@ -225,8 +225,9 @@ export function applySelectedOrientations(good: Goods, codes: readonly Orientati
   if (side) good.noSideLay = false;
   if (stand) good.noStand = false;
   good.thisWayUp = !side && !stand;
-  if (good.thisWayUp) {
-    good.noSideLay = good.noStand = true;
+  if (good.thisWayUp || selected.length === 1) {
+    good.noSideLay = !side;
+    good.noStand = !stand;
     good.allowRotate = horizontal;
   }
   if (good.thisWayUp || selected.length === ORIENTATION_CODES.length) {
@@ -255,7 +256,7 @@ export function reconcileOrientationSelection(good: Goods): void {
 /** 手动朝向锁（worker manualOrientationLock），orientation 形如 "LWH" */
 export function manualOrientationLock(good: Goods): Dims | null {
   const orient = good && good.orientation;
-  if (!orient || orient === "auto") return null;
+  if (good?.doNotRoll || !orient || orient === "auto") return null;
   if (!/^[LWH]{3}$/.test(orient) || new Set(orient).size !== 3) return null;
   const l = toMm(good.l);
   const w = toMm(good.w);
@@ -263,6 +264,18 @@ export function manualOrientationLock(good: Goods): Dims | null {
   if (!(l > 0 && w > 0 && h > 0)) return null;
   const dim = { L: l, W: w, H: h } as const;
   return [dim[orient[0] as "L" | "W" | "H"], dim[orient[1] as "L" | "W" | "H"], dim[orient[2] as "L" | "W" | "H"]];
+}
+
+export function clearDerivedHandlingMarks(good: Goods): void {
+  // Older snapshots can encode these two marks through their derived flags.
+  good.thisWayUp ??= !good.allowSide;
+  good.doNotStack ??= good.stackable === false;
+  delete good.lockedOrientation;
+  delete good.allowSide;
+  delete good.allowSideW;
+  delete good.allowStandL;
+  delete good.allowSideTop;
+  delete good.stackable;
 }
 
 /** uniformOrientation：在可过门朝向中选单柜估算数量最大者 */
@@ -327,7 +340,7 @@ export function resolveOrientationLock(
   gap: number,
   allowedOrientationCodes?: readonly OrientationCode[],
 ): Dims | null {
-  if (!good || good.isPallet) return null;
+  if (!good || good.isPallet || good.doNotRoll) return null;
   const codes = allowedOrientationCodes ?? (good.allowedOrientations?.length ? effectiveOrientationCodes(good) : undefined);
   const locked = manualOrientationLock(good);
   if (locked && (!codes || codes.some((code) => code === good.orientation))) {

@@ -36,6 +36,19 @@ export function setPackingDeadline(deadline: number): void {
   packingDeadline = deadline;
 }
 
+export function withPackingBudget<T>(ms: number, run: () => T): T {
+  const previous = packingDeadline;
+  packingDeadline = Math.min(previous, Date.now() + ms);
+  try {
+    checkPackingTime();
+    const result = run();
+    checkPackingTime();
+    return result;
+  } finally {
+    packingDeadline = previous;
+  }
+}
+
 export function checkPackingTime(): void {
   if (Date.now() > packingDeadline) {
     const err = new Error("计算达到时间预算，请减少货物数量或改用托盘模式") as Error & { code?: string };
@@ -266,6 +279,21 @@ export interface SupportState {
   supports?: Map<PackedItem, SupportResult>;
   loads?: Map<PackedItem, Load>;
   floor?: Point2[];
+}
+
+export function exceedsStrictStackLayers(state: SupportState, item: PackedItem, support: SupportResult): boolean {
+  if (item.maxLayers && support.depth > item.maxLayers) return true;
+  const depths = new Map<PackedItem, number>();
+  const pending = support.supporters.map(({ box }) => ({ box, depth: 2 }));
+  while (pending.length) {
+    checkPackingTime();
+    const { box, depth } = pending.pop()!;
+    if (depth <= (depths.get(box) ?? 0)) continue;
+    if (box.maxLayers && depth > box.maxLayers) return true;
+    depths.set(box, depth);
+    for (const link of state.supportLinks.get(box) ?? []) pending.push({ box: link.box, depth: depth + 1 });
+  }
+  return false;
 }
 
 function contactHull(vertices: Point2[]): Point2[] {
@@ -860,10 +888,10 @@ export interface ValidationResult {
   usedVol: number;
 }
 
-function shapeCellSize(items: PackedItem[]): number {
-  if (!items.length) return 500;
-  const sample = items[Math.floor(items.length / 2)];
-  return Math.max(50, Math.min(500, Math.max(sample.L, sample.W, sample.H)));
+export function validationCellSize(items: PackedItem[], gap: number, preferred = 500): number {
+  // Keep an extreme but valid dimension from allocating billions of hash cells.
+  const maxSpan = items.reduce((largest, { L, W, H }) => Math.max(largest, L, W, H), 0);
+  return Math.max(preferred, (maxSpan + 2 * gap) / 4);
 }
 
 type LayoutIssue = (box: PackedItem, error: string) => void;
@@ -871,29 +899,41 @@ type LayoutIssue = (box: PackedItem, error: string) => void;
 /** Build all contacts before calculating layer depths, cumulative load and moments. */
 export function validateShapeLayout(items: PackedItem[], spec: Pick<ContainerSpec, "strictStackLayers" | "sameSkuStackOnly" | "noLooseOnPallet">,
   gap: number, fail: LayoutIssue, floor?: Point2[]): void {
-  const state: SupportState = { items, hash: new SpatialHash(shapeCellSize(items)), supportLinks: new Map(), hasWedge: true, floor };
+  const sample = items[Math.floor(items.length / 2)];
+  const preferred = sample ? Math.max(50, Math.min(500, Math.max(sample.L, sample.W, sample.H))) : 500;
+  const state: SupportState = { items, hash: new SpatialHash(validationCellSize(items, gap, preferred)), supportLinks: new Map(), hasWedge: true, floor };
   const indices = new Map<PackedItem, number>();
   for (const [index, item] of items.entries()) {
+    if (!(index & 255)) checkPackingTime();
     indices.set(item, index);
     state.hash.insert(item);
   }
-  let collision = false;
+  const colliding = new Set<PackedItem>();
   for (const [index, item] of items.entries()) {
     if (!(index & 255)) checkPackingTime();
     for (const other of clearanceNeighbors(state, item, gap)) {
+      if (colliding.has(item) && colliding.has(other)) continue;
       if (indices.get(other)! < index && clearanceOverlap(item, other, gap)) {
-        fail(item, `与其他货物「${other.name}」重叠或水平间隙不足`);
-        collision = true;
-        break;
+        if (!colliding.has(item)) fail(item, `与其他货物「${other.name}」重叠或水平间隙不足`);
+        if (!colliding.has(other)) fail(other, `与其他货物「${item.name}」重叠或水平间隙不足`);
+        colliding.add(item);
+        colliding.add(other);
       }
     }
   }
-  if (collision) return;
+  state.items = items.filter((item) => !colliding.has(item));
+  if (colliding.size) {
+    state.hash = new SpatialHash(validationCellSize(state.items, gap, preferred));
+    for (const item of state.items) state.hash.insert(item);
+  }
   const supports = new Map<PackedItem, SupportResult>();
-  for (const item of items) supports.set(item, shapeSupport(state, item));
+  for (const [index, item] of state.items.entries()) {
+    if (!(index & 255)) checkPackingTime();
+    supports.set(item, shapeSupport(state, item));
+  }
   const ordered = supportTopology(supports);
   if (!ordered) {
-    fail(items[0], "支撑图存在循环，无法确定安全载荷路径");
+    fail(state.items[0], "支撑图存在循环，无法确定安全载荷路径");
     return;
   }
   for (let i = ordered.length - 1; i >= 0; i--) {
@@ -1021,7 +1061,7 @@ function revalidateBoxes(
   const state: SupportState = {
     hasWedge: false,
     items: [],
-    hash: new SpatialHash(500),
+    hash: new SpatialHash(validationCellSize(container.items, gap)),
     supportLinks: new Map(),
   };
   const ordered = container.items

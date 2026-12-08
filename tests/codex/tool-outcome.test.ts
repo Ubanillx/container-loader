@@ -35,4 +35,27 @@ describe("Codex tool row summaries", () => {
     expect(describeToolOutcome("run_packing", { result: null })).toBeUndefined();
     expect(describeToolOutcome("unknown", parseToolResult("not JSON"))).toBeUndefined();
   });
+
+  it.each([
+    ["select_container", { viewScope: "all" }, "containerOverview"],
+    ["set_workspace_settings", { shade: true }, "workspaceSettings"],
+    ["get_theory_capacity", { capacities: [{}] }, "theoryCapacity", 1],
+    ["get_container_items", { items: [{}, {}] }, "containerItems", 2],
+    ["edit_packed_item", { action: "rotate" }, "packedItemRotated"],
+    ["edit_packed_item", { action: "delete" }, "packedItemDeleted"],
+    ["set_manual_plan", { manualCount: 3 }, "manualPlan", 3],
+    ["set_manual_plan", { manualCount: 3, valid: false, errorCount: 2 }, "manualErrors", 2],
+    ["validate_manual_plan", { valid: true, errorCount: 0, okCount: 2 }, "manualPassed", 2],
+    ["update_history", { item: { id: "plan" } }, "historyUpdated"],
+    ["delete_history", { deletedId: "plan" }, "historyDeleted"],
+    ["delete_history", { clearedCount: 0 }, "historyCleared", 0],
+    ["export_packing_plan", { containers: [] }, "exportJson"],
+    ["export_packing_plan", { filename: "plan.xlsx" }, "exportExcel"],
+  ])("summarizes %s and localizes the outcome", (tool, result, key, count?: number) => {
+    expect(describeToolOutcome(tool, result)).toEqual(count === undefined ? { key } : { key, values: { count } });
+    for (const lang of ["zh-CN", "en", "ja"] as const) {
+      expect(translate(lang, `lab.outcome.${key}`, { count: count ?? 0 })).not.toMatch(/^lab\.|\{count\}/);
+      expect(translate(lang, `lab.tool.${tool}`)).not.toMatch(/^lab\./);
+    }
+  });
 });

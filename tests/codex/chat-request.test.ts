@@ -102,9 +102,10 @@ it("passes uploaded bytes and document metadata to turn/start without inserting 
     await codexSessions.chat(endpoint, clientId, input);
     const cwd = path.join(directory, "workspaces", clientId);
     const threadParams = request.mock.calls.find(([method]) => method === "thread/start")?.[1];
-    expect(threadParams).toMatchObject({ cwd, approvalPolicy: "never", config: {
-      "features.shell_tool": process.platform === "linux", "shell_environment_policy.inherit": "none",
-    } });
+    expect(threadParams).toMatchObject({ cwd, approvalPolicy: "never",
+      developerInstructions: expect.stringMatching(/严禁将三角箱、梯形箱或 L 型箱拆成多个方箱\/阶梯方箱近似[\s\S]*triangle[\s\S]*trapezoid[\s\S]*l_shaped[\s\S]*allowWedgePair[\s\S]*container-loader:\/\/guide\/usage/),
+      config: { "features.shell_tool": process.platform === "linux", "shell_environment_policy.inherit": "none" },
+    });
     const params = request.mock.calls.find(([method]) => method === "turn/start")?.[1];
     if (process.platform === "linux") {
       expect(threadParams).toMatchObject({ permissions: "container-loader-workspace", runtimeWorkspaceRoots: [cwd], config: {

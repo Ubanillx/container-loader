@@ -121,6 +121,8 @@ export interface FleetPlanEntry { type: string; count: number }
 
 export interface PackingJob {
   fleet?: FleetOption[];
+  /** Legacy single-container callers can omit this to keep their rectangular pallet contract. */
+  palletCartonRules?: boolean;
   /** 柜队总数上限；省略时只受各柜型库存与计算预算约束 */
   fleetMaxTotal?: number;
   /** 深拷贝快照；结果返回后需与主线程当前值比较，不一致则丢弃结果 */
@@ -146,6 +148,7 @@ export interface PackingJob {
 export interface PackedItem {
   refId: number;
   name: string;
+  orient?: Exclude<Orientation, "auto">;
   L: number;
   W: number;
   H: number;

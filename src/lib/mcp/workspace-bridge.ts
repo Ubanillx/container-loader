@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { getWorkspaceSession, saveWorkspaceSession } from "@/lib/server/historyDb";
 import { RequestInputError } from "@/lib/server/workbenchRequest";
 import type { WorkspaceSnapshot } from "@/lib/persistence";
-import type { WorkspaceEvent } from "./events";
+import { isViewSelection, type WorkspaceEvent } from "./events";
 
 interface Bridge {
   clients: Map<string, { bus: EventEmitter; connections: number }>;
@@ -42,6 +42,7 @@ export function readWorkspace(clientId: string): WorkspaceSnapshot | null {
 }
 
 type EventMeta = Pick<WorkspaceEvent, "uiCommands" | "sourceTool" | "summary">;
+export type StoredToolSnapshot = WorkspaceSnapshot & { mcpEvent?: EventMeta; mcpReplay?: { revision: number; event: EventMeta } };
 
 export function writeWorkspace(clientId: string, snapshot: WorkspaceSnapshot, meta?: EventMeta): WorkspaceSnapshot {
   const previous = getWorkspaceSession(clientId);
@@ -50,17 +51,37 @@ export function writeWorkspace(clientId: string, snapshot: WorkspaceSnapshot, me
   }
   const updatedAt = Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1);
   const saved = { ...snapshot, updatedAt };
-  // Store the latest tool event alongside its snapshot so reconnects can replay the same revision.
-  saveWorkspaceSession(clientId, updatedAt, meta ? { ...saved, mcpEvent: meta } : saved);
-  if (meta) bridge.clients.get(clientId)?.bus.emit("event", { type: "workspace_sync", clientId, updatedAt, snapshot: saved, ...meta } satisfies WorkspaceEvent);
-  return saved;
+  const prior = previous?.payload as StoredToolSnapshot | undefined;
+  // A view selection can follow a calculation the browser missed while disconnected.
+  const replay = meta && isViewSelection(meta.uiCommands) ? prior?.mcpReplay ?? (
+    prior?.mcpEvent && !isViewSelection(prior.mcpEvent.uiCommands) ? { revision: prior.updatedAt, event: prior.mcpEvent } : undefined
+  ) : undefined;
+  const payload: StoredToolSnapshot = saved;
+  delete payload.mcpEvent;
+  delete payload.mcpReplay;
+  saveWorkspaceSession(clientId, updatedAt, meta ? { ...payload, mcpEvent: meta, mcpReplay: replay } : payload);
+  if (meta) bridge.clients.get(clientId)?.bus.emit("event", { type: "workspace_sync", clientId, updatedAt, snapshot: payload, ...meta } satisfies WorkspaceEvent);
+  return payload;
 }
 
 export function getWorkspaceReplay(clientId: string, lastEventId: number): WorkspaceEvent | null {
-  const saved = readWorkspace(clientId) as (WorkspaceSnapshot & { mcpEvent?: EventMeta }) | null;
+  const saved = readWorkspace(clientId) as StoredToolSnapshot | null;
   if (!saved?.mcpEvent || saved.updatedAt <= lastEventId) return null;
-  const { mcpEvent, ...snapshot } = saved;
-  return { type: "workspace_sync", clientId, updatedAt: snapshot.updatedAt, snapshot, ...mcpEvent };
+  const { mcpEvent, mcpReplay, ...snapshot } = saved;
+  const uiCommands = [...mcpEvent.uiCommands];
+  if (mcpEvent.sourceTool === "focus_sku" || mcpEvent.sourceTool === "select_container" || mcpEvent.sourceTool === "set_workspace_settings") {
+    const { unit, shade, hudCollapsed, detailCollapsed } = snapshot;
+    const display = { unit, shade, hudCollapsed, detailCollapsed };
+    const settingsIndex = uiCommands.findIndex(({ type }) => type === "workspace_settings");
+    const settings = uiCommands[settingsIndex];
+    if (settings?.type === "workspace_settings") uiCommands[settingsIndex] = { ...settings, patch: { ...settings.patch, ...display } };
+    else uiCommands.push({ type: "workspace_settings", patch: display });
+  }
+  if (mcpReplay && lastEventId < mcpReplay.revision) {
+    return { type: "workspace_sync", clientId, updatedAt: snapshot.updatedAt, snapshot, ...mcpEvent, restoreSnapshot: true,
+      uiCommands: [...mcpReplay.event.uiCommands, ...uiCommands] };
+  }
+  return { type: "workspace_sync", clientId, updatedAt: snapshot.updatedAt, snapshot, ...mcpEvent, uiCommands };
 }
 
 export function publishWorkspaceCommand(clientId: string, meta: EventMeta): void {

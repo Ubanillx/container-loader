@@ -1,5 +1,6 @@
 import { gramsToKg, kgToGrams } from "@/lib/format";
 import { isValidGoodSize } from "@/lib/goods";
+import { isOrderComparisonRow } from "@/lib/mcp/snapshot";
 import type { ContainerSpec, Goods, PackedItem, PackingResult, WeightBalance } from "@/lib/packing/types";
 
 export const percent = (rate: number) => `${(rate * 100).toFixed(1)}%`;
@@ -81,7 +82,7 @@ export function deriveResultMetrics(result: PackingResult | null, goods: Goods[]
     ? [Math.round(balance.cg.x - active.spec.l / 2), Math.round(balance.cg.y - active.spec.w / 2)]
         .map((offset) => `${offset > 0 ? "+" : ""}${offset.toLocaleString()}`).join(" / ") + " mm"
     : null;
-  const orders = result?.orderComparison ?? [];
+  const orders = Array.isArray(result?.orderComparison) ? result.orderComparison.filter(isOrderComparisonRow) : [];
   const adopted = orders.find((row) => row.order === result?.wonOrder);
   const orderTieSummary = adopted ? {
     order: adopted.order,

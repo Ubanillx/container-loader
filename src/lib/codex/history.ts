@@ -1,6 +1,7 @@
 import type { CodexHistoryAttachment, CodexHistoryTurn, CodexThreadSummary, CodexToolStep } from "./types";
 
-export const UPLOADED_DOCUMENT_HINT = "可用 import_cargo_document({ clientId, fileId }) 导入原始文件，或调用 read_uploaded_file({ clientId, fileId, offset, limit }) 分段读取提取出的全文。";
+const LEGACY_UPLOADED_DOCUMENT_HINT = "可用 import_cargo_document({ clientId, fileId }) 导入原始文件，或调用 read_uploaded_file({ clientId, fileId, offset, limit }) 分段读取提取出的全文。";
+export const UPLOADED_DOCUMENT_HINT = '先用 import_cargo_document({ clientId, fileId, dryRun: true }) 预览原始文件，核对后显式指定 mode: "replace" 或 "append" 再导入。可用 read_uploaded_file({ clientId, fileId, offset, limit }) 分段读取全文。';
 export const SCANNED_DOCUMENT_HINT = "视觉输入先列出独立图片，再按单据顺序列出扫描 PDF 页图。";
 export const STAGED_IMAGE_PATHS_PREFIX = "[Staged image paths in input order: ";
 
@@ -37,7 +38,7 @@ export function parsePromptAndAttachments(rawText: string, rawImages: string[] =
   if (imagePathsStart >= 0) prompt = prompt.slice(0, imagePathsStart);
   prompt = prompt.trim();
   if (rawText.includes("[Uploaded document:")) {
-    for (const hint of [SCANNED_DOCUMENT_HINT, UPLOADED_DOCUMENT_HINT]) {
+    for (const hint of [SCANNED_DOCUMENT_HINT, UPLOADED_DOCUMENT_HINT, LEGACY_UPLOADED_DOCUMENT_HINT]) {
       if (prompt.endsWith(hint)) prompt = prompt.slice(0, -hint.length).trimEnd();
     }
   }

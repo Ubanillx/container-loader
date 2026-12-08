@@ -7,7 +7,7 @@
  */
 import type { Goods, TheoryCapacityPalletResult, TheoryCapacityResult } from "./types";
 import { effectiveOrientationCodes, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
-import { makeWedgePallet, palletLevelLayout, resolvePalletLayers, syncPalletQuantity, wedgePalletPlan } from "./pallet";
+import { makeWedgePallet, palletLayoutForGood, syncPalletQuantity, wedgePalletPlan } from "./pallet";
 import { checkPackingTime, sideTopDims } from "./validate";
 import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
 import { isWedgeGood, validWedgeHeight } from "./wedge";
@@ -51,15 +51,28 @@ export function theoryCapacity(
     const wedge = isWedgeGood(good);
     const wedgePlan = wedge ? wedgePalletPlan(good, container) : null;
     if (wedge && !wedgePlan) return null;
-    if (wedgePlan) syncPalletQuantity(good, container);
-    const layout = wedgePlan?.layout ?? palletLevelLayout(palletL, palletW, boxL, boxW, good.palletPerLayer);
+    if (syncPalletQuantity(good, container) <= 0) return null;
+    const layout = wedgePlan?.layout ?? palletLayoutForGood(good);
     const perLayerFallback =
       Math.max(1, Math.floor(palletL / boxL)) * Math.max(1, Math.floor(palletW / boxW));
     const perLayer0 = wedgePlan?.perLayer ?? (layout && layout.n > 0 ? layout.n : perLayerFallback);
-    const boxLayers = wedgePlan?.layers ?? resolvePalletLayers(good, perLayer0, layout, container).layers;
+    let boxLayers = wedgePlan?.layers ?? (good.palletResolvedLayers || 0);
     if (!(boxLayers > 0)) return null;
+    let perPallet = Math.max(1, toCount(good.perPallet) || perLayer0 * boxLayers);
+    if (container.maxLoad !== undefined && container.maxLoad > 0) {
+      const tare = toGrams(good.palletWeight);
+      const boxWeight = toGrams(good.weight);
+      if (tare > container.maxLoad + 0.01) return null;
+      if (boxWeight > 0) {
+        const maxBoxesByLoad = Math.floor((container.maxLoad - tare + 0.01) / boxWeight);
+        if (maxBoxesByLoad < 1) return null;
+        if (perPallet > maxBoxesByLoad) {
+          perPallet = maxBoxesByLoad;
+          boxLayers = Math.min(boxLayers, Math.ceil(perPallet / perLayer0));
+        }
+      }
+    }
     good.palletResolvedLayers = boxLayers;
-    const perPallet = Math.max(1, toCount(good.perPallet) || perLayer0 * boxLayers);
     const goodsStackH = wedgePlan ? makeWedgePallet(good, wedgePlan, perPallet, palletL, palletW, palletH).height : boxLayers * boxH;
     good.perPallet = perPallet;
     const palletHmm = palletH + goodsStackH;
@@ -106,6 +119,7 @@ export function theoryCapacity(
         if (count > perLayer) perLayer = count;
       }
     }
+    if (perLayer <= 0) return null;
     if (wedgePlan && container.maxLoad !== undefined) {
       const tare = toGrams(good.palletWeight);
       const weight = toGrams(good.weight);
@@ -116,9 +130,13 @@ export function theoryCapacity(
         boxEquiv: fullPallets * perPallet + remainder, palletHmm, boxLayers, perLayer0 };
     }
     let palletLayers = Math.max(1, Math.floor(contH / palletHmm));
-    if (wedgePlan) palletLayers = 1;
+    if (wedgePlan || good.doNotStack || good.stackable === false) palletLayers = 1;
     if ((+good.maxLayers || 0) >= 1) {
       palletLayers = Math.min(palletLayers, Math.floor(+good.maxLayers));
+    }
+    const fullPalletWeight = toGrams(good.weight) * perPallet + toGrams(good.palletWeight);
+    if (good.maxTopWeight > 0 && fullPalletWeight > 0) {
+      palletLayers = Math.min(palletLayers, 1 + Math.floor(toGrams(good.maxTopWeight) / fullPalletWeight));
     }
     const result: TheoryCapacityPalletResult = {
       unit: "托",

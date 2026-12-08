@@ -50,8 +50,11 @@ export function ContainerLoaderApp() {
   const [revealDock, setRevealDock] = useState(false);
   useWorkspacePersistence();
   const onMcpEvent = useCallback((event: WorkspaceEvent) => {
+    for (const command of event.uiCommands) {
+      if (command.type === "open_panel" && command.manualTab && useAppStore.getState().mode === "manual") setManualTab(command.manualTab);
+    }
     if (event.uiCommands.some((command) => command.type === "focus_sku" || command.type === "show_result" ||
-      (command.type === "open_panel" && (command.dockCollapsed === false || (command.dockTab !== undefined && command.dockCollapsed !== true))))) {
+      (command.type === "open_panel" && (command.dockMaximized || command.dockCollapsed === false || (command.dockTab !== undefined && command.dockCollapsed !== true))))) {
       setRevealDock(true);
     }
   }, []);

@@ -96,7 +96,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
     return () => clearTimeout(timer);
   }, []);
 
-  const activeGood = goods.find((good) => good.id === selectedGoodId) ?? goods[0];
+  const activeGood = selectedGoodId === null ? undefined : goods.find((good) => good.id === selectedGoodId) ?? goods[0];
   const activeId = activeGood?.id;
   const currentOnly = !isOverview && containerCount > 1 && filter === "current";
   const visibleGoods = currentOnly ? goods.filter((good) => distribution.get(good.id)?.containers.has(activeContainer)) : goods;

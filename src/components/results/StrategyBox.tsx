@@ -4,6 +4,7 @@ import { Check, ChevronDown } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { runAutoCompute } from "@/lib/compute";
 import { useT } from "@/lib/i18n/useT";
+import { isOrderComparisonRow, isPlanOption } from "@/lib/mcp/snapshot";
 import { useAppStore } from "@/lib/store";
 import type { PackOrder } from "@/lib/packing/types";
 import { deriveResultMetrics, percent } from "./resultMetrics";
@@ -27,8 +28,8 @@ export function StrategyBox({ orderTieSummary }: {
   const computing = useAppStore((s) => s.computing);
   const mode = useAppStore((s) => s.mode);
   const setPlanIdx = useAppStore((s) => s.setPlanIdx);
-  const plans = result?._plans ?? [];
-  const orders = result?.orderComparison ?? [];
+  const plans = Array.isArray(result?._plans) && result._plans.every(isPlanOption) ? result._plans : [];
+  const orders = Array.isArray(result?.orderComparison) ? result.orderComparison.filter(isOrderComparisonRow) : [];
   const baseline = plans[0];
   const hasPlans = plans.length > 1 && baseline !== undefined;
   const adopted = orders.find((row) => row.order === result?.wonOrder);

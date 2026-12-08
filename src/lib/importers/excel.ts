@@ -7,7 +7,8 @@
  * - CSV 仅导入（同一 xlsx 解析路径），模板另见 template.ts；
  * - 每行用 k() 工厂（本文件用 createGoods）生成，id 由调用方注入。
  */
-import { createGoods, normalizeHandlingMarks } from "@/lib/goods";
+import { createGoods, normalizeHandlingMarks, toggleHandlingMark } from "@/lib/goods";
+import { applySelectedOrientations, ORIENTATION_CODES, type OrientationCode } from "@/lib/packing/orientation";
 import type { Goods } from "@/lib/packing/types";
 import { isWedgeShape, parseCargoShape } from "@/lib/packing/wedge";
 
@@ -31,6 +32,34 @@ export const cargoColumnAliases = {
   qty: ["数量", "Qty", "Quantity"],
   dimensions: ["尺寸", "外箱尺寸", "包装尺寸", "长宽高", "長幅高", "寸法", "梱包サイズ", "サイズ", "Dimensions", "Carton Size", "Size", "LWH",
     "长/次长*高/次高*宽", "长/次长*宽*高/次高"],
+};
+
+export const cargoOptionAliases = {
+  isPallet: ["是否托盘", "IsPallet", "Pallet", "パレット"],
+  palletL: ["托盘长", "PalletL", "パレット長"],
+  palletW: ["托盘宽", "PalletW", "パレット幅"],
+  palletH: ["托盘高", "PalletH", "パレット高"],
+  palletPerLayer: ["每层数量", "每托每层数量", "PerLayer", "1層あたり数量"],
+  palletLayers: ["每托层数", "托盘层数", "PalletLayers", "パレット層数"],
+  perPalletManual: ["每托数量", "PerPallet", "パレット積載数"],
+  palletMaxLoad: ["托盘最大承重", "托盘承重", "托盘最大载重", "PalletMaxLoad", "パレット最大耐荷重"],
+  palletWeight: ["托盘重", "托盘重量", "PalletTare", "PalletWeight", "パレット自重"],
+  allowRotate: ["允许水平旋转", "允许旋转", "AllowRotate", "水平回転許可"],
+  thisWayUp: ["向上", "This Way Up", "ThisWayUp", "天地無用"],
+  allowSide: ["允许侧放", "允许倒置", "AllowSide"],
+  doNotStack: ["禁止堆叠", "Do Not Stack", "DoNotStack", "段積み禁止"],
+  stackable: ["允许堆叠", "Stackable"],
+  doNotRoll: ["禁止滚动", "禁止翻滚", "禁止滚动或翻滚", "Do Not Roll", "DoNotRoll", "転がし禁止"],
+  sideTopOnly: ["顶层可侧放", "侧放仅顶层", "顶层侧放", "Side Lay on Top", "SideLayTopOnly", "最上段のみ横積み可"],
+  orientation: ["摆放朝向", "指定朝向", "Orientation", "向き"],
+  priority: ["优先级", "Priority", "優先度"],
+  group: ["分组", "Group", "グループ"],
+  maxTopWeight: ["最大上层承重", "MaxTopLoad", "天面耐荷重"],
+  maxLayers: ["堆码限制层数", "堆码限制", "最大堆码层数", "MaxStackLayers", "段積み上限"],
+  palletFace: ["托盘进门方向", "PalletFace", "パレットの向き"],
+  noSideLay: ["禁止侧放", "NoSideLay", "横積み禁止"],
+  noStand: ["禁止竖放", "NoStand", "縦積み禁止"],
+  allowedOrientations: ["允许朝向", "AllowedOrientations", "許可する向き"],
 };
 
 const dimensionNumber = String.raw`[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)`;
@@ -76,13 +105,27 @@ function toNumber(value: unknown): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-/** 旧版 $()：空值 → 默认值；否/no/n/false/0 → false；是/yes/y/true/1 → true；其他 → 默认值 */
+/** Null denotes an empty cell; undefined denotes an unrecognized token. */
+export function parseLocalizedBool(value: unknown): boolean | null | undefined {
+  if (value == null) return null;
+  if (!["boolean", "string", "number"].includes(typeof value)) return undefined;
+  const token = String(value).normalize("NFKC").trim().toLowerCase();
+  if (!token) return null;
+  if (/^(?:true|1|yes|y|是|有|はい|○|✓)$/.test(token)) return true;
+  if (/^(?:false|0|no|n|否|无|無|いいえ|×)$/.test(token)) return false;
+}
+
 function toBool(value: unknown, fallback: boolean): boolean {
-  if (value == null || String(value).trim() === "") return fallback;
-  const text = String(value).trim().toLowerCase();
-  if (text === "否" || text === "no" || text === "n" || text === "false" || text === "0") return false;
-  if (text === "是" || text === "yes" || text === "y" || text === "true" || text === "1") return true;
-  return fallback;
+  return parseLocalizedBool(value) ?? fallback;
+}
+
+export function applyImportedHandlingPrecedence(fields: Partial<Pick<Goods,
+  "doNotRoll" | "allowRotate" | "orientation" | "sideTopOnly" | "allowedOrientations">>): void {
+  if (!fields.doNotRoll) return;
+  fields.allowRotate = false;
+  fields.orientation = "auto";
+  fields.sideTopOnly = false;
+  delete fields.allowedOrientations;
 }
 
 /** 表头别名查找（旧版 _0x13c735，按顺序取第一个命中） */
@@ -127,42 +170,30 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
   const pairCol = findColumn(header, ...cargoColumnAliases.allowWedgePair);
   const weightCol = findColumn(header, ...cargoColumnAliases.weight);
   const qtyCol = findColumn(header, ...cargoColumnAliases.qty);
-  const isPalletCol = findColumn(header, "是否托盘", "IsPallet", "Pallet", "パレット");
-  const palletLCol = findColumn(header, "托盘长", "PalletL", "パレット長");
-  const palletWCol = findColumn(header, "托盘宽", "PalletW", "パレット幅");
-  const palletPerLayerCol = findColumn(header, "每层数量", "每托每层数量", "PerLayer", "1層あたり数量");
-  const palletLayersCol = findColumn(header, "每托层数", "托盘层数", "PalletLayers", "パレット層数");
-  const perPalletCol = findColumn(header, "每托数量", "PerPallet", "パレット積載数");
-  const palletMaxLoadCol = findColumn(
-    header,
-    "托盘最大承重",
-    "托盘承重",
-    "托盘最大载重",
-    "PalletMaxLoad",
-    "パレット最大耐荷重"
-  );
-  const palletWeightCol = findColumn(header, "托盘重", "托盘重量", "PalletTare", "PalletWeight", "パレット自重");
-  const palletHCol = findColumn(header, "托盘高", "PalletH", "パレット高");
-  const allowRotateCol = findColumn(header, "允许水平旋转", "允许旋转", "AllowRotate", "水平回転許可");
-  const thisWayUpCol = findColumn(header, "向上", "This Way Up", "ThisWayUp", "天地無用");
-  const allowSideCol = findColumn(header, "允许侧放", "允许倒置");
-  const doNotStackCol = findColumn(header, "禁止堆叠", "Do Not Stack", "DoNotStack", "段積み禁止");
-  const stackableCol = findColumn(header, "允许堆叠");
-  const doNotRollCol = findColumn(header, "禁止滚动", "禁止翻滚", "禁止滚动或翻滚", "Do Not Roll", "DoNotRoll", "転がし禁止");
-  const sideTopOnlyCol = findColumn(
-    header,
-    "顶层可侧放",
-    "侧放仅顶层",
-    "顶层侧放",
-    "Side Lay on Top",
-    "SideLayTopOnly",
-    "最上段のみ横積み可"
-  );
-  const orientationCol = findColumn(header, "摆放朝向", "指定朝向", "Orientation", "向き");
-  const priorityCol = findColumn(header, "优先级", "Priority", "優先度");
-  const groupCol = findColumn(header, "分组", "Group", "グループ");
-  const maxTopLoadCol = findColumn(header, "最大上层承重", "MaxTopLoad", "天面耐荷重");
-  const maxLayersCol = findColumn(header, "堆码限制层数", "堆码限制", "最大堆码层数", "MaxStackLayers", "段積み上限");
+  const isPalletCol = findColumn(header, ...cargoOptionAliases.isPallet);
+  const palletLCol = findColumn(header, ...cargoOptionAliases.palletL);
+  const palletWCol = findColumn(header, ...cargoOptionAliases.palletW);
+  const palletPerLayerCol = findColumn(header, ...cargoOptionAliases.palletPerLayer);
+  const palletLayersCol = findColumn(header, ...cargoOptionAliases.palletLayers);
+  const perPalletCol = findColumn(header, ...cargoOptionAliases.perPalletManual);
+  const palletMaxLoadCol = findColumn(header, ...cargoOptionAliases.palletMaxLoad);
+  const palletWeightCol = findColumn(header, ...cargoOptionAliases.palletWeight);
+  const palletHCol = findColumn(header, ...cargoOptionAliases.palletH);
+  const allowRotateCol = findColumn(header, ...cargoOptionAliases.allowRotate);
+  const thisWayUpCol = findColumn(header, ...cargoOptionAliases.thisWayUp);
+  const allowSideCol = findColumn(header, ...cargoOptionAliases.allowSide);
+  const doNotStackCol = findColumn(header, ...cargoOptionAliases.doNotStack);
+  const stackableCol = findColumn(header, ...cargoOptionAliases.stackable);
+  const doNotRollCol = findColumn(header, ...cargoOptionAliases.doNotRoll);
+  const noSideLayCol = findColumn(header, ...cargoOptionAliases.noSideLay);
+  const noStandCol = findColumn(header, ...cargoOptionAliases.noStand);
+  const allowedOrientationsCol = findColumn(header, ...cargoOptionAliases.allowedOrientations);
+  const sideTopOnlyCol = findColumn(header, ...cargoOptionAliases.sideTopOnly);
+  const orientationCol = findColumn(header, ...cargoOptionAliases.orientation);
+  const priorityCol = findColumn(header, ...cargoOptionAliases.priority);
+  const groupCol = findColumn(header, ...cargoOptionAliases.group);
+  const maxTopLoadCol = findColumn(header, ...cargoOptionAliases.maxTopWeight);
+  const maxLayersCol = findColumn(header, ...cargoOptionAliases.maxLayers);
 
   const goods: Goods[] = [];
   for (let i = 1; i < rows.length; i++) {
@@ -196,12 +227,7 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
     g.weight = toNumber(cell(row, weightCol));
     g.qty = toNumber(cell(row, qtyCol));
 
-    const rawIsPallet = cell(row, isPalletCol);
-    g.isPallet =
-      rawIsPallet === true ||
-      String(rawIsPallet).includes("是") ||
-      String(rawIsPallet).toLowerCase() === "yes" ||
-      String(rawIsPallet).includes("有");
+    g.isPallet = toBool(cell(row, isPalletCol), false);
 
     g.palletL = toNumber(cell(row, palletLCol));
     g.palletW = toNumber(cell(row, palletWCol));
@@ -214,18 +240,19 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
     g.palletH = toNumber(cell(row, palletHCol));
 
     if (allowRotateCol >= 0) g.allowRotate = toBool(cell(row, allowRotateCol), true);
-    if (thisWayUpCol >= 0) {
-      g.thisWayUp = toBool(cell(row, thisWayUpCol), true);
-    } else if (allowSideCol >= 0) {
-      g.thisWayUp = !toBool(cell(row, allowSideCol), false);
-    }
+    const up = cell(row, thisWayUpCol);
+    const side = cell(row, allowSideCol);
+    if (up != null && up !== "") toggleHandlingMark(g, "thisWayUp", toBool(up, true), false);
+    else if (side != null && side !== "") toggleHandlingMark(g, "thisWayUp", !toBool(side, false), false);
     if (doNotStackCol >= 0) {
       g.doNotStack = toBool(cell(row, doNotStackCol), false);
     } else if (stackableCol >= 0) {
       g.doNotStack = !toBool(cell(row, stackableCol), true);
     }
-    if (doNotRollCol >= 0) g.doNotRoll = toBool(cell(row, doNotRollCol), false);
-    if (sideTopOnlyCol >= 0) g.sideTopOnly = toBool(cell(row, sideTopOnlyCol), false);
+    for (const [mark, column] of [["noSideLay", noSideLayCol], ["noStand", noStandCol], ["sideTopOnly", sideTopOnlyCol]] as const) {
+      const value = cell(row, column);
+      if (value != null && value !== "") toggleHandlingMark(g, mark, toBool(value, false), false);
+    }
 
     if (orientationCol >= 0) {
       const code = String(cell(row, orientationCol) ?? "")
@@ -234,7 +261,12 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
       g.orientation = /^[LWH]{3}$/.test(code) && new Set(code).size === 3 ? (code as Goods["orientation"]) : "auto";
     }
     // 旧版在归一化前处理：禁止翻滚时朝向强制 auto
-    if (g.doNotRoll) g.orientation = "auto";
+    const selected = String(cell(row, allowedOrientationsCol) ?? "").normalize("NFKC").toUpperCase().split(/[,\s/]+/)
+      .filter((code): code is OrientationCode => ORIENTATION_CODES.includes(code as OrientationCode));
+    g.doNotRoll = toBool(cell(row, doNotRollCol), false);
+    if (g.doNotRoll) applyImportedHandlingPrecedence(g);
+    else if (selected.length) applySelectedOrientations(g, selected);
+    else if (g.orientation && g.orientation !== "auto") applySelectedOrientations(g, [g.orientation]);
 
     g.priority = toNumber(cell(row, priorityCol)) || 2;
     const rawGroup = cell(row, groupCol);

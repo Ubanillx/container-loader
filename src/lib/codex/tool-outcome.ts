@@ -8,6 +8,15 @@ export function parseToolResult(text: string | undefined): unknown {
   try { return JSON.parse(text); } catch { return undefined; }
 }
 
+export function abbreviateToolPayload(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const keys = Object.keys(value).filter((key) => /base64$/i.test(key) && typeof value[key] === "string" && value[key].length > 256);
+  if (!keys.length) return value;
+  const shortened = { ...value };
+  for (const key of keys) shortened[key] = `[Base64, ${(value[key] as string).length} characters]`;
+  return shortened;
+}
+
 function countOutcome(key: string, count: unknown): CodexToolStep["outcome"] {
   if (typeof count === "number" && Number.isFinite(count)) return { key, values: { count } };
 }
@@ -42,7 +51,18 @@ export function describeToolOutcome(tool: string, result: unknown): CodexToolSte
       return;
     case "read_uploaded_file": return countOutcome("readUploadedFile", typeof result.text === "string" ? result.text.length : undefined);
     case "configure_fleet": return countOutcome("fleet", Array.isArray(result.fleet) ? result.fleet.length : undefined);
-    case "select_container": return countOutcome("container", result.containerNumber);
+    case "select_container": return result.viewScope === "all" ? { key: "containerOverview" } : countOutcome("container", result.containerNumber);
     case "list_history": return countOutcome("history", Array.isArray(result.items) ? result.items.length : undefined);
+    case "set_workspace_settings": return { key: "workspaceSettings" };
+    case "get_theory_capacity": return countOutcome("theoryCapacity", Array.isArray(result.capacities) ? result.capacities.length : undefined);
+    case "get_container_items": return countOutcome("containerItems", Array.isArray(result.items) ? result.items.length : undefined);
+    case "edit_packed_item": return result.action === "rotate" ? { key: "packedItemRotated" } : result.action === "delete" ? { key: "packedItemDeleted" } : undefined;
+    case "set_manual_plan":
+    case "validate_manual_plan":
+      return result.errorCount === undefined ? countOutcome("manualPlan", result.manualCount) :
+        result.valid === true ? countOutcome("manualPassed", result.okCount) : countOutcome("manualErrors", result.errorCount);
+    case "update_history": return { key: "historyUpdated" };
+    case "delete_history": return typeof result.deletedId === "string" ? { key: "historyDeleted" } : countOutcome("historyCleared", result.clearedCount);
+    case "export_packing_plan": return { key: typeof result.filename === "string" ? "exportExcel" : "exportJson" };
   }
 }

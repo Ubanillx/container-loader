@@ -74,9 +74,14 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 ### MCP
 
 - `POST /api/mcp` 实现 Streamable HTTP JSON-RPC 2.0，支持协议版本 `2025-06-18` 和 `2025-03-26`。通知返回 202，`GET /api/mcp` 返回 405。
-- `tools/list` 返回 14 个工具及其 JSON Schema。`import_cargo_document` 可通过 `fileId` 导入原始文档，`read_uploaded_file` 可通过 `offset` 和 `limit` 分段阅读提取文本。货物和柜源尺寸使用 mm，重量使用 kg，摘要装载率使用 0–1。`resources/read` 可读取 `container-loader://workspace/current`。
-- `import_cargo_document` 接收 `{clientId?, mode?, content?, spreadsheetBase64?, filename?, defaultUnit?, dryRun?}`。至少提供 `content`（最多 200,000 字符）或 `spreadsheetBase64`（解码后最多 6 MiB 的 XLSX/XLS/CSV）。同时提供时优先读取文件。`defaultUnit` 可选 `mm`、`cm`、`m`，默认 `mm`。工具最多返回 200 条货物，另提供跳过和截断行数。`dryRun: true` 返回草稿并跳过写入。默认 `mode: "replace"`，替换时清空过期装柜结果和手动记录。`mode: "append"` 追加到当前清单。成功写入会持久化到 SQLite 并推送 `workspace_sync`。无有效尺寸时返回 `applied: false`、`needsExtraction: true`，现有清单保留。
-- `/api/mcp/events?clientId=...` 使用 SSE 推送工作台快照或 UI 指令。工作台快照带单调递增的 `updatedAt`，供聊天流和工作台事件流去重。
+- `initialize.instructions` 说明工作台绑定、单位、原生箱型及调用流程，并指向使用指南。`resources/list` 列出两个资源，`resources/read` 可读取 `container-loader://workspace/current`（当前工作台 JSON）和 `container-loader://guide/usage`（无需工作台绑定的 Markdown 指南）。尺寸用 mm，重量用 kg。有效方案装载率为 0–1，无效手动预览可能超过 1。
+- `tools/list` 返回 23 个工具及其 JSON Schema。
+  - 工作台与录入 `get_workspace_state`、`set_goods`、`update_good`、`remove_good`、`configure_fleet`、`import_cargo_document`、`read_uploaded_file`、`set_workspace_settings`。
+  - 装柜与导出 `run_packing`、`get_theory_capacity`、`get_container_items`、`edit_packed_item`、`set_manual_plan`、`validate_manual_plan`、`export_packing_plan`。
+  - 视图与历史 `select_container`、`focus_sku`、`open_panel`、`list_history`、`save_history`、`restore_history`、`update_history`、`delete_history`。
+- `import_cargo_document` 的来源可单独指定 `fileId`、`spreadsheetBase64`（解码后最多 6 MiB）或 `content`（最多 200,000 字符），依此优先级读取。`fileId` 来自同一工作台的附件上传，无须再传文本。Excel 读取全部工作表，返回 `sheetCount`。附件提取返回 `truncated` 和 `scannedPdf`。`defaultUnit` 可选 `mm`、`cm`、`m`，默认 `mm`，JSON 行的 `weightUnit` 支持 `kg` 和 `g`。最多返回 200 条通过校验的货物，并报告跳过和截断的行数。首次可传 `{ "fileId": "…", "dryRun": true }`。预览与写入使用同样的货物校验。默认 `mode: "replace"` 会替换并清空结果和手动行，添加到现有清单时传 `mode: "append"`。没有可直接解析的有效货物时返回 `applied: false` 和 `needsExtraction: true`。`read_uploaded_file` 用 `offset` 和 `limit` 分页读取附件文本。
+- `get_container_items` 返回 `resultRevision` 和每件的 `placementId`，供 `edit_packed_item` 做陈旧索引校验。手动结果导出前须通过当前草稿的校验。`export_packing_plan` 支持 `json`、`xlsx_base64`，以及无需结果的 `template_xlsx_base64`。
+- `/api/mcp/events?clientId=...` 使用 SSE 推送工作台快照或 UI 指令。快照带单调递增的 `updatedAt`，供聊天流和工作台事件流去重及重放。打开面板和查看总览使用纯 UI 指令。
 
 ### POST /api/feedback（D）
 

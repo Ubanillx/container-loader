@@ -2,8 +2,11 @@
 
 import { create } from "zustand";
 import { defaultContainer } from "./packing/job";
-import { containerSourceSignature, fleetOptionFromContainer, primaryContainerFields, requiresFleetPacking } from "./fleetConfig";
+import { containerSourceSignature, fleetOptionFromContainer, getFleetDimensions, primaryContainerFields, requiresFleetPacking, switchPackingMode } from "./fleetConfig";
+import { num } from "./format";
+import { autoResultInputSignature, isPackingResultExportable } from "./packing/resultSignature";
 import type { Goods, Lang, ManualBox, PackOrder, PackingProgress, PackingResult, Unit } from "./packing/types";
+import type { ManualValidation } from "./packing/manual";
 
 export interface ContainerFormState {
   ctype: string;
@@ -76,8 +79,10 @@ interface AppState {
   manual: ManualBox[];
   manualSeq: number;
   manualErrorKeys: number[];
+  manualValidation?: ManualValidation | null;
   result: PackingResult | null;
   resultSourceSignature: string | null;
+  resultInputSignature?: string | null;
   lastAuto: PackingResult | null;
   planIdx: number;
   computing: boolean;
@@ -151,6 +156,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   manualErrorKeys: [],
   result: null,
   resultSourceSignature: null,
+  resultInputSignature: null,
   lastAuto: null,
   planIdx: 0,
   computing: false,
@@ -185,7 +191,8 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
     container: { ...s.container, singleContainer: fleetMaxTotal === 1 },
   })),
   setGoods: (goods) => set({ goods }),
-  addGoods: (g) => set((s) => ({ goods: [...s.goods, g], goodsSeq: Math.max(s.goodsSeq, g.id) })),
+  addGoods: (g) => set((s) => ({ goods: [...s.goods, g], goodsSeq: Math.max(s.goodsSeq, g.id),
+    selectedGoodId: s.goods.length ? s.selectedGoodId : g.id })),
   removeGoods: (id) => set((s) => ({ goods: s.goods.filter((g) => g.id !== id) })),
   updateGoods: (id, updater) =>
     set((s) => ({
@@ -202,18 +209,23 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
     })),
   setMode: (mode) => set((s) => {
     if (mode === s.mode) return s;
-    const source = mode === "auto" ? s.fleet : s.manualSource ? [s.manualSource] : [];
-    return {
-      mode,
-      manualSource: s.mode === "manual" ? fleetOptionFromContainer(s.container) : s.manualSource,
-      container: { ...s.container, ...primaryContainerFields(source), singleContainer: s.fleetMaxTotal === 1 },
-    };
+    const next = switchPackingMode(s, mode);
+    if (next.container) {
+      const topGap = num(next.container.topGap);
+      const minH = mode === "auto"
+        ? Math.min(...s.fleet.map((option) => num(getFleetDimensions(option)?.h ?? Infinity)))
+        : num(next.container.ch);
+      if (topGap >= minH) next.container.topGap = 0;
+    }
+    return next;
   }),
   setManual: (manual) =>
-    set((s) => ({ manual, manualSeq: Math.max(s.manualSeq, ...manual.map((m) => m.key), 0) })),
+    set((s) => ({ manual, manualValidation: null, manualSeq: Math.max(s.manualSeq, ...manual.map((m) => m.key), 0) })),
   setManualErrorKeys: (keys) => set({ manualErrorKeys: keys }),
   setResult: (result) => set((s) => ({
     result,
+    ...(!result ? { resultInputSignature: null } : {}),
+    manualValidation: null,
     ...(!result || result.containers.length <= 1 ? { viewScope: "single" as const } : {}),
     ...(result && !result.containers[s.activeContainer] ? { activeContainer: 0 } : {}),
   })),
@@ -263,6 +275,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
     set((s) => ({
       result,
       resultSourceSignature: result ? containerSourceSignature(s) : null,
+      resultInputSignature: result && !result.manual ? autoResultInputSignature(s) : null,
       activeContainer: 0,
       viewScope: "single",
       selection: null,
@@ -282,10 +295,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   },
 }));
 
-/** 导出可用态：有结果、非计算中，且手动模式下无行错误（对应旧版 ge()/btnXls 门控） */
+/** 仅在计算结束且结果仍匹配当前方案时允许导出。 */
 export function selectExportEnabled(s: AppState): boolean {
-  if (!s.result) return false;
-  if (s.computing) return false;
-  if (s.mode === "manual" && s.manualErrorKeys.length > 0) return false;
-  return true;
+  return !s.computing && isPackingResultExportable(s);
 }

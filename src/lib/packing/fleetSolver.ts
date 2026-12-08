@@ -406,6 +406,7 @@ export function solveFleet(
   };
   const orders = [job.order, ...TRIAL_ORDERS.filter((order) => order !== job.order)];
   const trialMemo = new Map<string, ContainerResult | null>();
+  const uniformPlans = new WeakMap<ContainerResult, Pick<PackingResult, "_plans" | "_planSel">>();
   const compatible = (goods: Goods[], option: FleetOption) => goods.flatMap((good) => {
     if (good.isPallet || isWedgeGood(good)) return [{ ...good }];
     try {
@@ -452,7 +453,12 @@ export function solveFleet(
         if (result?.budgetExhausted) timedOut = exhausted = true;
         const candidate = result?.containers[0];
         if (candidate?.items.length && (placedCount(candidate) > placedCount(best) ||
-          (placedCount(candidate) === placedCount(best) && candidate.loadRate > (best?.loadRate ?? 0)))) best = candidate;
+          (placedCount(candidate) === placedCount(best) && candidate.loadRate > (best?.loadRate ?? 0)))) {
+          best = candidate;
+          if (options.length === 1 && result?._plans?.length) {
+            uniformPlans.set(candidate, { _plans: result._plans, _planSel: result._planSel });
+          }
+        }
         if (result && !result.unplaced.length) break;
       }
       return best;
@@ -735,6 +741,8 @@ export function solveFleet(
     if (exhausted) warnings.push(t("results.fleetBudgetLimit"));
     const result: PackingResult = {
       containers, unplaced, warnings, spec: job.spec, gap: job.gap,
+      ...(options.length === 1 && winner.loads.length > 0 && winner.loads.every(({ container }) => uniformPlans.has(container))
+        ? uniformPlans.get(winner.loads[0].container) : undefined),
       interiorVol: job.spec.l * job.spec.w * job.spec.h, maxLoad: job.spec.maxLoad,
       fleetPlan: options.flatMap((option, i) => winner.counts[i] ? [{ type: option.spec.name, count: winner.counts[i] }] : []),
       fleetCost: winner.cost, fleetBudgetExhausted: exhausted, fleetBenchmark: benchmark,

@@ -11,6 +11,7 @@ import {
   hideManualValidation,
   orientationFromItem,
   scheduleManualCompute,
+  shouldValidateManualOnMount,
   subscribeManualValidation,
 } from "@/lib/manual";
 import { buildOrientationOptions, defaultOrientation } from "@/lib/packing/orientation";
@@ -37,11 +38,13 @@ export function ManualPanel() {
 
   // 旧版切换到手动模式时：若已有行，500ms 后自动校验一次
   useEffect(() => {
-    if (useAppStore.getState().manual.length) scheduleManualCompute();
+    if (shouldValidateManualOnMount(useAppStore.getState())) scheduleManualCompute();
   }, []);
 
   // 旧版 Le() 在重绘时会修复不符合当前运输标志的朝向
   useEffect(() => {
+    // Remote drafts and validation results retain the exact poses submitted for review.
+    if (useAppStore.getState().manualValidation !== undefined) return;
     let changed = false;
     const next = manual.map((row) => {
       const good = goods.find((g) => g.id === row.goodId);

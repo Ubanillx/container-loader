@@ -8,6 +8,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { useT } from "@/lib/i18n/useT";
 import { selectExportEnabled, useAppStore } from "@/lib/store";
 import { cancelAutoCompute, runAutoCompute } from "@/lib/compute";
+import { scheduleContainerSetupSync } from "@/lib/goodsReducer";
 import { runManualCompute } from "@/lib/manual";
 import { exportExcel } from "@/lib/exporters/excel";
 import { exportPdf } from "@/lib/exporters/pdf";
@@ -27,7 +28,6 @@ export function ActionBar() {
   const computing = useAppStore((s) => s.computing);
   const exportingPdf = useAppStore((s) => s.exportingPdf);
   const result = useAppStore((s) => s.result);
-  const goods = useAppStore((s) => s.goods);
   const exportEnabled = useAppStore(selectExportEnabled);
   const setMode = useAppStore((s) => s.setMode);
   const setPlanIdx = useAppStore((s) => s.setPlanIdx);
@@ -48,6 +48,7 @@ export function ActionBar() {
   const switchMode = (next: "auto" | "manual") => {
     if (computing) return;
     setMode(next);
+    scheduleContainerSetupSync();
     setCalcState(next === "manual" ? t("calc.manualIdle") : t("calc.idle"));
   };
 
@@ -71,7 +72,9 @@ export function ActionBar() {
   };
 
   const handleExport = async (kind: "xls" | "pdf") => {
-    if (!result || !exportEnabled || computing || useAppStore.getState().exportingPdf) return;
+    const current = useAppStore.getState();
+    const { result, goods } = current;
+    if (!result || current.exportingPdf || !selectExportEnabled(current)) return;
     const now = performance.now();
     if (now - lastExportClickAt[kind] < EXPORT_COOLDOWN_MS) return;
     lastExportClickAt[kind] = now;

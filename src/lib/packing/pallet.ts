@@ -8,7 +8,6 @@
  *   - palletPlanSvg            Lt(3314)
  *   - palletPlanText           vt(3380)
  *
- * 逻辑零改动：常数、比较顺序、文案（含标点）逐字保留。
  */
 import { MAX_PACKING_ITEMS, MIN_SUPPORT_RATIO, PACKING_EPS, PALLET_OVERHANG_PER_SIDE } from "./constants";
 import { checkPackingTime, validatePalletCartons } from "./validate";
@@ -25,6 +24,8 @@ export interface PalletSpec {
   doorH: number;
   maxLoad?: number;
   strictStackLayers?: boolean;
+  /** Preserve the legacy rectangular-carton rules for older single-container jobs. */
+  legacyCartonLayout?: boolean;
 }
 
 /** T/R 读写的货物子集（Goods 可直接传入） */
@@ -50,6 +51,7 @@ export interface PalletItemInput {
   perPalletManual?: number;
   palletWeight?: number;
   palletMaxLoad?: number;
+  palletFace?: Goods["palletFace"];
   palletLayerNote?: string;
   allowRotate?: boolean;
   weight?: number;
@@ -100,7 +102,10 @@ export function resolvePalletLayers(
   const usedL = Math.max(Number(item.palletL) || 0, layout?.usedL || 0);
   const usedW = Math.max(Number(item.palletW) || 0, layout?.usedW || 0);
   const doorW = Math.max(0, Number(spec?.doorW) || 0);
-  if (!(doorW <= 0 || usedW <= doorW + 0.01 || (!!item.allowRotate && usedL <= doorW + 0.01))) {
+  const face = spec.legacyCartonLayout ? "" : item.palletFace;
+  const requiredDoorWidth = face === "long" ? Math.max(usedL, usedW) : face === "short" || item.allowRotate
+    ? Math.min(usedL, usedW) : usedW;
+  if (doorW > 0 && requiredDoorWidth > doorW + 0.01) {
     return {
       layers: 0,
       maxSafe: 0,
@@ -116,6 +121,11 @@ export function resolvePalletLayers(
   const limits: { label: string; value: number }[] = [
     { label: "柜门/柜内高度", value: maxHeight > palletH ? Math.floor((maxHeight - palletH) / goodsH) : 0 },
   ];
+  if (!spec.legacyCartonLayout) {
+    const maxLayers = toCount(item.maxLayers);
+    if (item.doNotStack || item.stackable === false) limits.push({ label: "禁止堆叠", value: 1 });
+    else if (maxLayers > 0) limits.push({ label: "最大堆码层数", value: maxLayers });
+  }
   const weight = Math.max(0, Number(item.weight) || 0);
   const palletMaxLoad = Math.max(0, Number(item.palletMaxLoad) || 0);
   if (palletMaxLoad > 0 && weight > 0) {
@@ -317,7 +327,8 @@ export function syncPalletQuantity(item: PalletItemInput, palletSpec: PalletSpec
     Number(item.palletW),
     Number(item.l),
     Number(item.w),
-    perLayerInput
+    perLayerInput,
+    spec.legacyCartonLayout || item.allowRotate !== false,
   );
   if (!layout || !(layout.n > 0)) {
     item.palletResolvedLayers = 0;
@@ -325,7 +336,7 @@ export function syncPalletQuantity(item: PalletItemInput, palletSpec: PalletSpec
     item.palletLayerNote = "托盘或货物尺寸无法形成有效排布";
     return 0;
   }
-  if (layout.clamped) item.palletPerLayer = layout.n;
+  if (spec.legacyCartonLayout && layout.clamped) item.palletPerLayer = layout.n;
   const perPalletManual = Math.max(0, Math.floor(Number(item.perPalletManual) || 0));
   if (perPalletManual > 0) {
     const layers = resolvePalletLayers({ ...item, palletLayers: 0 }, layout.n, layout, spec);
@@ -340,7 +351,7 @@ export function syncPalletQuantity(item: PalletItemInput, palletSpec: PalletSpec
     const resolvedLayers = Math.max(1, Math.ceil(perPallet / layout.n));
     const lastLayer = perPallet - (resolvedLayers - 1) * layout.n;
     if (perPalletManual > capacity) {
-      item.perPalletManual = capacity;
+      if (spec.legacyCartonLayout) item.perPalletManual = capacity;
       const limitLabel = (layers.reason.match(/受(.+)限制/) || [])[1] || "安全条件";
       item.palletLayerNote =
         "输入每托 " +
@@ -361,13 +372,13 @@ export function syncPalletQuantity(item: PalletItemInput, palletSpec: PalletSpec
         " 层" +
         (lastLayer < layout.n ? "（末层 " + lastLayer + " 个）" : "");
     }
-    item.palletLayers = resolvedLayers;
+    if (spec.legacyCartonLayout) item.palletLayers = resolvedLayers;
     item.palletResolvedLayers = resolvedLayers;
     item.perPallet = perPallet;
     return layout.n;
   }
   const layers = resolvePalletLayers(item, layout.n, layout, spec);
-  if (layers.clamped && layers.layers > 0) item.palletLayers = layers.layers;
+  if (spec.legacyCartonLayout && layers.clamped && layers.layers > 0) item.palletLayers = layers.layers;
   item.palletResolvedLayers = layers.layers;
   item.perPallet = layout.n * layers.layers;
   item.palletLayerNote = layers.reason;
@@ -380,13 +391,14 @@ export function palletLayoutForGood(good: Pick<Goods, "palletL" | "palletW" | "l
     const offset = lShapePairModes({ ...good, h: good.h ?? 0, weight: good.weight ?? 0, doNotRoll: !!good.doNotRoll,
       doNotStack: !!good.doNotStack, maxLayers: good.maxLayers ?? 0, maxTopWeight: good.maxTopWeight ?? 0 }, "H");
     const candidates = offset.map(({ du }) => palletLevelLayout(good.palletL, good.palletW, good.l + du, good.w,
-      good.palletPerLayer > 1 ? Math.floor(good.palletPerLayer / 2) : 0));
+      good.palletPerLayer > 1 ? Math.floor(good.palletPerLayer / 2) : 0, good.allowRotate !== false && !good.doNotRoll));
     candidates.sort((a, b) => (b?.n ?? 0) - (a?.n ?? 0));
     if (candidates[0]) return candidates[0];
   }
   const cells = cartonsPerCell ?? (isWedgeGood(good) && palletCanPair(good) ? 2 : 1);
   return palletLevelLayout(good.palletL, good.palletW, good.l, good.w,
-    cells === 2 && good.palletPerLayer > 0 ? Math.max(1, Math.floor(good.palletPerLayer / 2)) : good.palletPerLayer);
+    cells === 2 && good.palletPerLayer > 0 ? Math.max(1, Math.floor(good.palletPerLayer / 2)) : good.palletPerLayer,
+    good.allowRotate !== false && !good.doNotRoll);
 }
 
 function palletCanPair(item: PalletItemInput): boolean {
@@ -430,7 +442,7 @@ export function wedgePalletPlan(item: PalletItemInput, spec: PalletSpec): WedgeP
     const palletH = Math.max(1, Number(item.palletH) || 150);
     const requested = Number(item.perPalletManual) > 0 ? 0 : item.palletLayers;
     const resolved = resolvePalletLayers({ ...item, h: height, palletH, allowRotate, maxLayers: 0,
-      palletLayers: requested, palletMaxLoad: 0 }, perLayer, layout, spec);
+      palletLayers: requested, palletMaxLoad: 0 }, perLayer, layout, { ...spec, legacyCartonLayout: false });
     const weight = toGrams(item.weight);
     const vertical = paired && (!pairOffset || pairOffset.dv > PACKING_EPS);
     const depth = paired ? pairStackDepth(good.h, wedgeH2(good), { code: "LWH", dims: [cellLength, good.w, height], sideTop: false, pairOffset }) : 1;
@@ -687,7 +699,8 @@ export function palletPlanText(item: PalletPlanTextInput): string {
     Number(item.palletW),
     Number(item.l),
     Number(item.w),
-    Number(item.palletPerLayer)
+    Number(item.palletPerLayer),
+    item.allowRotate !== false && !item.doNotRoll,
   );
   if (!layout) return "";
   const layers = Math.max(

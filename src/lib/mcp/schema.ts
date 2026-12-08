@@ -7,6 +7,10 @@ type Schema = {
   properties?: Record<string, Schema>;
   required?: string[];
   additionalProperties?: false;
+  minProperties?: number;
+  const?: unknown;
+  not?: Schema;
+  allOf?: Schema[];
   items?: Schema;
   minimum?: number;
   maximum?: number;
@@ -31,11 +35,18 @@ export const choice = (...values: string[]): Schema => ({ type: "string", enum: 
 export const array = (items: Schema, minItems: number, maxItems: number): Schema => ({ type: "array", items, minItems, maxItems });
 
 export function validate(schema: Schema, value: unknown, path = "arguments"): string | null {
+  if (Object.hasOwn(schema, "const") && schema.const !== value) return `${path} 必须为 ${JSON.stringify(schema.const)}`;
+  if (schema.not && !validate(schema.not, value, path)) return `${path} 包含不兼容的参数`;
+  for (const branch of schema.allOf ?? []) {
+    const error = validate(branch, value, path);
+    if (error) return error;
+  }
   if (schema.anyOf && !schema.anyOf.some((branch) => !validate(branch, value, path))) return `${path} 类型或取值无效`;
   if (schema.oneOf && schema.oneOf.filter((branch) => !validate(branch, value, path)).length !== 1) return `${path} 必须且只能匹配一种参数组合`;
   switch (schema.type) {
     case "object": {
       if (!isRecord(value)) return `${path} 必须为对象`;
+      if (Object.keys(value).length < (schema.minProperties ?? 0)) return `${path} 不能为空`;
       for (const key of schema.required ?? []) if (!Object.hasOwn(value, key)) return `${path}.${key} 必填`;
       for (const [key, item] of Object.entries(value)) {
         const child = schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;

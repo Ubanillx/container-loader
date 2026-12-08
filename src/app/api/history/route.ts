@@ -2,10 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   clearUnpinnedHistory,
   createHistoryRecord,
+  listHistoryIds,
   listHistorySummaries,
   sanitizeClientId,
 } from "@/lib/server/historyDb";
 import { isOriginAllowed } from "@/lib/server/requestOrigin";
+import { isWorkspaceSnapshot, reconcileSnapshotSequences } from "@/lib/mcp/snapshot";
 
 export const runtime = "nodejs";
 
@@ -20,7 +22,8 @@ export async function GET(req: NextRequest) {
     const q = req.nextUrl.searchParams.get("q") || undefined;
     const limit = Number(req.nextUrl.searchParams.get("limit")) || 60;
     const items = listHistorySummaries(clientId, q, limit);
-    return NextResponse.json({ items, storage: "sqlite" });
+    const recordIds = req.nextUrl.searchParams.get("reconcile") === "1" ? listHistoryIds(clientId) : undefined;
+    return NextResponse.json({ items, recordIds, storage: "sqlite" });
   } catch (err) {
     return NextResponse.json(
       { error: "Database unavailable", detail: err instanceof Error ? err.message : String(err) },
@@ -39,6 +42,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Payload too large" }, { status: 413 });
     }
     const body = JSON.parse(text) as Record<string, unknown>;
+    if (!isWorkspaceSnapshot(body?.payload)) return NextResponse.json({ error: "Invalid workspace snapshot" }, { status: 400 });
     const item = createHistoryRecord({
       id: typeof body.id === "string" ? body.id : undefined,
       clientId: sanitizeClientId(typeof body.clientId === "string" ? body.clientId : undefined),
@@ -52,7 +56,7 @@ export async function POST(req: NextRequest) {
       fillRate: Number(body.fillRate) || 0,
       totalWeightKg: Number(body.totalWeightKg) || 0,
       createdAt: Number(body.createdAt) || undefined,
-      payload: body.payload ?? null,
+      payload: reconcileSnapshotSequences(body.payload),
     });
     return NextResponse.json({ item, storage: "sqlite" }, { status: 201 });
   } catch (err) {
@@ -69,8 +73,8 @@ export async function DELETE(req: NextRequest) {
   }
   try {
     const clientId = sanitizeClientId(req.nextUrl.searchParams.get("clientId"));
-    const deleted = clearUnpinnedHistory(clientId);
-    return NextResponse.json({ deleted });
+    const deletedIds = clearUnpinnedHistory(clientId);
+    return NextResponse.json({ deleted: deletedIds.length, deletedIds });
   } catch (err) {
     return NextResponse.json(
       { error: "Failed to clear history", detail: err instanceof Error ? err.message : String(err) },

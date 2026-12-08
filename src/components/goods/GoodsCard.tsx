@@ -1,7 +1,7 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
 import { Switch } from "@/components/ui/Switch";
@@ -16,7 +16,8 @@ import { useT } from "@/lib/i18n/useT";
 import { dimLabel, dimToDisplay } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useLayoutStore } from "@/lib/layoutStore";
-import { palletLayoutForGood, wedgePalletPlan } from "@/lib/packing/pallet";
+import { palletLayoutForGood } from "@/lib/packing/pallet";
+import { palletPreviewSources, selectFeasiblePalletSpec } from "@/lib/packing/palletPreview";
 import { canPairWedge, goodVolume, isWedgeGood, validLShapeCutout, validWedgeHeight } from "@/lib/packing/wedge";
 import type { Unit } from "@/lib/packing/types";
 import {
@@ -28,7 +29,6 @@ import {
   scheduleFieldRecompute,
   scheduleTheoryRecompute,
   syncPalletGood,
-  currentPalletSpec,
   useNumberDraft,
 } from "@/lib/goodsReducer";
 import { HandlingMarks, HandlingMarksSummary } from "./HandlingMarks";
@@ -113,10 +113,15 @@ export function GoodsCard({ id }: { id: number }) {
   const { t, lang } = useT();
   const unit = useAppStore((s) => s.unit);
   const good = useAppStore((s) => s.goods.find((g) => g.id === id));
+  const fleet = useAppStore((s) => s.fleet);
+  const container = useAppStore((s) => s.container);
+  const mode = useAppStore((s) => s.mode);
   const updateGoods = useAppStore((s) => s.updateGoods);
   const removeGoods = useAppStore((s) => s.removeGoods);
   const sections = useLayoutStore((s) => s.skuSections);
   const [palletDismissed, setPalletDismissed] = useState(false);
+  const wedgePallet = useMemo(() => good?.isPallet && isWedgeGood(good)
+    ? selectFeasiblePalletSpec(good, palletPreviewSources(mode, fleet, container), container).wedgePlan : null, [good, mode, fleet, container]);
 
   if (!good) return null;
 
@@ -128,7 +133,7 @@ export function GoodsCard({ id }: { id: number }) {
 
   const handleCheckbox = (field: string, checked: boolean) => {
     updateGoods(id, (g) => applyGoodsCheckbox(g, field, checked));
-    if (good.isPallet && isWedgeGood(good)) syncPalletGood(id);
+    if (good.isPallet) syncPalletGood(id);
     scheduleTheoryRecompute();
   };
 
@@ -145,7 +150,6 @@ export function GoodsCard({ id }: { id: number }) {
   const palletOpen = good.isPallet && !palletDismissed;
   const wedge = isWedgeGood(good);
   const lShape = good.shape === "l_shaped";
-  const wedgePallet = wedge && good.isPallet ? wedgePalletPlan(good, currentPalletSpec()) : null;
   const palletLayout = good.isPallet ? (wedge ? wedgePallet?.layout ?? null : palletLayoutForGood(good)) : null;
   const validHeight = validWedgeHeight(good);
   const highLabel = t(wedge && !lShape ? "goods.dimH1" : "goods.dimH");
@@ -375,7 +379,7 @@ export function GoodsCard({ id }: { id: number }) {
         summary={good.isPallet && (!palletOpen || !palletLayout?.n || !good.palletResolvedLayers) && palletSummary}
         onOpenChange={(open) => setPalletDismissed(!open)}
         action={<Switch dataF="isPallet" ariaLabel={t("goods.isPallet")} checked={good.isPallet} onCheckedChange={handlePalletToggle} />}>
-        <PalletSettings good={good} />
+        <PalletSettings good={good} wedgePlan={wedgePallet} />
       </SkuSection>
       <SkuSection title={t("goods.handlingMarksLabel")} open={sections.marks} onOpenChange={(open) => setSection("marks", open)}
         summary={!sections.marks && <HandlingMarksSummary good={good} />}>

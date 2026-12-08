@@ -8,7 +8,7 @@ import { GET as listRoute, DELETE as batchDeleteRoute } from "@/app/api/codex/th
 import { GET as openRoute, DELETE as deleteRoute } from "@/app/api/codex/threads/[threadId]/route";
 import { deleteCodexThreads, fetchCodexThreads, openCodexThread } from "@/lib/ai/client";
 import { CodexRpcError, type CodexClient } from "@/lib/codex/client";
-import { cleanThreadPreview, mapThreadSummary, parsePromptAndAttachments, parseThreadTurns, STAGED_IMAGE_PATHS_PREFIX } from "@/lib/codex/history";
+import { cleanThreadPreview, mapThreadSummary, parsePromptAndAttachments, parseThreadTurns, STAGED_IMAGE_PATHS_PREFIX, UPLOADED_DOCUMENT_HINT } from "@/lib/codex/history";
 import { codexProcess } from "@/lib/codex/process-manager";
 import { codexSessions, SessionConflict, SessionManager, ThreadDeletionError } from "@/lib/codex/session-manager";
 import { clientWorkspacePath } from "@/lib/server/uploadedFiles";
@@ -50,6 +50,16 @@ afterEach(() => {
 });
 
 describe("history parsing", () => {
+  it("prompts for a document preview and hides both generations of the injected hint", () => {
+    expect(UPLOADED_DOCUMENT_HINT).toContain("import_cargo_document({ clientId, fileId, dryRun: true })");
+    expect(UPLOADED_DOCUMENT_HINT).toContain('mode: "replace" 或 "append"');
+    for (const hint of [suffix, UPLOADED_DOCUMENT_HINT]) {
+      expect(parsePromptAndAttachments(`请核对\n\n${document}\n\n${hint}`)).toMatchObject({
+        prompt: "请核对", attachments: [{ fileId: "file-1" }],
+      });
+    }
+  });
+
   it("restores the original prompt, documents and image badges and strips fixed suffixes", () => {
     expect(parsePromptAndAttachments(`请核对\n保留换行\n\n${document}\n\n${suffix}\n\n视觉输入先列出独立图片，再按单据顺序列出扫描 PDF 页图。`, ["https://example.com/image.png"]))
       .toEqual({ prompt: "请核对\n保留换行", attachments: [

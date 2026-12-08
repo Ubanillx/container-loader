@@ -1,11 +1,21 @@
 import type { WorkspaceSnapshot } from "@/lib/persistence";
+import type { DockTab } from "@/lib/layoutStore";
+import type { ManualRowError } from "@/lib/packing/types";
+import type { HistorySummary } from "@/lib/server/historyDb";
 
 export type WorkbenchCommand =
-  | { type: "select_container"; index: number }
+  | { type: "select_container"; index?: number; viewScope?: "single" | "all" }
   | { type: "focus_sku"; index: number; goodId: number }
-  | { type: "open_panel"; dockTab?: "summary" | "detail" | "unplaced"; dockCollapsed?: boolean; leftCollapsed?: boolean }
+  | { type: "workspace_settings"; patch: Partial<Pick<WorkspaceSnapshot, "unit" | "shade" | "hudCollapsed" | "detailCollapsed" | "selectedGoodId">> }
+  | { type: "open_panel"; dockTab?: DockTab; dockCollapsed?: boolean; leftCollapsed?: boolean; dockMaximized?: boolean; manualTab?: "goods" | "manual" }
+  | { type: "manual_validation"; errors: ManualRowError[]; okCount: number; errorKeys: number[] }
+  | { type: "clear_manual_validation" }
   | { type: "show_result" }
-  | { type: "refresh_history" };
+  | { type: "refresh_history"; deletedId?: string; clearUnpinned?: boolean; deletedIds?: string[]; updated?: HistorySummary };
+
+export function isViewSelection(commands: WorkbenchCommand[]): boolean {
+  return commands.length > 0 && commands.every(({ type }) => type === "select_container" || type === "focus_sku" || type === "workspace_settings");
+}
 
 interface WorkspaceEventBase {
   clientId: string;
@@ -16,6 +26,6 @@ interface WorkspaceEventBase {
 }
 
 export type WorkspaceEvent = WorkspaceEventBase & (
-  | { type: "workspace_sync"; snapshot: WorkspaceSnapshot }
+  | { type: "workspace_sync"; snapshot: WorkspaceSnapshot; restoreSnapshot?: boolean }
   | { type: "ui_command" }
 );

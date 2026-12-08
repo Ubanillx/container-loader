@@ -14,6 +14,8 @@ import { recomputeContainer, revalidateContainer } from "@/lib/packing/validate"
 import type { ContainerResult, PackedItem, PackingAxis, PackingResult } from "@/lib/packing/types";
 import { isWedgeItem, matchingWedgeMate } from "@/lib/packing/wedge";
 
+export const manualRemovalReason = "手动从装载方案移除";
+
 /** 校验失败（errors 为旧版 K/se 的中文错误数组） */
 export class ResultEditError extends Error {
   errors: string[];
@@ -82,7 +84,8 @@ export function rotateItem(result: PackingResult, cIdx: number, iIdx: number): P
 
   const pair = isWedgeItem(item) && item.pairId ? container.items.find((other) => matchingWedgeMate(item, other)) : undefined;
   const members = pair ? [item, pair] : [item];
-  if (members.some((member) => isWedgeItem(member) && member.allowRotate === false)) fail(["当前货物禁止水平旋转"]);
+  if (members.some((member) => member.faceLock)) fail(["当前托盘已锁定进叉方向"]);
+  if (members.some((member) => member.allowRotate === false || member.doNotRoll)) fail(["当前货物禁止水平旋转"]);
   const cx = (Math.min(...members.map((member) => member.x)) + Math.max(...members.map((member) => member.x + member.L))) / 2;
   const cy = (Math.min(...members.map((member) => member.y)) + Math.max(...members.map((member) => member.y + member.W))) / 2;
   const rotatedAxis = (axis: PackingAxis): PackingAxis => axis === "x" ? "y" : axis === "y" ? "x" : "z";
@@ -128,8 +131,8 @@ export function deleteItem(result: PackingResult, cIdx: number, iIdx: number): P
   if (!validation.ok) fail(validation.errors);
 
   applyRevalidated(container, next, validation);
-  next.unplaced.push({ ...removed, reason: "手动从装载方案移除" });
-  if (removeMate) next.unplaced.push({ ...removeMate, reason: "手动从装载方案移除" });
+  next.unplaced.push({ ...removed, reason: manualRemovalReason });
+  if (removeMate) next.unplaced.push({ ...removeMate, reason: manualRemovalReason });
   markEdited(next);
   return next;
 }

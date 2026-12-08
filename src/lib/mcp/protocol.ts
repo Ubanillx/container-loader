@@ -1,9 +1,21 @@
 import "server-only";
 
 import { isRecord } from "@/lib/server/workbenchRequest";
+import { MCP_GUIDE_URI, MCP_SERVER_INSTRUCTIONS, MCP_USAGE_GUIDE } from "./guide";
 import { callMcpTool, currentWorkspaceResource, mcpTools } from "./tools";
 
-const resource = { uri: "container-loader://workspace/current", name: "Current Container Loader workspace", mimeType: "application/json" };
+const workspaceResource = {
+  uri: "container-loader://workspace/current",
+  name: "Current Container Loader workspace",
+  description: "当前工作台的 JSON 快照，包含货物、柜源、装柜规则、手动摆放和最近的计算结果摘要。",
+  mimeType: "application/json",
+};
+const guideResource = {
+  uri: MCP_GUIDE_URI,
+  name: "Container Loader MCP Usage Guide",
+  description: "4 种箱型（含三角箱/梯形箱/L型箱）填参公式与示例、6 姿态编码、托盘/高级规则、手动摆放与微调完整操作指南",
+  mimeType: "text/markdown",
+};
 const protocolVersions = ["2025-06-18", "2025-03-26"];
 
 export function rpcError(id: string | number | null, code: number, message: string) {
@@ -25,19 +37,23 @@ export async function handleMcpMessage(message: unknown, boundClientId?: string)
     case "initialize": {
       if (typeof params.protocolVersion !== "string" || !isRecord(params.capabilities) || !isRecord(params.clientInfo)) return rpcError(id, -32602, "Invalid initialize params");
       const protocolVersion = protocolVersions.find((version) => version === params.protocolVersion) ?? protocolVersions[0];
-      return result({ protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: "container_loader", version: "1.0.0" } });
+      return result({ protocolVersion, capabilities: { tools: {}, resources: {} },
+        serverInfo: { name: "container_loader", version: "1.0.0" }, instructions: MCP_SERVER_INSTRUCTIONS });
     }
     case "ping": return result({});
     case "tools/list": return result({ tools: mcpTools });
     case "tools/call":
       return typeof params.name === "string" && (params.arguments === undefined || isRecord(params.arguments))
         ? result(await callMcpTool(params.name, params.arguments ?? {}, boundClientId)) : rpcError(id, -32602, "Invalid tool params");
-    case "resources/list": return result({ resources: [resource] });
+    case "resources/list": return result({ resources: [workspaceResource, guideResource] });
     case "resources/templates/list": return result({ resourceTemplates: [] });
     case "resources/read": {
-      if (params.uri !== resource.uri) return rpcError(id, -32002, "Resource not found");
+      if (params.uri === guideResource.uri) {
+        return result({ contents: [{ uri: guideResource.uri, mimeType: guideResource.mimeType, text: MCP_USAGE_GUIDE }] });
+      }
+      if (params.uri !== workspaceResource.uri) return rpcError(id, -32002, "Resource not found");
       try {
-        return result({ contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: JSON.stringify(currentWorkspaceResource(boundClientId)) }] });
+        return result({ contents: [{ uri: workspaceResource.uri, mimeType: workspaceResource.mimeType, text: JSON.stringify(currentWorkspaceResource(boundClientId)) }] });
       } catch (error) {
         return rpcError(id, -32002, error instanceof Error ? error.message : "Workspace unavailable");
       }

@@ -87,6 +87,11 @@ export function useTheoryCapacityState() {
       return;
     }
 
+    if (!result) {
+      setState({ kind: "tooBig" });
+      return;
+    }
+
     if (
       !store.fleetEnabled && good.isPallet &&
       (copy.palletResolvedLayers !== good.palletResolvedLayers || copy.perPallet !== good.perPallet)
@@ -97,11 +102,6 @@ export function useTheoryCapacityState() {
           g.perPallet = copy.perPallet;
         })
       );
-    }
-
-    if (!result) {
-      setState({ kind: "tooBig" });
-      return;
     }
 
     if (result.unit === "托") {

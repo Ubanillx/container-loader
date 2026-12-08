@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/Button";
 
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
 import { palletLayoutForGood, palletPlanText } from "@/lib/packing/pallet";
+import { applyResultEditToManual } from "@/lib/packing/manual";
+import { syncManualValidationSnapshot } from "@/lib/manual";
 import { itemVolume, wedgeDimsText } from "@/lib/packing/wedge";
 import { ResultEditError, deleteItem, rotateItem } from "@/lib/resultEdit";
 import { useAppStore } from "@/lib/store";
@@ -76,12 +78,9 @@ export function PickInfo({
 
   const handleRotate = (): void => {
     if (!result || computing) return;
-    if (item.allowRotate === false || item.faceLock) {
-      alert(t("viewer.pickLocked"));
-      return;
-    }
     try {
-      setResult(rotateItem(result, selection.containerIdx, selection.itemIdx));
+      const next = rotateItem(result, selection.containerIdx, selection.itemIdx);
+      commitEdit(next, Number(item._row));
     } catch (err) {
       if (err instanceof ResultEditError) {
         alert(t("viewer.pickRotateFailed", { reason: err.errors.join(" · ") }));
@@ -98,7 +97,7 @@ export function PickInfo({
       const next = deleteItem(result, selection.containerIdx, selection.itemIdx);
       const removedCount = next.unplaced.length - result.unplaced.length;
       if (!confirm(t(removedCount > 1 ? "viewer.pickRemovePairConfirm" : "viewer.pickRemoveConfirm"))) return;
-      setResult(next);
+      commitEdit(next);
       setSelection(null);
     } catch (err) {
       if (err instanceof ResultEditError) {
@@ -108,6 +107,16 @@ export function PickInfo({
       }
     }
   };
+
+  function commitEdit(next: PackingResult, rotatedRow?: number) {
+    if (!result.manual) {
+      setResult(next);
+      return;
+    }
+    const edited = applyResultEditToManual(useAppStore.getState(), next, rotatedRow);
+    useAppStore.setState({ ...edited, manualErrorKeys: edited.manualValidation.errorKeys });
+    syncManualValidationSnapshot(edited.manualValidation.errors, edited.manualValidation.okCount);
+  }
 
   return (
     <div id="pickInfo" className="info-pop">

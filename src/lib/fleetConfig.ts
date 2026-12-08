@@ -1,4 +1,5 @@
 import { CONTAINER_TYPES } from "./goods";
+import { num } from "./format";
 import type { ContainerFormState, FleetConfig, FleetDimensions } from "./store";
 
 export const STANDARD_CONTAINER_TYPES = ["20GP", "40GP", "40HQ", "45HQ"] as const;
@@ -18,6 +19,22 @@ export function primaryContainerFields(fleet: FleetConfig[]): Partial<ContainerF
   if (!dimensions) return {};
   const { l, w, h, maxLoad, doorW, doorH } = dimensions;
   return { ctype: isStandardContainer(option.type) ? option.type : "CUSTOM", cl: l, cw: w, ch: h, cm: maxLoad, cdw: doorW, cdh: doorH };
+}
+
+export function switchPackingMode(state: {
+  mode: "auto" | "manual";
+  container: ContainerFormState;
+  fleet: FleetConfig[];
+  fleetMaxTotal: number | null;
+  manualSource?: FleetConfig | null;
+}, mode: "auto" | "manual") {
+  if (mode === state.mode) return {};
+  const source = mode === "auto" ? state.fleet : state.manualSource ? [state.manualSource] : [];
+  return {
+    mode,
+    manualSource: state.mode === "manual" ? fleetOptionFromContainer(state.container) : state.manualSource ?? null,
+    container: { ...state.container, ...primaryContainerFields(source), singleContainer: state.fleetMaxTotal === 1 },
+  };
 }
 
 export function requiresFleetPacking(fleet: FleetConfig[], maxTotal: number | null) {
@@ -49,6 +66,15 @@ export function restoreFleetConfig(container: ContainerFormState, snapshot: {
 /** Form values use millimetres and kilograms, including custom container dimensions. */
 export function getFleetDimensions(option: FleetConfig): FleetDimensions | null {
   return option.dimensions ?? (isStandardContainer(option.type) ? CONTAINER_TYPES[option.type] : null);
+}
+
+export function requireWorkspaceTopGap(state: Parameters<typeof switchPackingMode>[0]): void {
+  const { container: { topGap, ch }, mode, manualSource, fleet } = state;
+  const manualHeight = mode === "manual" ? ch : manualSource ? getFleetDimensions(manualSource)?.h : ch;
+  const fits = (height: number | undefined) => height !== undefined && Math.max(topGap, num(topGap)) < height;
+  if (!Number.isFinite(topGap) || topGap < 0 || !fits(manualHeight) || fleet.some((option) => !fits(getFleetDimensions(option)?.h))) {
+    throw new Error("请减小 topGap，使其非负且小于每个启用柜源及手动货柜的内高");
+  }
 }
 
 export function getFleetDimensionErrors(dimensions: FleetDimensions) {
@@ -112,5 +138,5 @@ export function containerSourceSignature(state: {
   return JSON.stringify([mode, source, c.cgap, c.sameSkuStackOnly, c.noLooseOnPallet, ...(mode === "auto"
     ? [c.balanceLength, c.packOrder, c.uniformOrientation, c.zonePacking, c.zoneOverlapMode === "custom" ? c.zoneOverlapLen : 0,
       ...((c.topGap > 0 || c.strictStackLayers) ? [c.topGap, c.strictStackLayers] : [])]
-    : [])]);
+    : (c.topGap > 0 || c.strictStackLayers) ? [c.topGap, c.strictStackLayers] : [])]);
 }

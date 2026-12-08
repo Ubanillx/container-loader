@@ -13,11 +13,16 @@ export const defaultContainer: ContainerFormState = {
 
 export function buildPackingJob(state: {
   container: ContainerFormState; fleet: FleetConfig[]; fleetEnabled: boolean; fleetMaxTotal: number | null;
-  goods: Goods[]; planIdx: number;
+  goods: Goods[]; planIdx: number; mode?: "manual" | "auto";
 }, lang: Lang): PackingJob | null {
   const { container: c, fleetMaxTotal } = state;
   if (!validateFleetConfig(state.fleet, fleetMaxTotal, c.cgap)) return null;
-  const topGap = Math.max(0, num(c.topGap));
+  const requestedTopGap = c.topGap ?? 0;
+  const topGap = num(requestedTopGap);
+  const validHeight = (height: number) => requestedTopGap < height && topGap < height;
+  if (!Number.isFinite(requestedTopGap) || requestedTopGap < 0 ||
+    state.fleet.some((option) => !validHeight(getFleetDimensions(option)!.h)) ||
+    ((state.mode === "manual" || !state.fleetEnabled) && !validHeight(c.ch))) return null;
   const strictStackLayers = c.strictStackLayers === true;
   const spec = {
     name: c.ctype, l: num(c.cl), w: num(c.cw), h: num(c.ch), maxLoad: kgToGrams(c.cm), doorW: num(c.cdw), doorH: num(c.cdh),
@@ -36,7 +41,7 @@ export function buildPackingJob(state: {
     };
   }) : undefined;
   return {
-    goods: structuredClone(state.goods), spec: fleet?.[0].spec ?? spec,
+    goods: structuredClone(state.goods), spec: fleet?.[0].spec ?? spec, palletCartonRules: true,
     gap: num(c.cgap), order: c.packOrder, sameSkuStackOnly: c.sameSkuStackOnly, uniformOrientation: c.uniformOrientation,
     topGap, strictStackLayers, lang, planIndex: state.planIdx,
     timeBudgetMs: fleet ? DEFAULT_FLEET_TIME_BUDGET_MS : DEFAULT_TIME_BUDGET_MS, fleet,

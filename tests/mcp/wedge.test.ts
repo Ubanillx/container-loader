@@ -14,7 +14,7 @@ describe("wedge cargo documents", () => {
       ["Columns", 1000, 800, 1000, 500, 500, 38, 2],
       ["Combined", "", "", "", "", "", "L形箱", 2, "100/50 * 100/50 * 80 cm"],
       ["Alternate", "", "", "", "", "", "L shaped", 2, "1000/500 × 800 × 1000/500"],
-      ["Ordinary", 1000, 800, 1000, 200, 200, "box", 2]];
+      ["Ordinary", 1000, 800, 1000, "", "", "box", 2]];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), "Cargo");
     const bytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" }) as ArrayBuffer;

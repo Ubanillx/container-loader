@@ -15,11 +15,10 @@
  */
 import { useState } from "react";
 import { applyNumberField, toggleHandlingMark } from "./goods";
-import { resolvePerPallet, type PalletSpec } from "./packing/pallet";
+import { palletPreviewSources, selectFeasiblePalletSpec } from "./packing/palletPreview";
 import { applySelectedOrientations, type OrientationCode } from "./packing/orientation";
 import type { CargoShape, Goods, Unit } from "./packing/types";
 import { useAppStore } from "./store";
-import { kgToGrams } from "./format";
 
 /** St() 的 350ms */
 export const DEBOUNCE_THEORY_MS = 350;
@@ -159,27 +158,15 @@ export function hasPendingPalletPreview(): boolean {
   return palletTimer !== null;
 }
 
-export function currentPalletSpec(): PalletSpec {
-  const { container: c, mode } = useAppStore.getState();
-  return {
-    h: Math.max(0, Number(c.ch) || 0),
-    topGap: mode === "auto" ? c.topGap : 0,
-    strictStackLayers: c.strictStackLayers,
-    doorW: Math.max(0, Number(c.cdw) || 0),
-    doorH: Math.max(0, Number(c.cdh) || 0),
-    maxLoad: kgToGrams(c.cm),
-  };
-}
-
 /** R()：单张托货卡片（同步写回 good） */
-export function syncPalletGood(id: number, spec?: PalletSpec): void {
+export function syncPalletGood(id: number): void {
   const state = useAppStore.getState();
   const good = state.goods.find((g) => g.id === id);
   if (!good || !good.isPallet) return;
-  const palletSpec = spec ?? currentPalletSpec();
+  const sources = palletPreviewSources(state.mode, state.fleet, state.container);
   withInternalWrite(() => {
     state.updateGoods(id, (g) => {
-      resolvePerPallet(g, palletSpec);
+      Object.assign(g, selectFeasiblePalletSpec(g, sources, state.container).good);
     });
   });
 }
@@ -187,15 +174,13 @@ export function syncPalletGood(id: number, spec?: PalletSpec): void {
 /** Bt()：柜型参数变化后重算全部托货预览 */
 export function syncAllPalletGoods(): void {
   const state = useAppStore.getState();
-  // Fleet candidates resolve pallets against their own dimensions in the worker.
-  if (state.mode === "auto" && state.fleetEnabled) return;
   const ids = state.goods.filter((g) => g.isPallet).map((g) => g.id);
   if (!ids.length) return;
-  const spec = currentPalletSpec();
+  const sources = palletPreviewSources(state.mode, state.fleet, state.container);
   withInternalWrite(() => {
     for (const id of ids) {
       state.updateGoods(id, (g) => {
-        resolvePerPallet(g, spec);
+        Object.assign(g, selectFeasiblePalletSpec(g, sources, state.container).good);
       });
     }
   });

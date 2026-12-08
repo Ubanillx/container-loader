@@ -5,6 +5,7 @@
  * 仅 xlsx 模板；导入侧另见 ./excel.ts（CSV 仅导入）。
  */
 import type { Lang } from "@/lib/packing/types";
+import * as XLSX from "xlsx";
 
 type TemplateCell = string | number;
 
@@ -170,15 +171,14 @@ const TEMPLATE_TEXT: Record<Lang, TemplateText> = {
   },
 };
 
-/** 下载填写模板（xlsx）；文件名与旧版一致 */
-export async function downloadTemplate(lang: Lang): Promise<void> {
+export function buildTemplateWorkbook(lang: Lang) {
   const text = TEMPLATE_TEXT[lang] ?? TEMPLATE_TEXT["zh-CN"];
-  const XLSX = await import("xlsx");
   const workbook = XLSX.utils.book_new();
   const wedge = [...text.sample];
   wedge[0] = `${text.sample[0]} · 37`;
   wedge[3] = 400;
   wedge[6] = "No";
+  wedge.fill("", 7, 15);
   wedge[19] = 2;
   wedge.push("37 Trapezoid Carton", 100, "Yes");
   const lShape = [...wedge];
@@ -194,5 +194,11 @@ export async function downloadTemplate(lang: Lang): Promise<void> {
   const cutoutLength = { "zh-CN": "次长", en: "Cutout Length", ja: "欠き長" }[lang];
   const sheet = XLSX.utils.aoa_to_sheet([[...text.headers, cutoutLength], text.sample, wedge, lShape]);
   XLSX.utils.book_append_sheet(workbook, sheet, text.sheetName);
-  XLSX.writeFile(workbook, text.fileName);
+  return { workbook, filename: text.fileName };
+}
+
+/** 下载填写模板（xlsx）；文件名与旧版一致 */
+export async function downloadTemplate(lang: Lang): Promise<void> {
+  const { workbook, filename } = buildTemplateWorkbook(lang);
+  XLSX.writeFile(workbook, filename);
 }

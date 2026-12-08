@@ -5,7 +5,7 @@ import { Checkbox } from "radix-ui";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import type { Goods } from "@/lib/packing/types";
-import { applyGoodsCheckbox, scheduleTheoryRecompute } from "@/lib/goodsReducer";
+import { applyGoodsCheckbox, scheduleTheoryRecompute, syncPalletGood } from "@/lib/goodsReducer";
 
 function getMarks(good: Goods) {
   const uprightLocked = good.thisWayUp || good.doNotRoll;
@@ -42,6 +42,7 @@ export function HandlingMarks({ good }: { good: Goods }) {
               mark: t(good.doNotRoll ? "goods.markDoNotRoll" : "goods.markThisWayUp"),
             }) : t(`goods.${key}Title`)} onCheckedChange={(next) => {
               updateGoods(good.id, (g) => applyGoodsCheckbox(g, field, next === true));
+              if (good.isPallet) syncPalletGood(good.id);
               scheduleTheoryRecompute();
             }}>
             <Icon size={14} strokeWidth={1.75} aria-hidden="true" />

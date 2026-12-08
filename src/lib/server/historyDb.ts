@@ -130,7 +130,7 @@ export function getWorkspaceSession(clientId: string): WorkspaceRow | null {
   }
 }
 
-export function saveWorkspaceSession(clientId: string, updatedAt: number, payload: unknown): WorkspaceRow {
+export function saveWorkspaceSession(clientId: string, updatedAt: number, payload: unknown, expectedUpdatedAt?: number): WorkspaceRow & { accepted: boolean } {
   const db = getDb();
   const cid = sanitizeClientId(clientId);
   const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? Math.floor(updatedAt) : Date.now();
@@ -142,9 +142,11 @@ export function saveWorkspaceSession(clientId: string, updatedAt: number, payloa
       updated_at = excluded.updated_at,
       payload_json = excluded.payload_json
     WHERE excluded.updated_at > workspace_sessions.updated_at
-  `).run(cid, ts, json);
+      AND (? IS NULL OR workspace_sessions.updated_at = ?)
+  `).run(cid, ts, json, expectedUpdatedAt ?? null, expectedUpdatedAt ?? null);
   const incoming = { clientId: cid, updatedAt: ts, payload };
-  return Number(write.changes) === 0 ? getWorkspaceSession(cid) ?? incoming : incoming;
+  const accepted = Number(write.changes) > 0;
+  return { ...(!accepted ? getWorkspaceSession(cid) ?? incoming : incoming), accepted };
 }
 
 export function listHistorySummaries(clientId: string, query?: string, limit = 60): HistorySummary[] {
@@ -174,6 +176,12 @@ export function listHistorySummaries(clientId: string, query?: string, limit = 6
         )
         .all(cid, cap) as Record<string, unknown>[]);
   return rows.map(mapSummary);
+}
+
+export function listHistoryIds(clientId: string): string[] {
+  const rows = getDb().prepare("SELECT id FROM history_records WHERE client_id = ?")
+    .all(sanitizeClientId(clientId)) as { id: string }[];
+  return rows.map(({ id }) => id);
 }
 
 export function getHistoryRecord(clientId: string, id: string): HistoryRecord | null {
@@ -331,10 +339,9 @@ export function deleteHistoryRecord(clientId: string, id: string): boolean {
   return Number(info.changes) > 0;
 }
 
-export function clearUnpinnedHistory(clientId: string): number {
+export function clearUnpinnedHistory(clientId: string): string[] {
   const db = getDb();
-  const info = db
-    .prepare("DELETE FROM history_records WHERE client_id = ? AND pinned = 0")
-    .run(sanitizeClientId(clientId));
-  return Number(info.changes) || 0;
+  const rows = db.prepare("DELETE FROM history_records WHERE client_id = ? AND pinned = 0 RETURNING id")
+    .all(sanitizeClientId(clientId)) as { id: string }[];
+  return rows.map(({ id }) => id);
 }
