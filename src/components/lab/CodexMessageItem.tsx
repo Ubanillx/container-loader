@@ -68,9 +68,10 @@ export function CodexToolRow({ step, interrupted }: { step: CodexToolStep; inter
     <Collapsible.Content className="codex-step-details">
       <code>{`${step.server}/${step.tool}`}</code>
       {step.arguments !== undefined && <div><span>{t("lab.step.arguments")}</span><ToolJson value={step.arguments} /></div>}
-      {(step.summary || step.error) && <div>
-        <span>{t(step.error ? "lab.step.failed" : "lab.step.result")}</span>
-        <pre>{step.error || formatResult(step.summary ?? "")}</pre>
+      {step.error && <div><span>{t("lab.step.failed")}</span><pre>{step.error}</pre></div>}
+      {step.summary && <div>
+        <span>{t("lab.step.result")}</span>
+        <pre>{formatResult(step.summary)}</pre>
       </div>}
     </Collapsible.Content>
   </Collapsible.Root>;

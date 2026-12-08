@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { jsPDF } from "jspdf";
@@ -10,7 +10,7 @@ import { modelReasoning } from "@/lib/ai/reasoning";
 import type { CodexClient } from "@/lib/codex/client";
 import { codexProcess } from "@/lib/codex/process-manager";
 import { parseCodexChat } from "@/lib/codex/request";
-import { codexSessions } from "@/lib/codex/session-manager";
+import { SessionManager } from "@/lib/codex/session-manager";
 import { saveUploadedFile } from "@/lib/server/uploadedFiles";
 
 vi.mock(import("@/lib/codex/client"), async (original) => ({
@@ -80,7 +80,9 @@ it("preserves the real runtime effort defaults and supported order and falls bac
 
 it("passes uploaded bytes and document metadata to turn/start without inserting a default effort", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "container-loader-chat-upload-"));
-  vi.stubEnv("UPLOAD_DIR", directory);
+  vi.stubEnv("UPLOAD_DIR", path.join(directory, "originals"));
+  vi.stubEnv("CODEX_WORKSPACE_ROOT", path.join(directory, "workspaces"));
+  const codexSessions = new SessionManager();
   const clientId = "chat-persisted-attachments";
   const request = vi.fn(async (...[method]: [method: string, params?: object]) => {
     if (method === "thread/start") return { thread: { id: "thread-upload" }, model: "real-model" };
@@ -93,16 +95,38 @@ it("passes uploaded bytes and document metadata to turn/start without inserting 
   try {
     const content = `Cargo ${"x".repeat(12_000)}over-preview`;
     const document = saveUploadedFile(clientId, { name: "cargo.txt", mimeType: "text/plain", bytes: Buffer.from(content) });
-    const picture = saveUploadedFile(clientId, { name: "box.png", mimeType: "image/png", bytes: Buffer.from([137, 80, 78, 71]) });
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const picture = saveUploadedFile(clientId, { name: "box.png", mimeType: "image/png", bytes: pngSig });
     const input = parseCodexChat({ clientId, model: "real-model", prompt: "Read the uploaded documents", fileIds: [document.fileId, picture.fileId] });
     const endpoint = "http://127.0.0.1:33774/api/mcp";
     await codexSessions.chat(endpoint, clientId, input);
+    const cwd = path.join(directory, "workspaces", clientId);
+    const threadParams = request.mock.calls.find(([method]) => method === "thread/start")?.[1];
+    expect(threadParams).toMatchObject({ cwd, approvalPolicy: "never", config: {
+      "features.shell_tool": process.platform === "linux", "shell_environment_policy.inherit": "none",
+    } });
     const params = request.mock.calls.find(([method]) => method === "turn/start")?.[1];
+    if (process.platform === "linux") {
+      expect(threadParams).toMatchObject({ permissions: "container-loader-workspace", runtimeWorkspaceRoots: [cwd], config: {
+        "permissions.container-loader-workspace.filesystem": { ":workspace_roots": { ".": "write", uploads: "read" } },
+        "permissions.container-loader-workspace.network.enabled": false,
+      } });
+      expect(params).toMatchObject({ permissions: "container-loader-workspace" });
+      expect(params).not.toHaveProperty("sandboxPolicy");
+    } else {
+      expect(threadParams).toMatchObject({ sandbox: "workspace-write" });
+      expect(params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false } });
+    }
+    const documentPath = `uploads/${document.fileId}/cargo.txt`;
+    const imagePath = `uploads/${picture.fileId}/box.png`;
+    expect(readFileSync(path.join(cwd, documentPath), "utf8")).toBe(content);
+    expect(readFileSync(path.join(cwd, imagePath))).toEqual(pngSig);
     expect(params).not.toHaveProperty("effort");
     expect(params).toMatchObject({ input: [
-      { type: "text", text: expect.stringContaining(`[Uploaded document: fileId="${document.fileId}", name="cargo.txt", size=${content.length}, mime="text/plain"]\n${content.slice(0, 12_000)}\n[End uploaded document]`) },
-      { type: "image", url: "data:image/png;base64,iVBORw==" },
+      { type: "text", text: expect.stringContaining(`[Uploaded document: fileId="${document.fileId}", name="cargo.txt", size=${content.length}, mime="text/plain", path="${documentPath}"]\n${content.slice(0, 12_000)}\n[End uploaded document]`) },
+      { type: "image", url: `data:image/png;base64,${pngSig.toString("base64")}` },
     ] });
+    expect(JSON.stringify(params)).toContain(imagePath);
     expect(JSON.stringify(params)).not.toContain("over-preview");
     await codexSessions.chat(endpoint, clientId, { ...input, effort: "ultra" });
     expect(request.mock.lastCall?.[1]).toHaveProperty("effort", "ultra");
@@ -110,9 +134,13 @@ it("passes uploaded bytes and document metadata to turn/start without inserting 
 
     const scanned = new jsPDF().rect(10, 10, 20, 20, "F");
     const scan = saveUploadedFile(clientId, { name: "scan.pdf", mimeType: "application/pdf", bytes: Buffer.from(scanned.output("arraybuffer")) });
-    const large = saveUploadedFile(clientId, { name: "large.png", mimeType: "image/png", bytes: Buffer.alloc(2 * 1024 * 1024 + 1) });
-    const third = saveUploadedFile(clientId, { name: "third.png", mimeType: "image/png", bytes: Buffer.from([1]) });
-    const fourth = saveUploadedFile(clientId, { name: "fourth.png", mimeType: "image/png", bytes: Buffer.from([2]) });
+    const largeBytes = Buffer.alloc(2 * 1024 * 1024 + 1);
+    pngSig.copy(largeBytes);
+    const thirdBytes = Buffer.concat([pngSig, Buffer.from([1])]);
+    const fourthBytes = Buffer.concat([pngSig, Buffer.from([2])]);
+    const large = saveUploadedFile(clientId, { name: "large.png", mimeType: "image/png", bytes: largeBytes });
+    const third = saveUploadedFile(clientId, { name: "third.png", mimeType: "image/png", bytes: thirdBytes });
+    const fourth = saveUploadedFile(clientId, { name: "fourth.png", mimeType: "image/png", bytes: fourthBytes });
     const preview = "data:image/jpeg;base64,AQID";
     const scanPage = "data:image/jpeg;base64,AgME";
     const mixed = parseCodexChat({ ...input, fileIds: [document.fileId, scan.fileId, picture.fileId, large.fileId, third.fileId, fourth.fileId],
@@ -120,14 +148,49 @@ it("passes uploaded bytes and document metadata to turn/start without inserting 
     await codexSessions.chat(endpoint, clientId, mixed);
     expect(request.mock.lastCall?.[1]).toMatchObject({ input: [
       { type: "text", text: expect.stringContaining("扫描 PDF，没有可提取文字") },
-      { type: "image", url: "data:image/png;base64,iVBORw==" },
+      { type: "image", url: `data:image/png;base64,${pngSig.toString("base64")}` },
       { type: "image", url: preview },
-      { type: "image", url: "data:image/png;base64,AQ==" },
-      { type: "image", url: "data:image/png;base64,Ag==" },
+      { type: "image", url: `data:image/png;base64,${thirdBytes.toString("base64")}` },
+      { type: "image", url: `data:image/png;base64,${fourthBytes.toString("base64")}` },
       ...Array.from({ length: 4 }, () => ({ type: "image", url: scanPage })),
     ] });
+
+    const deck = saveUploadedFile(clientId, { name: "packing.pptx", mimeType: "application/octet-stream", bytes: Buffer.from([80, 75, 3, 4]) });
+    await codexSessions.chat(endpoint, clientId, { ...input, fileIds: [deck.fileId] });
+    expect(request.mock.lastCall?.[1]).toMatchObject({ input: [
+      { type: "text", text: expect.stringContaining(`path="uploads/${deck.fileId}/packing.pptx"]\n请使用工作区工具查看原文件。`) },
+    ] });
+    expect(readFileSync(path.join(cwd, "uploads", deck.fileId, "packing.pptx"))).toEqual(Buffer.from([80, 75, 3, 4]));
   } finally {
     await codexSessions.reset("http://127.0.0.1:33774/api/mcp", clientId, false);
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it("streams started and failed shell steps with bounded output and ignores foreign MCP tools", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "container-loader-shell-"));
+  vi.stubEnv("CODEX_WORKSPACE_ROOT", directory);
+  const endpoint = "http://127.0.0.1:33775/api/mcp";
+  const transport = new EventEmitter();
+  const command = { type: "commandExecution", id: "shell-1", command: "python3 --version" };
+  const emit = vi.fn();
+  const request = vi.fn(async (method: string) => {
+    if (method === "thread/start") return { thread: { id: "thread-shell" }, model: "real-model" };
+    if (method !== "turn/start") throw new Error(method);
+    const notify = (method: string, item: object) => transport.emit("notification", { method, params: { threadId: "thread-shell", turnId: "turn-shell", item } });
+    notify("item/started", { ...command, status: "inProgress" });
+    notify("item/completed", { ...command, status: "completed", exitCode: 2, durationMs: 12, aggregatedOutput: "!".repeat(4500) });
+    notify("item/completed", { type: "mcpToolCall", server: "unrelated", id: "foreign" });
+    return { turn: { id: "turn-shell", status: "completed" } };
+  });
+  vi.spyOn(codexProcess, "getClient").mockResolvedValue(Object.assign(transport, { request }) as unknown as CodexClient);
+  vi.spyOn(codexProcess, "getConfig").mockResolvedValue({});
+  try {
+    await new SessionManager().chat(endpoint, "shell-client", { prompt: "Check Python", emit });
+    const steps = emit.mock.calls.map(([event]) => event).filter(({ type }) => type.startsWith("tool_"));
+    expect(steps).toMatchObject([
+      { type: "tool_started", id: "shell-1", server: "shell", tool: "run_command", status: "inProgress", arguments: { command: command.command } },
+      { type: "tool_completed", id: "shell-1", status: "failed", durationMs: 12, summary: "!".repeat(4000), error: "Command exited with code 2" },
+    ]);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

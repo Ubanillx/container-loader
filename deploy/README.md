@@ -67,6 +67,22 @@ loader.example.com {
 
 镜像包含固定版本 `@openai/codex@0.174.0`。健康检查成功后，可将主机配置导入正在运行的应用。
 
+### 文件解析与沙箱
+
+Codex 在 `/data/workspaces` 下使用各客户端独立的工作目录。原始附件复制到只读的 `uploads/`，派生文件写入 `artifacts/`。Linux 文件权限策略限定 shell 可见的目录，并关闭网络。镜像提供 Node.js 24、只读 Python 环境 `/opt/office`、LibreOffice、Poppler、Pandoc、Tesseract 英文与简体中文 OCR 和 Noto CJK 字体。LibreOffice 转换需在容器运行环境执行，其本地 IPC 依赖的系统调用受 Codex 沙箱限制。工具清单位于镜像内 `/usr/local/lib/container-loader/office-tools.md`。
+
+应用以 UID 1000 运行并启用 `no-new-privileges:true`。镜像使用 Codex 自带的 `bwrap`。发布包包含经 SHA256 校验的 `deploy/seccomp-codex-bwrap.json`，允许 `bwrap` 使用所需的命名空间和挂载系统调用。可通过 `APP_SECCOMP_PROFILE` 覆盖该路径。
+
+在启用 AppArmor 用户命名空间限制的 Ubuntu 24.04+/26.04 主机上，从包含 `deploy/` 的仓库目录安装并加载策略。
+
+```bash
+sudo install -m 644 deploy/apparmor-container-loader-app /etc/apparmor.d/container-loader-app && sudo apparmor_parser -r /etc/apparmor.d/container-loader-app
+```
+
+在 `shared/production.env` 设置 `APP_APPARMOR_PROFILE=container-loader-app` 后重新创建容器。Compose 默认使用 `docker-default`，适用于无需加载上述主机策略的环境。
+
+### 导入主机配置
+
 ```bash
 bash deploy/import-codex-config.sh --project container-loader --source "$HOME/.codex" --restart
 ```
@@ -90,7 +106,7 @@ Jenkins 节点标签为 `docker-linux`，SCM 分支设为 `*/deploy`，启用 Gi
 - `container-loader-deploy-ssh` 为 SSH 私钥凭据，用户名使用部署用户。
 - `container-loader-known-hosts` 为预先核实指纹的 known_hosts 文件凭据。
 
-首次手动填写 `DEPLOY_HOST`，其余参数默认端口 22、目录 `/opt/container-loader`、项目 `container-loader`。流水线验证 deploy 分支当前 HEAD，构建 Linux `test` 和 `runtime` 阶段，流式导出镜像和校验和，经严格主机校验的 SSH/rsync `--copy-dest` 增量传输，健康后激活。保留当前及上一成功发布的镜像，并保护容器正在引用的镜像。`.ci/` 产物不会进入构建上下文。
+首次手动填写 `DEPLOY_HOST`，其余参数默认端口 22、目录 `/opt/container-loader`、项目 `container-loader`。流水线验证 deploy 分支当前 HEAD，构建 Linux `test`、`runtime-test` 和 `runtime` 阶段，流式导出镜像和校验和，经严格主机校验的 SSH/rsync `--copy-dest` 增量传输，健康后激活。保留当前及上一成功发布的镜像，并保护容器正在引用的镜像。`.ci/` 产物不会进入构建上下文。
 
 推送 `v*` tag 或手动启动 GitHub Actions 会在原生 amd64/arm64 runner 分别测试和构建，推送到小写 `ghcr.io/<owner>/<repo>`，再合并多架构 manifest。私有 GHCR 拉取需预先登录。该流程发布镜像，生产自动部署由 Jenkins 管理。
 

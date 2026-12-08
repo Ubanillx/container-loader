@@ -112,7 +112,7 @@ export function AiLabPanel() {
     const request = ++historyRequest.current;
     setHistoryLoading(true);
     try {
-      const result = await fetchCodexThreads();
+      const result = await fetchCodexThreads(getClientId());
       if (request !== historyRequest.current) return;
       setThreads(result);
       if (clearError) setHistoryError("");

@@ -43,7 +43,7 @@ export class CodexClient extends EventEmitter<{
     const codexBin = command?.bin ?? (process.env.CODEX_BIN || "codex");
     const mcpConfigArgs = ["-c", `mcp_servers.container_loader.url=${JSON.stringify(mcpUrl)}`, "-c", "mcp_servers.container_loader.enabled=true"];
     const args = command?.args ?? ["app-server", "--listen", "stdio://", ...mcpConfigArgs,
-      "--disable", "shell_tool", "--disable", "plugins", "--disable", "apps", "--disable", "code_mode", "--disable", "codex_hooks", "--disable", "hooks", "-c", 'web_search="disabled"'];
+      "--disable", "plugins", "--disable", "apps", "--disable", "code_mode", "--disable", "codex_hooks", "--disable", "hooks", "-c", 'web_search="disabled"'];
     const env: NodeJS.ProcessEnv = { ...process.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "container_loader" };
     this.process = spawn(/* turbopackIgnore: true */ codexBin, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env });
     this.output = createInterface({ input: this.process.stdout, crlfDelay: Infinity });

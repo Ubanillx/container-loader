@@ -14,6 +14,8 @@ import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
+SECCOMP_PROFILE = "deploy/seccomp-codex-bwrap.json"
+APPARMOR_PROFILE = "deploy/apparmor-container-loader-app"
 SHA = "a" * 40
 RELEASE = SHA + "-7"
 IMAGE_ID = "sha256:" + "b" * 64
@@ -79,6 +81,8 @@ class ContainerRuntimeTests(unittest.TestCase):
         services = compose.split("volumes:\n  container-loader-data:", 1)[0]
         self.assertEqual(re.findall(r"^  (\w+):$", services, re.MULTILINE), ["app"])
         for expected in ("init: true", "no-new-privileges:true", "restart: unless-stopped",
+                         "CODEX_WORKSPACE_ROOT: /data/workspaces", f"seccomp:${{APP_SECCOMP_PROFILE:-./{SECCOMP_PROFILE}}}",
+                         "apparmor:${APP_APPARMOR_PROFILE:-docker-default}",
                          "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3000}:3000",
                          "container-loader-data:/data", "container-loader-codex:/home/node/.codex"):
             self.assertIn(expected, compose)
@@ -87,7 +91,7 @@ class ContainerRuntimeTests(unittest.TestCase):
         self.assertIn("target: runtime", local)
 
     def test_shell_entrypoints_and_jenkins_are_lf(self):
-        for file in [REPO / "Jenkinsfile", REPO / "docker-entrypoint.sh", *REPO.glob("deploy/*.sh")]:
+        for file in [REPO / "Jenkinsfile", REPO / APPARMOR_PROFILE, REPO / "docker-entrypoint.sh", *REPO.glob("deploy/*.sh")]:
             self.assertNotIn(b"\r", file.read_bytes(), str(file))
         entrypoint = (REPO / "docker-entrypoint.sh").read_bytes()
         self.assertTrue(entrypoint.endswith(b"\n"))
@@ -105,8 +109,23 @@ class ContainerRuntimeTests(unittest.TestCase):
             result = subprocess.run(["bash", "-c", script], env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}"), text=True, capture_output=True)
             self.assertEqual(result.returncode, 17, result.stderr)
             self.assertEqual(result.stdout, str(root / "app/server.js"))
-            for target in ("data", "data/uploads", "home/node/.codex"):
+            for target in ("data", "data/uploads", "data/workspaces", "home/node/.codex"):
                 self.assertEqual((root / target).stat().st_mode & 0o777, 0o700)
+
+    def test_profiles_allow_bwrap_and_keep_container_restrictions(self):
+        seccomp = json.loads((REPO / SECCOMP_PROFILE).read_text())
+        self.assertEqual(seccomp["defaultAction"], "SCMP_ACT_ERRNO")
+        namespaces = {"clone", "mount", "pivot_root", "setns", "umount2", "unshare"}
+        rules = [rule for rule in seccomp["syscalls"] if namespaces.intersection(rule["names"])]
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(set(rules[0]["names"]), namespaces)
+        self.assertEqual(rules[0]["action"], "SCMP_ACT_ALLOW")
+        self.assertFalse(any(rules[0].get(key) for key in ("args", "includes", "excludes")))
+        profile = (REPO / APPARMOR_PROFILE).read_text()
+        for rule in ('profile container-loader-app flags=', 'peer="container-loader-app"',
+                     'peer="container-loader-app//&unconfined"', 'userns,', 'mount,', 'deny network vsock,',
+                     'deny @{PROC}/kcore rwklx,', 'deny /sys/firmware/** rwklx,'):
+            self.assertIn(rule, profile)
 
 
 class DeploymentTests(unittest.TestCase):
@@ -133,6 +152,7 @@ class DeploymentTests(unittest.TestCase):
         source = self.root / "payload"
         (source / "deploy").mkdir(parents=True)
         files = {"image.tar": b"image", "compose.yml": (REPO / "docker-compose.yml").read_bytes(),
+                 SECCOMP_PROFILE: (REPO / SECCOMP_PROFILE).read_bytes(),
                  "remote-deploy.sh": (REPO / "deploy/remote-deploy.sh").read_bytes(),
                  "import-codex-config.sh": FAKE_MAGPIE_SYNC.encode(),
                  "cleanup-docker.sh": FAKE_CLEANUP.encode(),
@@ -391,15 +411,17 @@ class DeploymentTests(unittest.TestCase):
         shutil.copy(REPO / "deploy/remote-deploy.sh", self.root / "deploy/remote-deploy.sh")
         shutil.copy(REPO / "deploy/import-codex-config.sh", self.root / "deploy/import-codex-config.sh")
         shutil.copy(REPO / "deploy/cleanup-docker.sh", self.root / "deploy/cleanup-docker.sh")
+        shutil.copy(REPO / SECCOMP_PROFILE, self.root / SECCOMP_PROFILE)
         package = (REPO / "Jenkinsfile").read_text().split("stage('Package release')", 1)[1].split("sh '''", 1)[1].split("'''", 1)[0]
         result = subprocess.run(["bash", "-c", package], cwd=self.root, env=dict(self.env, APP_IMAGE=f"container-loader:{RELEASE}", RELEASE_SHA=SHA), text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         directory = self.root / ".ci"
         self.assertEqual((directory / "image.tar").read_bytes(), b"fake-infra-images\n")
         with tarfile.open(directory / "release.tar.gz") as archive:
-            self.assertEqual(set(archive.getnames()), {"compose.yml", "remote-deploy.sh", "import-codex-config.sh", "cleanup-docker.sh", "image-ref", "image-id", "revision", "SHA256SUMS"})
+            self.assertEqual(set(archive.getnames()), {"compose.yml", "remote-deploy.sh", "import-codex-config.sh", "cleanup-docker.sh", "image-ref", "image-id", "revision", SECCOMP_PROFILE, "SHA256SUMS"})
         checksums = (directory / "SHA256SUMS").read_text()
         self.assertIn("  image.tar\n", checksums)
+        self.assertIn(f"  {SECCOMP_PROFILE}\n", checksums)
         checked = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=directory, capture_output=True, text=True)
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
@@ -687,13 +709,14 @@ sys.exit("Unexpected Docker call")
                 self.assertIn("docker-buildx-plugin", result.stderr)
                 self.assertIn("Jenkins agent", result.stderr)
 
-    def test_ready_buildx_keeps_existing_buildkit_target_and_image_identity(self):
+    def test_ready_buildx_tests_both_targets_before_building_the_tagged_image(self):
         result, calls = self.run_stage("ready")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls[0]["args"], ["buildx", "version"])
         self.assertEqual(calls[1]["args"], ["build", "--progress=plain", "--target", "test", "."])
-        self.assertEqual(calls[2]["args"], ["build", "--progress=plain", "--target", "runtime", "--label", f"org.opencontainers.image.revision={SHA}", "--tag", f"container-loader:{RELEASE}", "."])
-        self.assertEqual(calls[1]["buildkit"], "1")
+        self.assertEqual(calls[2]["args"], ["build", "--progress=plain", "--target", "runtime-test", "."])
+        self.assertEqual(calls[3]["args"], ["build", "--progress=plain", "--target", "runtime", "--label", f"org.opencontainers.image.revision={SHA}", "--tag", f"container-loader:{RELEASE}", "."])
+        self.assertEqual([call["buildkit"] for call in calls[1:]], ["1", "1", "1"])
 
     def test_failed_build_is_not_retried_or_downgraded(self):
         result, calls = self.run_stage("ready", "17")

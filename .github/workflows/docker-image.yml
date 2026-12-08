@@ -64,6 +64,16 @@ jobs:
           cache-from: type=gha,scope=app-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=app-${{ matrix.arch }}
 
+      - name: Test Office runtime
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          target: runtime-test
+          push: false
+          cache-from: type=gha,scope=app-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=app-runtime-${{ matrix.arch }}
+
       - id: build
         uses: docker/build-push-action@v6
         with:
@@ -72,7 +82,9 @@ jobs:
           target: release
           labels: ${{ needs.meta.outputs.labels }}
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=app-${{ matrix.arch }}
+          cache-from: |
+            type=gha,scope=app-${{ matrix.arch }}
+            type=gha,scope=app-runtime-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=app-${{ matrix.arch }}
 
       - name: Export digest

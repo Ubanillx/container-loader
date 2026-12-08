@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { jsPDF } from "jspdf";
@@ -9,12 +9,15 @@ import * as XLSX from "xlsx";
 import { POST } from "@/app/api/codex/files/route";
 import { DELETE, GET } from "@/app/api/codex/files/[fileId]/route";
 import { uploadCodexFile } from "@/lib/ai/client";
-import { deleteUploadedFile, extractUploadedFileContent, getUploadedFile, listUploadedFiles, saveUploadedFile } from "@/lib/server/uploadedFiles";
+import { deleteUploadedFile, ensureClientWorkspace, extractUploadedFileContent, getUploadedFile, listUploadedFiles, saveUploadedFile, stageUploadedFileInWorkspace } from "@/lib/server/uploadedFiles";
 
 const directory = mkdtempSync(path.join(tmpdir(), "container-loader-upload-"));
 const endpoint = "http://127.0.0.1:33771/api/codex/files";
 
-beforeAll(() => vi.stubEnv("UPLOAD_DIR", directory));
+beforeAll(() => {
+  vi.stubEnv("UPLOAD_DIR", directory);
+  vi.stubEnv("CODEX_WORKSPACE_ROOT", path.join(directory, "workspaces"));
+});
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 afterAll(() => {
   vi.unstubAllEnvs();
@@ -38,7 +41,7 @@ function fileRequest(clientId: string, fileId: string, method = "GET") {
 
 it("uploads original binary bytes from the client and exposes same-workspace, no-sniff downloads", async () => {
   const clientId = "binary-upload";
-  const original = Uint8Array.of(137, 80, 78, 71, 0, 255, 128, 9);
+  const original = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128, 9);
   const file = new File([original], "货物 图片.png", { type: "image/png" });
   const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
     expect(init?.headers).toBeUndefined();
@@ -73,6 +76,9 @@ it("uploads original binary bytes from the client and exposes same-workspace, no
 it("validates type, request size and origin and rejects escaping IDs", async () => {
   expect((await POST(uploadRequest("../client", new File(["text"], "cargo.txt")))).status).toBe(400);
   expect((await POST(uploadRequest("client", new File(["text"], "cargo.exe")))).status).toBe(415);
+  expect((await POST(uploadRequest("client", new File(["not-a-png"], "corrupt.png", { type: "image/png" })))).status).toBe(422);
+  expect((await POST(uploadRequest("client", new File(["not-a-jpeg"], "corrupt.jpg", { type: "image/jpeg" })))).status).toBe(422);
+  expect((await POST(uploadRequest("client", new File(["not-a-webp"], "corrupt.webp", { type: "image/webp" })))).status).toBe(422);
   expect((await POST(uploadRequest("client", new File([], "cargo.txt")))).status).toBe(400);
   expect((await POST(uploadRequest("client", new File(["text"], "cargo.txt"), { "Content-Length": String(26 * 1024 * 1024) }))).status).toBe(413);
   expect((await POST(uploadRequest("client", new File(["text"], "cargo.txt"), { Origin: "https://elsewhere.example" }))).status).toBe(403);
@@ -85,13 +91,45 @@ it("keeps the latest 50 uploads and removes expired files from disk", () => {
   const clientId = "retention";
   const clock = Date.now();
   const now = vi.spyOn(Date, "now").mockReturnValue(clock);
-  const files = Array.from({ length: 51 }, (_, index) => save(clientId, `${index}.txt`, Buffer.from("cargo")));
+  const first = save(clientId, "0.txt", Buffer.from("cargo"));
+  const evicted = stageUploadedFileInWorkspace(first);
+  const files = [first, ...Array.from({ length: 50 }, (_, index) => save(clientId, `${index + 1}.txt`, Buffer.from("cargo")))];
+  const expired = stageUploadedFileInWorkspace(files[50]);
   expect(listUploadedFiles(clientId).map(({ fileId }) => fileId)).toEqual(files.slice(1).reverse().map(({ fileId }) => fileId));
   expect(existsSync(path.join(directory, clientId, files[0].fileId))).toBe(false);
+  expect(existsSync(path.dirname(evicted.absolutePath))).toBe(false);
   now.mockReturnValue(clock + 25 * 60 * 60 * 1000);
   expect(listUploadedFiles(clientId)).toEqual([]);
   expect(existsSync(path.join(directory, clientId, files[50].fileId))).toBe(false);
+  expect(existsSync(path.dirname(expired.absolutePath))).toBe(false);
   expect(deleteUploadedFile(clientId, files[50].fileId)).toBe(false);
+});
+
+it("stages original bytes in private, case-distinct workspaces and removes copies on deletion", () => {
+  const clientId = "Client-One";
+  const workspace = ensureClientWorkspace(clientId);
+  const other = ensureClientWorkspace(clientId.toLowerCase());
+  expect(workspace.toLowerCase()).not.toBe(other.toLowerCase());
+  expect(() => ensureClientWorkspace("../outside")).toThrow("clientId 无效");
+  if (process.platform !== "win32") {
+    for (const folder of [workspace, path.join(workspace, "uploads"), path.join(workspace, "artifacts")]) {
+      expect(statSync(folder).mode & 0o777).toBe(0o700);
+    }
+  }
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const file = save(clientId, "cargo [] 图.png", bytes);
+  const staged = stageUploadedFileInWorkspace(file);
+  expect(staged.relativePath).toBe(`uploads/${file.fileId}/cargo [] 图.png`);
+  expect(readFileSync(staged.absolutePath)).toEqual(bytes);
+  const initial = statSync(staged.absolutePath).mtimeMs;
+  expect(stageUploadedFileInWorkspace(file)).toEqual(staged);
+  expect(statSync(staged.absolutePath).mtimeMs).toBe(initial);
+  expect(() => stageUploadedFileInWorkspace({ ...file, clientId: clientId.toLowerCase() })).toThrow("附件不存在");
+  expect(existsSync(path.join(other, staged.relativePath))).toBe(false);
+  writeFileSync(staged.absolutePath, "incomplete copy");
+  expect(readFileSync(stageUploadedFileInWorkspace(file).absolutePath)).toEqual(bytes);
+  expect(deleteUploadedFile(clientId, file.fileId)).toBe(true);
+  expect(existsSync(path.dirname(staged.absolutePath))).toBe(false);
 });
 
 it.each(["xlsx", "xls"] as const)("extracts every nonempty sheet from a binary %s", async (format) => {

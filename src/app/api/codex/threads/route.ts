@@ -32,9 +32,10 @@ async function reset(req: NextRequest, create: boolean) {
 export async function GET(req: NextRequest) {
   if (!isWorkbenchRequest(req)) return Response.json({ error: "Forbidden origin" }, { status: 403 });
   try {
-    return Response.json({ threads: await codexSessions.listThreads(workbenchMcpUrl(req)) }, { headers: { "Cache-Control": "no-store" } });
+    const clientId = requireClientId(req.nextUrl.searchParams.get("clientId"));
+    return Response.json({ threads: await codexSessions.listThreads(workbenchMcpUrl(req), clientId) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return Response.json({ error: turnErrorMessage(error) }, { status: 503 });
+    return Response.json({ error: turnErrorMessage(error) }, { status: error instanceof RequestInputError ? error.status : 503 });
   }
 }
 

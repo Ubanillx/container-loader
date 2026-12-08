@@ -2,6 +2,7 @@ import type { CodexHistoryAttachment, CodexHistoryTurn, CodexThreadSummary, Code
 
 export const UPLOADED_DOCUMENT_HINT = "可用 import_cargo_document({ clientId, fileId }) 导入原始文件，或调用 read_uploaded_file({ clientId, fileId, offset, limit }) 分段读取提取出的全文。";
 export const SCANNED_DOCUMENT_HINT = "视觉输入先列出独立图片，再按单据顺序列出扫描 PDF 页图。";
+export const STAGED_IMAGE_PATHS_PREFIX = "[Staged image paths in input order: ";
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -32,6 +33,8 @@ export function parsePromptAndAttachments(rawText: string, rawImages: string[] =
     try { attachments.push({ kind: "file", name: JSON.parse(name) }); } catch { /* Ignore malformed legacy metadata. */ }
     return "";
   });
+  const imagePathsStart = prompt.lastIndexOf(`\n\n${STAGED_IMAGE_PATHS_PREFIX}`);
+  if (imagePathsStart >= 0) prompt = prompt.slice(0, imagePathsStart);
   prompt = prompt.trim();
   if (rawText.includes("[Uploaded document:")) {
     for (const hint of [SCANNED_DOCUMENT_HINT, UPLOADED_DOCUMENT_HINT]) {
@@ -82,7 +85,7 @@ export function parseThreadTurns(rawTurns: unknown[], mapToolStep: (item: Record
         const parsed = parsePromptAndAttachments(text, images);
         turn.prompt = [turn.prompt, parsed.prompt].filter(Boolean).join("\n");
         turn.attachments.push(...parsed.attachments);
-      } else if (item.type === "mcpToolCall" && item.server === "container_loader") {
+      } else if (item.type === "commandExecution" || (item.type === "mcpToolCall" && item.server === "container_loader")) {
         const step = mapToolStep(item);
         turn.items.push({ kind: "tool", id: step.id, step });
       } else if (item.type === "agentMessage" && typeof item.id === "string" && typeof item.text === "string") {

@@ -24,12 +24,54 @@ function uploadRoot() {
   return process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(process.cwd(), "data", "uploads");
 }
 
-function clientDirectory(clientId: string) {
+function clientDirectory(clientId: string, root = uploadRoot()) {
   if (!isClientId(clientId)) throw new RequestInputError("clientId 无效");
   // Escape uppercase characters and Windows device names without merging distinct client IDs.
   const escaped = clientId.replace(/[A-Z]/g, (letter) => `.${letter.toLowerCase()}`);
   const directory = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(escaped) ? `_${escaped}.id` : escaped;
-  return path.join(uploadRoot(), directory);
+  return path.join(root, directory);
+}
+
+function workspaceRoot() {
+  return process.env.CODEX_WORKSPACE_ROOT ? path.resolve(process.env.CODEX_WORKSPACE_ROOT) : path.join(process.cwd(), "data", "workspaces");
+}
+
+export function clientWorkspacePath(clientId: string) {
+  return clientDirectory(clientId, workspaceRoot());
+}
+
+function ensurePrivateDirectory(directory: string) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!stat(directory)?.isDirectory()) throw new Error("Codex 工作目录不可用");
+}
+
+export function ensureClientWorkspace(clientId: string): string {
+  const directory = clientWorkspacePath(clientId);
+  ensurePrivateDirectory(workspaceRoot());
+  ensurePrivateDirectory(directory);
+  ensurePrivateDirectory(path.join(directory, "uploads"));
+  ensurePrivateDirectory(path.join(directory, "artifacts"));
+  return directory;
+}
+
+export function stageUploadedFileInWorkspace(record: UploadedFileRecord): { absolutePath: string; relativePath: string } {
+  const current = getUploadedFile(record.clientId, record.fileId);
+  if (!current) throw new RequestInputError("附件不存在或已过期", 404);
+  const workspace = ensureClientWorkspace(current.clientId);
+  const relativePath = path.posix.join("uploads", current.fileId, current.storedName);
+  const directory = path.join(workspace, "uploads", current.fileId);
+  ensurePrivateDirectory(directory);
+  const absolutePath = path.join(directory, current.storedName);
+  const existing = stat(absolutePath);
+  if (existing?.isFile() && existing.size === current.sizeBytes) return { absolutePath, relativePath };
+  const pending = path.join(directory, `.pending-${randomUUID()}`);
+  try {
+    writeFileSync(pending, readUploadedFileBytes(current), { flag: "wx", mode: 0o600 });
+    renameSync(pending, absolutePath);
+  } finally {
+    rmSync(pending, { force: true });
+  }
+  return { absolutePath, relativePath };
 }
 
 function safeFilename(name: string) {
@@ -68,6 +110,17 @@ function removeFileDirectory(directory: string, fileId: string) {
   rmSync(path.join(directory, fileId), { recursive: true, force: true });
 }
 
+function removeUploadedFile(record: UploadedFileRecord) {
+  removeFileDirectory(clientDirectory(record.clientId), record.fileId);
+  try {
+    const workspace = clientWorkspacePath(record.clientId);
+    const uploads = path.join(workspace, "uploads");
+    if ([workspaceRoot(), workspace, uploads].every((folder) => stat(folder)?.isDirectory())) {
+      removeFileDirectory(uploads, record.fileId);
+    }
+  } catch { /* The original deletion succeeds even if a staged copy cannot be removed. */ }
+}
+
 export function listUploadedFiles(clientId: string): UploadedFileRecord[] {
   const directory = clientDirectory(clientId);
   if (!stat(uploadRoot())?.isDirectory() || !stat(directory)?.isDirectory()) return [];
@@ -76,7 +129,7 @@ export function listUploadedFiles(clientId: string): UploadedFileRecord[] {
   for (const fileId of readdirSync(directory).filter(isUploadedFileId)) {
     const record = readRecord(directory, fileId);
     if (record?.clientId !== clientId) continue;
-    if (now - record.createdAt >= FILE_TTL) removeFileDirectory(directory, fileId);
+    if (now - record.createdAt >= FILE_TTL) removeUploadedFile(record);
     else records.push(record);
   }
   return records.sort((a, b) => b.createdAt - a.createdAt);
@@ -96,13 +149,30 @@ function sweepExpiredFiles() {
         if (isUploadedFileId(entry.name.slice(9)) && (stat(folder)?.mtimeMs ?? Infinity) < cutoff) removeFileDirectory(directory, entry.name);
       } else if (isUploadedFileId(entry.name)) {
         const record = readRecord(directory, entry.name);
-        if (record && record.createdAt <= cutoff) removeFileDirectory(directory, entry.name);
+        if (record && record.createdAt <= cutoff) removeUploadedFile(record);
       }
     }
   }
 }
 
 const host = globalThis as typeof globalThis & { containerLoaderUploadSweep?: ReturnType<typeof setInterval> };
+
+function hasValidImageSignature(mimeType: string, bytes: Buffer): boolean {
+  switch (mimeType) {
+    case "image/png":
+      return bytes.length >= 8 &&
+        bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+        bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+    case "image/jpeg":
+      return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case "image/webp":
+      return bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+    case "image/gif":
+      return bytes.length >= 6 && (bytes.subarray(0, 6).toString("ascii") === "GIF87a" || bytes.subarray(0, 6).toString("ascii") === "GIF89a");
+    default:
+      return true;
+  }
+}
 
 export function saveUploadedFile(clientId: string, file: { name: string; mimeType: string; bytes: Buffer }): UploadedFileRecord {
   const directory = clientDirectory(clientId);
@@ -111,6 +181,9 @@ export function saveUploadedFile(clientId: string, file: { name: string; mimeTyp
   if (!mimeType || name.length > 255) throw new RequestInputError("不支持的文件格式或文件名", 415);
   if (!file.bytes.length) throw new RequestInputError("文件不能为空");
   if (file.bytes.length > MAX_UPLOAD_BYTES) throw new RequestInputError("单个文件不能超过 25 MiB", 413);
+  if (mimeType.startsWith("image/") && !hasValidImageSignature(mimeType, file.bytes)) {
+    throw new RequestInputError("图片文件内容无效或已损坏", 422);
+  }
   if (!host.containerLoaderUploadSweep) {
     sweepExpiredFiles();
     host.containerLoaderUploadSweep = setInterval(() => {
@@ -139,7 +212,7 @@ export function saveUploadedFile(clientId: string, file: { name: string; mimeTyp
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-  for (const stale of existing.slice(MAX_FILES - 1)) removeFileDirectory(directory, stale.fileId);
+  for (const stale of existing.slice(MAX_FILES - 1)) removeUploadedFile(stale);
   return record;
 }
 
@@ -149,15 +222,16 @@ export function getUploadedFile(clientId: string, fileId: string): UploadedFileR
   const record = readRecord(directory, fileId);
   if (record?.clientId !== clientId) return null;
   if (Date.now() - record.createdAt >= FILE_TTL) {
-    removeFileDirectory(directory, fileId);
+    removeUploadedFile(record);
     return null;
   }
   return record;
 }
 
 export function deleteUploadedFile(clientId: string, fileId: string): boolean {
-  if (!getUploadedFile(clientId, fileId)) return false;
-  removeFileDirectory(clientDirectory(clientId), fileId);
+  const record = getUploadedFile(clientId, fileId);
+  if (!record) return false;
+  removeUploadedFile(record);
   return true;
 }
 
@@ -225,6 +299,7 @@ export async function extractUploadedFileContent(record: UploadedFileRecord, inc
       }
       case ".pdf": return await extractPdfText(bytes);
       case ".docx": return { text: extractDocxText(bytes) };
+      case ".pptx": return { text: "" };
       default: return { text: record.kind === "image" ? "" : new TextDecoder().decode(bytes) };
     }
   } catch {

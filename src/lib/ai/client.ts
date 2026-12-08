@@ -49,8 +49,8 @@ export async function resetCodexThread(clientId: string, model?: string): Promis
   }));
 }
 
-export async function fetchCodexThreads(): Promise<CodexThreadSummary[]> {
-  const result = await readResponse<{ threads: CodexThreadSummary[] }>(await fetch("/api/codex/threads", { cache: "no-store" }));
+export async function fetchCodexThreads(clientId: string): Promise<CodexThreadSummary[]> {
+  const result = await readResponse<{ threads: CodexThreadSummary[] }>(await fetch(`/api/codex/threads?${new URLSearchParams({ clientId })}`, { cache: "no-store" }));
   return result.threads;
 }
 
