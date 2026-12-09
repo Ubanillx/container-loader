@@ -314,6 +314,32 @@ class MagpieGatewayTests(unittest.TestCase):
         self.assertEqual(self.created, 1)
         self.assertIn("refusing to recreate", self.output)
 
+    def test_stage_existing_writes_managed_gateway_without_restarting_or_mutating_service(self):
+        self.begin()
+        self.invoke("activate")
+        self.invoke("commit")
+        restarts = list(self.restarts)
+        probes = list(self.probes)
+        self.magpie_commands.clear()
+        (self.stage / "magpie-gateway.json").unlink()
+        with patch("shutil.which", return_value=None):
+            self.invoke("lock")
+            self.invoke("stage-existing")
+        payload = json.loads((self.stage / "magpie-gateway.json").read_text())
+        self.assertEqual(payload["base_url"], "http://172.18.0.1:3425/v1")
+        self.assertEqual(payload["key"], self.keys["created-1"]["key"])
+        self.assertEqual(self.restarts, restarts)
+        self.assertEqual(self.probes, probes)
+        self.assertEqual(self.magpie_commands, [])
+        self.assert_private_output()
+
+    def test_stage_existing_requires_existing_managed_key_state(self):
+        with patch("shutil.which", return_value=None):
+            self.invoke("stage-existing", success=False)
+        self.assertIn("Initialize --magpie-gateway", self.output)
+        self.assertEqual(self.created, 0)
+        self.assertFalse(self.restarts)
+
     def test_ip_change_during_import_is_rejected_and_new_key_revoked(self):
         self.begin()
         self.client = "172.18.0.99"

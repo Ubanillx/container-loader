@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getWorkspaceSession, sanitizeClientId, saveWorkspaceSession } from "@/lib/server/historyDb";
 import { isOriginAllowed } from "@/lib/server/requestOrigin";
-import { isViewSelection } from "@/lib/mcp/events";
-import { markWorkspaceActive, type StoredToolSnapshot } from "@/lib/mcp/workspace-bridge";
+import { isStoredPresentation, markWorkspaceActive, workspaceDisplaySince, type StoredToolSnapshot } from "@/lib/mcp/workspace-bridge";
 
 export const runtime = "nodejs";
 
@@ -43,12 +42,12 @@ async function handleSave(req: NextRequest) {
     const accepted = saved.accepted && saved.updatedAt === updatedAt;
     const payload = saved.payload as StoredToolSnapshot | null;
     const sourceTool = payload?.mcpEvent?.sourceTool ?? null;
-    const presentation = !accepted && payload?.mcpEvent && Array.isArray(payload.mcpEvent.uiCommands) && isViewSelection(payload.mcpEvent.uiCommands);
-    const display = !accepted && payload && (presentation || sourceTool === "set_workspace_settings") ? { unit: payload.unit, shade: payload.shade,
-      hudCollapsed: payload.hudCollapsed, detailCollapsed: payload.detailCollapsed } : undefined;
+    const presentation = !accepted && isStoredPresentation(payload);
+    const display = !accepted && payload && (presentation || sourceTool === "set_workspace_settings")
+      ? workspaceDisplaySince(payload, presentation ? expectedUpdatedAt : undefined) : undefined;
     return NextResponse.json({ updatedAt: saved.updatedAt, accepted, sourceTool, storage: "sqlite",
       display, ...(sourceTool === "set_workspace_settings" && !accepted ? { modeChanged: !presentation } : {}),
-      ...(presentation ? { dataRevision: payload.mcpReplay?.revision } : {}) });
+      ...(presentation ? { dataRevision: payload?.mcpReplay?.revision } : {}) });
   } catch (err) {
     return NextResponse.json(
       { error: "Failed to save workspace", detail: err instanceof Error ? err.message : String(err) },

@@ -14,7 +14,9 @@ export type WorkbenchCommand =
   | { type: "refresh_history"; deletedId?: string; clearUnpinned?: boolean; deletedIds?: string[]; updated?: HistorySummary };
 
 export function isViewSelection(commands: WorkbenchCommand[]): boolean {
-  return commands.length > 0 && commands.every(({ type }) => type === "select_container" || type === "focus_sku" || type === "workspace_settings");
+  const changesView = ({ type }: WorkbenchCommand) => type === "select_container" || type === "focus_sku" || type === "workspace_settings";
+  return commands.some(changesView) && commands.every((command) =>
+    changesView(command) || command.type === "open_panel" || command.type === "refresh_history");
 }
 
 interface WorkspaceEventBase {
@@ -27,5 +29,5 @@ interface WorkspaceEventBase {
 
 export type WorkspaceEvent = WorkspaceEventBase & (
   | { type: "workspace_sync"; snapshot: WorkspaceSnapshot; restoreSnapshot?: boolean }
-  | { type: "ui_command" }
+  | { type: "ui_command"; persisted?: boolean }
 );

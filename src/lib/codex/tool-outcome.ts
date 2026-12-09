@@ -11,9 +11,15 @@ export function parseToolResult(text: string | undefined): unknown {
 export function abbreviateToolPayload(value: unknown): unknown {
   if (!isRecord(value)) return value;
   const keys = Object.keys(value).filter((key) => /base64$/i.test(key) && typeof value[key] === "string" && value[key].length > 256);
-  if (!keys.length) return value;
+  const batchEntries = Array.isArray(value.steps) ? "steps" : Array.isArray(value.results) ? "results" : undefined;
+  if (!keys.length && !batchEntries) return value;
   const shortened = { ...value };
   for (const key of keys) shortened[key] = `[Base64, ${(value[key] as string).length} characters]`;
+  if (batchEntries) {
+    const nested = batchEntries === "steps" ? "arguments" : "result";
+    shortened[batchEntries] = (value[batchEntries] as unknown[]).map((entry) => isRecord(entry) && nested in entry
+      ? { ...entry, [nested]: abbreviateToolPayload(entry[nested]) } : entry);
+  }
   return shortened;
 }
 
@@ -42,6 +48,14 @@ export function describeToolOutcome(tool: string, result: unknown): CodexToolSte
   if (!isRecord(result)) return;
   switch (tool) {
     case "run_packing": return packingOutcome(result.result);
+    case "run_batch_operations":
+      if (typeof result.succeededSteps !== "number" || typeof result.failedSteps !== "number") return;
+      return { key: result.atomic === true && result.committed === false ? "batchRolledBack" : "batchOperations",
+        values: { succeeded: result.succeededSteps, failed: result.failedSteps } };
+    case "batch_pack_scenarios":
+      if (typeof result.succeededCount !== "number" || typeof result.failedCount !== "number") return;
+      return { key: typeof result.appliedScenarioId === "string" ? "batchScenarioApplied" : "batchScenarios",
+        values: { succeeded: result.succeededCount, failed: result.failedCount } };
     case "get_workspace_state": return countOutcome("workspace", Array.isArray(result.goods) ? result.goods.length : undefined);
     case "set_goods": return countOutcome("goods", Array.isArray(result.added) ? result.added.length : result.goodsCount);
     case "import_cargo_document":

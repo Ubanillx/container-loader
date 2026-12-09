@@ -53,6 +53,7 @@ function workbenchInstructions(clientId: string) {
     `填异形箱、设姿态或托盘、调整高级规则、手动摆放或导出前，读取 container_loader MCP 资源 ${MCP_GUIDE_URI} 中的填写说明和示例。`,
     "货物可用 allowedOrientations 指定允许的朝向，用 perPallet 或 perPalletManual 设置每托数量。configure_fleet 支持 topGap、strictStackLayers、zonePacking、zoneOverlapMode、zoneOverlapLen、noLooseOnPallet，以及柜源、间隙和装载顺序设置。",
     "自动装柜用 run_packing，单 SKU 规则网格方案可选 planIndex 0–2。理论容量用 get_theory_capacity。旋转或删除前，先用 get_container_items 读取目标柜号、itemIndex、resultRevision 和 placementId，调用 edit_packed_item 时将 resultRevision 作为 expectedRevision 提交。只汇报工具实际返回的坐标与计算结果。",
+    "修改多个 SKU 或连续执行写入货物、配置柜源、计算和保存等步骤时，优先用 run_batch_operations，一次提交并检查 committed 及逐步结果。比较多个柜型、规则组合或独立订单时，优先用 batch_pack_scenarios 并行计算。仅在用户要求应用时设置 applyBest 或 applyScenarioId。",
     "手动方案用 set_manual_plan 配置柜型、维护摆放行、按数量生成或从自动结果导入，再用 validate_manual_plan 检查坐标、重叠和支撑。set_workspace_settings 可切换单位、装柜模式、箱体交替明暗配色（按层/行区分相邻箱体）、HUD、明细和选中货物。select_container 可切换单柜或总览，open_panel 可调整标签及面板状态。",
     "update_history 可重命名或置顶方案，delete_history 可删除单条或清除未置顶方案。export_packing_plan 导出 JSON 或 xlsx_base64，template_xlsx_base64 可直接导出导入模板。支持 zh-CN、en、ja。",
     "完成后用简明中文列表回复，避免表格。用户要求解读时只读取和解读现有结果。",
@@ -272,6 +273,8 @@ export class SessionManager {
 
   private reserve(clientId: string, signal?: AbortSignal) {
     if (this.active.has(clientId)) throw new SessionConflict("当前工作台已有 Codex 操作在运行");
+    codexProcess.recycleIfStale?.();
+    const releaseWork = codexProcess.trackWork?.();
     const active: ActiveTurn = { stop: new AbortController() };
     this.active.set(clientId, active);
     const abort = () => active.stop.abort();
@@ -280,6 +283,7 @@ export class SessionManager {
     return { active, release: () => {
       signal?.removeEventListener("abort", abort);
       this.active.delete(clientId);
+      releaseWork?.();
     } };
   }
 

@@ -550,7 +550,7 @@ type WorkspaceSaveAck = {
   sourceTool?: string | null;
   modeChanged?: boolean;
   dataRevision?: number;
-  display?: Pick<WorkspaceDraft, "unit" | "shade" | "hudCollapsed" | "detailCollapsed">;
+  display?: Partial<Pick<WorkspaceDraft, "unit" | "shade" | "hudCollapsed" | "detailCollapsed">>;
 };
 
 async function reconcileServerWorkspace(clientId: string): Promise<void> {
@@ -595,7 +595,7 @@ async function pushWorkspaceToServer(snapshot: WorkspaceSnapshot, draftRevision:
       } else if (accepted === false && updatedAt !== undefined && Number.isSafeInteger(updatedAt)) {
         lastConfirmedServerRevision = Math.max(lastConfirmedServerRevision, updatedAt);
         const presentation = sourceTool === "select_container" || sourceTool === "focus_sku" ||
-          (sourceTool === "set_workspace_settings" && modeChanged === false);
+          (sourceTool === "set_workspace_settings" && modeChanged === false) || (sourceTool === "run_batch_operations" && display !== undefined);
         if (sourceTool === null || (presentation && (dataRevision ?? 0) <= latestHydratedRevision)) {
           const shouldMergeDisplay = updatedAt >= Math.max(latestRemoteRevision, acknowledgedLocalRevision);
           latestRemoteRevision = Math.max(latestRemoteRevision, updatedAt);

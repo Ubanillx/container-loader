@@ -1,5 +1,9 @@
 import "server-only";
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parse as parseToml } from "smol-toml";
 import { CodexClient, safeCodexError } from "./client";
 import type { CodexModel, CodexStatus } from "./types";
 
@@ -7,19 +11,97 @@ interface Page<T> { data: T[]; nextCursor?: string | null }
 interface McpStatus { name: string; tools?: object; runtimeStatus?: string | null; serverCapabilities?: object | null; toolsError?: string | null }
 interface AccountStatus { account: unknown; requiresOpenaiAuth: boolean }
 interface RuntimeConfig { model?: string; model_reasoning_effort?: string; mcp_servers?: Record<string, unknown> }
+interface CatalogPathCache { configPath: string; configStat: string; catalogPath: string | null }
 
-class ProcessManager {
-  private current?: { url: string; client: CodexClient; ready: Promise<CodexClient>; status?: Promise<CodexStatus>; checkedAt?: number };
+let catalogPathCache: CatalogPathCache | undefined;
+
+function statSignature(filePath: string): string {
+  try {
+    const stat = fs.statSync(filePath);
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+function resolveCatalogPath(home: string, configPath: string, configStat: string): string | null {
+  if (configStat === "missing") return null;
+  if (catalogPathCache?.configPath === configPath && catalogPathCache.configStat === configStat) {
+    return catalogPathCache.catalogPath;
+  }
+  let catalogPath: string | null = null;
+  try {
+    const parsed = parseToml(fs.readFileSync(configPath, "utf8")) as { model_catalog_json?: unknown };
+    if (typeof parsed.model_catalog_json === "string" && parsed.model_catalog_json.trim()) {
+      const configured = parsed.model_catalog_json.trim();
+      catalogPath = path.isAbsolute(configured) ? configured : path.resolve(home, configured);
+    }
+  } catch {
+    catalogPath = null;
+  }
+  catalogPathCache = { configPath, configStat, catalogPath };
+  return catalogPath;
+}
+
+export function readCodexConfigFingerprint(codexHome?: string): string {
+  const home = codexHome ?? (process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex"));
+  const configPath = path.join(home, "config.toml");
+  const configStat = statSignature(configPath);
+  const catalogPath = resolveCatalogPath(home, configPath, configStat) ?? path.join(home, "imported-model-catalog.json");
+  const catalogStat = statSignature(catalogPath);
+  return `${home}|${configStat}|${catalogPath}|${catalogStat}`;
+}
+
+export class ProcessManager {
+  private current?: {
+    url: string;
+    client: CodexClient;
+    ready: Promise<CodexClient>;
+    status?: Promise<CodexStatus>;
+    checkedAt?: number;
+    configFingerprint: string;
+  };
   private cachedModels?: { client: CodexClient; models: Promise<CodexModel[]> };
   private cachedConfig?: { client: CodexClient; config: Promise<RuntimeConfig> };
+  private activeWork = 0;
+  private readonly clientFactory: (endpoint: string) => CodexClient;
+  private readonly fingerprintReader: () => string;
+
+  constructor(options?: {
+    createClient?: (endpoint: string) => CodexClient;
+    readConfigFingerprint?: () => string;
+  }) {
+    this.clientFactory = options?.createClient ?? ((endpoint) => new CodexClient(endpoint));
+    this.fingerprintReader = options?.readConfigFingerprint ?? (() => readCodexConfigFingerprint());
+  }
+
+  trackWork(): () => void {
+    this.activeWork += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.activeWork = Math.max(0, this.activeWork - 1);
+      if (this.activeWork === 0) this.recycleIfStale();
+    };
+  }
+
+  recycleIfStale(): boolean {
+    if (!this.current || this.activeWork > 0) return false;
+    if (this.fingerprintReader() === this.current.configFingerprint) return false;
+    this.dispose();
+    return true;
+  }
 
   getClient(mcpUrl: string): Promise<CodexClient> {
     const url = new URL(mcpUrl);
     if (url.hostname === "localhost") url.hostname = "127.0.0.1";
     const endpoint = url.href;
+    this.recycleIfStale();
     if (this.current?.url === endpoint && this.current.client.connected) return this.current.ready;
     this.dispose();
-    const client = new CodexClient(endpoint);
+    const configFingerprint = this.fingerprintReader();
+    const client = this.clientFactory(endpoint);
     client.on("serverRequest", ({ id }) => {
       if (client.connected) client.respond(id, { error: { code: -32601, message: "Interactive requests are unavailable in the workbench" } });
     });
@@ -28,7 +110,7 @@ class ProcessManager {
       throw error;
     });
     client.once("disconnect", () => client.close());
-    this.current = { url: endpoint, client, ready };
+    this.current = { url: endpoint, client, ready, configFingerprint };
     return ready;
   }
 
@@ -71,6 +153,7 @@ class ProcessManager {
   }
 
   async getStatus(mcpUrl: string): Promise<CodexStatus> {
+    this.recycleIfStale();
     const ready = this.getClient(mcpUrl);
     const current = this.current!;
     if (current.status && Date.now() - (current.checkedAt ?? 0) < 10_000) return current.status;
@@ -83,6 +166,7 @@ class ProcessManager {
     const base: CodexStatus = {
       runtime: "codex-app-server", connected: false, configured: false, version: null, model: null,
       defaultEffort: null, visionModel: null, models: [], mcpConnected: false, mcpToolCount: 0, mcpUrl,
+      configAutoReload: true,
     };
     try {
       const client = await ready;

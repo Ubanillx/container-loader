@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   clearUnpinnedHistory,
   createHistoryRecord,
+  HistoryOwnershipError,
   listHistoryIds,
   listHistorySummaries,
   sanitizeClientId,
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       { error: "Failed to save history", detail: err instanceof Error ? err.message : String(err) },
-      { status: 500 }
+      { status: err instanceof HistoryOwnershipError ? 409 : 500 }
     );
   }
 }

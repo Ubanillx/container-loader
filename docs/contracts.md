@@ -16,7 +16,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `src/lib/packing/types.ts` | 全量数据契约（单位注释，见计划 §4.3） |
-| `src/lib/packing/constants.ts` | 常量 + `PACKING_WORKER_VERSION（旧 cl-8e5896fa32 / 新 cl-next-1）` + 超时 |
+| `src/lib/packing/constants.ts` | 常量 + `PACKING_WORKER_VERSION（旧 cl-8e5896fa32 / 新 cl-next-2）` + 超时 |
 | `src/lib/packing/client.ts` | `runPackingJob(job,{onProgress,onResult,onError(message,kind)}) => {cancel}`；30s 看门狗；版本校验；错误 kind=timeout/version/load/worker |
 | `src/lib/store.ts` | 状态与 setter（见 §2）；`selectExportEnabled` |
 | `src/lib/format.ts` | num/count/kgToGrams/gramsToKg/formatKgText/dimToDisplay/dimInputToMm/dimLabel/escapeHtml |
@@ -73,12 +73,17 @@ i18n 追加协议：W2 各 agent 仅写自己命名空间文件（`modules/{setu
 
 ### MCP
 
-- `POST /api/mcp` 实现 Streamable HTTP JSON-RPC 2.0，支持协议版本 `2025-06-18` 和 `2025-03-26`。通知返回 202，`GET /api/mcp` 返回 405。
+- `POST /api/mcp` 实现 Streamable HTTP JSON-RPC 2.0，支持协议版本 `2025-06-18` 和 `2025-03-26`。`2025-06-18` 下的 JSON-RPC 2.0 请求数组是 Container Loader 的兼容扩展。请求数组支持 1–32 项，空数组及超限返回 `-32600`。每项独立校验工作台作用域。同一工作台的写请求按输入顺序串行，其他工作台、读操作及无状态方案比较可并行。回复按输入顺序排列并省略通知。仅有通知时返回 202，`GET /api/mcp` 返回 405。
 - `initialize.instructions` 说明工作台绑定、单位、原生箱型及调用流程，并指向使用指南。`resources/list` 列出两个资源，`resources/read` 可读取 `container-loader://workspace/current`（当前工作台 JSON）和 `container-loader://guide/usage`（无需工作台绑定的 Markdown 指南）。尺寸用 mm，重量用 kg。有效方案装载率为 0–1，无效手动预览可能超过 1。
-- `tools/list` 返回 23 个工具及其 JSON Schema。
+- `tools/list` 返回 25 个工具及其 JSON Schema。
   - 工作台与录入 `get_workspace_state`、`set_goods`、`update_good`、`remove_good`、`configure_fleet`、`import_cargo_document`、`read_uploaded_file`、`set_workspace_settings`。
   - 装柜与导出 `run_packing`、`get_theory_capacity`、`get_container_items`、`edit_packed_item`、`set_manual_plan`、`validate_manual_plan`、`export_packing_plan`。
   - 视图与历史 `select_container`、`focus_sku`、`open_panel`、`list_history`、`save_history`、`restore_history`、`update_history`、`delete_history`。
+  - 批量操作 `run_batch_operations`、`batch_pack_scenarios`。
+- `run_batch_operations` 顺序执行 1–50 个单工作台步骤。默认 `atomic: true` 和 `stopOnError: true`。原子模式一起提交工作台和历史，并合并 SSE 界面指令。纯视图和历史批次实时发送界面指令。任一步执行失败则回滚，返回各步结果及 `committed: false`。非原子模式可用 `stopOnError: false` 保留已成功的操作并继续执行。Excel Base64 只出现在步骤的结构化结果中。`save_history` 返回的 `item.id` 可用于后续调用。`list_history` 和 `read_uploaded_file` 须直接调用。
+- `batch_pack_scenarios` 独立校验和并行计算 1–32 个方案。同时提供货物和柜源的方案使用默认工作台规则及显式覆盖项，其他方案继承当前工作台并可用 `goodPatches` 修改货物。完整货物和柜源的比较支持无状态调用。成功方案先按未装件数排序，再按 `rankBy` 比较，默认按柜数。可用 `applyBest` 或 `applyScenarioId` 将成功方案、输入配置及结果一次写入工作台。
+- `run_packing` 和 `batch_pack_scenarios` 在复用的 Node.js `worker_threads` 池中计算。`PACKING_WORKER_CONCURRENCY` 支持 1–16，默认按可用并行度取最多 4。方案批次可用 `maxConcurrency` 进一步限制并发。单方案默认引擎预算 8 秒，超出其引擎预算 5 秒的任务由线程池终止。npm 的 `dev`、`test`、`build` 自动生成 `generated/packing-worker.cjs`，Next.js standalone 包含该文件。
+- `scripts/mcp-server.mjs` 通过 JSONL 转发单条及批量消息。首次初始化完成后并行转发，独立请求可按完成顺序回复。`CONTAINER_LOADER_MCP_CONCURRENCY` 默认 8、范围 1–32，`CONTAINER_LOADER_MCP_TIMEOUT_MS` 默认 120,000 毫秒。标准输入关闭后会等待所有已排队和进行中的请求结束。
 - `import_cargo_document` 的来源可单独指定 `fileId`、`spreadsheetBase64`（解码后最多 6 MiB）或 `content`（最多 200,000 字符），依此优先级读取。`fileId` 来自同一工作台的附件上传，无须再传文本。Excel 读取全部工作表，返回 `sheetCount`。附件提取返回 `truncated` 和 `scannedPdf`。`defaultUnit` 可选 `mm`、`cm`、`m`，默认 `mm`，JSON 行的 `weightUnit` 支持 `kg` 和 `g`。最多返回 200 条通过校验的货物，并报告跳过和截断的行数。首次可传 `{ "fileId": "…", "dryRun": true }`。预览与写入使用同样的货物校验。默认 `mode: "replace"` 会替换并清空结果和手动行，添加到现有清单时传 `mode: "append"`。没有可直接解析的有效货物时返回 `applied: false` 和 `needsExtraction: true`。`read_uploaded_file` 用 `offset` 和 `limit` 分页读取附件文本。
 - `get_container_items` 返回 `resultRevision` 和每件的 `placementId`，供 `edit_packed_item` 做陈旧索引校验。手动结果导出前须通过当前草稿的校验。`export_packing_plan` 支持 `json`、`xlsx_base64`，以及无需结果的 `template_xlsx_base64`。
 - `/api/mcp/events?clientId=...` 使用 SSE 推送工作台快照或 UI 指令。快照带单调递增的 `updatedAt`，供聊天流和工作台事件流去重及重放。打开面板和查看总览使用纯 UI 指令。

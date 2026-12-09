@@ -16,7 +16,11 @@ Usage: bash import-codex-config.sh [options]
   --container NAME  Use a specific running application container
   --magpie-gateway  Configure the host Magpie user service and a private container key
   --sync-magpie-gateway  Refresh an existing gateway allowlist without importing config
+  --sync-config     Idempotently sync host config/model catalog without restarting Magpie
   --restart         Restart the application after importing (interrupts active work)
+  --restart-legacy  With --sync-config, restart only if container lacks live config reload
+  --install-sync-watcher  Install a user systemd .path watcher to auto-sync host changes
+  --remove-sync-watcher   Remove the managed user systemd .path sync watcher
   --help            Show this help
 
 Copies config.toml, optional auth.json and the referenced model_catalog_json file.
@@ -28,15 +32,23 @@ selected container IPv4 address remotely. Requires Linux, Python 3, flock and an
 current-user magpie.service. CI/CD calls --sync-magpie-gateway after recreating app.
 Sync skips providers other than container_loader_magpie and requires the original
 Magpie service owner and managed key state; it never creates a replacement key.
+--sync-config detects whether the container uses container_loader_magpie, reuses the
+existing managed gateway key without touching Magpie, skips writes when unchanged, and
+triggers graceful live reload when supported by the running app image.
 HELP
 }
 
+orig_args=("$@")
 source_home="${CODEX_HOME:-$HOME/.codex}"
 project="${COMPOSE_PROJECT:-container-loader}"
 container=""
 restart=false
+restart_legacy=false
 magpie=false
 sync_magpie=false
+sync_config=false
+install_watcher=false
+remove_watcher=false
 while (($#)); do
     case "$1" in
         --source|--project|--container)
@@ -48,28 +60,234 @@ while (($#)); do
             esac
             shift 2 ;;
         --restart) restart=true; shift ;;
+        --restart-legacy) restart_legacy=true; shift ;;
         --magpie-gateway) magpie=true; shift ;;
         --sync-magpie-gateway) sync_magpie=true; shift ;;
+        --sync-config) sync_config=true; shift ;;
+        --install-sync-watcher) install_watcher=true; shift ;;
+        --remove-sync-watcher) remove_watcher=true; shift ;;
         --help|-h) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
 done
 
-if "$sync_magpie" && { "$magpie" || "$restart"; }; then
-    echo '--sync-magpie-gateway cannot be combined with --magpie-gateway or --restart.' >&2
+mode_count=0
+for flag in "$magpie" "$sync_magpie" "$sync_config" "$install_watcher" "$remove_watcher"; do
+    if "$flag"; then ((mode_count += 1)); fi
+done
+if ((mode_count > 1)); then
+    echo 'Choose at most one of --magpie-gateway, --sync-magpie-gateway, --sync-config, --install-sync-watcher, or --remove-sync-watcher.' >&2
     exit 2
 fi
+if "$sync_magpie" && { "$restart" || "$restart_legacy"; }; then
+    echo '--sync-magpie-gateway cannot be combined with --restart or --restart-legacy.' >&2
+    exit 2
+fi
+if "$restart_legacy" && ! "$sync_config"; then
+    echo '--restart-legacy can only be used with --sync-config.' >&2
+    exit 2
+fi
+if { "$install_watcher" || "$remove_watcher"; } && { "$restart" || "$restart_legacy" || [[ -n "$container" ]]; }; then
+    echo 'Watcher installation/removal cannot be combined with --container, --restart, or --restart-legacy.' >&2
+    exit 2
+fi
+
+manage_sync_watcher() {
+    command -v python3 >/dev/null || { echo 'Sync watcher management requires Python 3 on the host.' >&2; exit 1; }
+    local script_path
+    script_path="$(realpath "${BASH_SOURCE[0]}")"
+    python3 - "$1" "$script_path" "$project" "$source_home" <<'WATCHER_PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+action, script_path_arg, project, source_home_arg = sys.argv[1:]
+marker = "# Managed by container-loader Codex config sync.\n"
+unit_base = "container-loader-codex-sync"
+unit_dir = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "systemd/user"
+service_file = unit_dir / f"{unit_base}.service"
+path_file = unit_dir / f"{unit_base}.path"
+
+class WatcherError(Exception):
+    pass
+
+def require(ok, message):
+    if not ok:
+        raise WatcherError(message)
+
+def run(args, *, check=True):
+    result = subprocess.run(args, text=True, capture_output=True)
+    require(not check or result.returncode == 0, f"Command failed: {' '.join(args[:4])}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+def private_dir(path):
+    require(not path.is_symlink(), f"Refusing symlink directory: {path}")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(path.is_dir() and path.stat().st_uid == os.getuid(), f"Directory must belong to the current user: {path}")
+
+def regular_owned(path):
+    require(not path.is_symlink() and (not path.exists() or (path.is_file() and path.stat().st_uid == os.getuid())),
+            f"Refusing symlink, foreign-owned or non-file target: {path}")
+
+def check_managed(path):
+    regular_owned(path)
+    if path.exists():
+        require(path.read_text().startswith(marker), f"Existing systemd unit is not managed by this script: {path}")
+
+def write_atomic(path, text):
+    check_managed(path)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            os.chmod(temp, 0o600)
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+def systemd_quote(value):
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+def resolve_script(raw_script):
+    resolved = Path(raw_script).resolve()
+    # Prefer the stable <deploy-root>/current symlink when installed from a release directory.
+    if len(resolved.parents) >= 3 and resolved.parents[1].name == "releases":
+        current = resolved.parents[2] / "current" / resolved.name
+        if current.is_file():
+            return str(current)
+    return str(resolved)
+
+def read_catalog_path(source_home):
+    config_file = source_home / "config.toml"
+    require(config_file.is_file(), f"Cannot read {config_file}; configure host Codex first.")
+    text = config_file.read_text()
+    catalog = None
+    try:
+        import tomllib
+        parsed = tomllib.loads(text)
+        value = parsed.get("model_catalog_json")
+        if isinstance(value, str) and value.strip():
+            catalog = value.strip()
+    except ModuleNotFoundError:
+        match = re.search(r'^[ \t]*model_catalog_json[ \t]*=[ \t]*"([^"\r\n]+)"', text, re.MULTILINE)
+        if match:
+            catalog = match.group(1).strip()
+    if not catalog:
+        return None
+    p = Path(catalog)
+    return str(p if p.is_absolute() else (source_home / p).resolve())
+
+try:
+    require(sys.platform == "linux" and os.getuid() != 0, "Manage the Codex sync watcher on Linux as the non-root host user, not with sudo.")
+    if action == "install" or action == "reconcile":
+        if action == "reconcile":
+            if not path_file.is_file() or marker not in path_file.read_text():
+                sys.exit(0)
+        source_home = Path(source_home_arg).expanduser().resolve()
+        config_file = source_home / "config.toml"
+        catalog_path = read_catalog_path(source_home)
+        script = resolve_script(script_path_arg)
+        private_dir(unit_dir)
+        watch_lines = [f"PathChanged={config_file}"]
+        if catalog_path and catalog_path != str(config_file):
+            watch_lines.append(f"PathChanged={catalog_path}")
+        service_text = (
+            marker
+            + "[Unit]\n"
+            + "Description=Sync host Codex config and models into container-loader\n"
+            + "After=magpie.service\n\n"
+            + "[Service]\n"
+            + "Type=oneshot\n"
+            + "ExecStartPre=/bin/sleep 2\n"
+            + "ExecStart=/usr/bin/env bash "
+            + " ".join([
+                systemd_quote(script),
+                "--project", systemd_quote(project),
+                "--source", systemd_quote(str(source_home)),
+                "--sync-config",
+                "--restart-legacy",
+            ])
+            + "\n"
+        )
+        path_text = (
+            marker
+            + "[Unit]\n"
+            + "Description=Watch host Codex config and model catalog for container-loader\n\n"
+            + "[Path]\n"
+            + "\n".join(watch_lines) + "\n"
+            + "TriggerLimitIntervalSec=10s\n"
+            + "TriggerLimitBurst=5\n\n"
+            + "[Install]\n"
+            + "WantedBy=default.target\n"
+        )
+        if action == "reconcile":
+            if path_file.read_text() == path_text:
+                sys.exit(0)
+            write_atomic(path_file, path_text)
+            run(["systemctl", "--user", "daemon-reload"])
+            run(["systemctl", "--user", "restart", f"{unit_base}.path"])
+            print(f"Updated user systemd watcher targets: {path_file}")
+            for line in watch_lines:
+                print(f"  {line}")
+            sys.exit(0)
+        write_atomic(service_file, service_text)
+        write_atomic(path_file, path_text)
+        run(["systemctl", "--user", "daemon-reload"])
+        run(["systemctl", "--user", "enable", "--now", f"{unit_base}.path"])
+        print(f"Installed and enabled user systemd watcher: {path_file}")
+        for line in watch_lines:
+            print(f"  {line}")
+    elif action == "remove":
+        check_managed(service_file)
+        check_managed(path_file)
+        run(["systemctl", "--user", "disable", "--now", f"{unit_base}.path"], check=False)
+        for target in (path_file, service_file):
+            target.unlink(missing_ok=True)
+        run(["systemctl", "--user", "daemon-reload"])
+        print(f"Removed managed user systemd watcher: {unit_base}.path")
+    else:
+        raise WatcherError("Unknown sync watcher action.")
+except Exception as error:
+    print(str(error) if isinstance(error, WatcherError) else "Sync watcher management failed.", file=sys.stderr)
+    sys.exit(1)
+WATCHER_PY
+}
+
+if "$install_watcher"; then
+    manage_sync_watcher install
+    exit 0
+fi
+if "$remove_watcher"; then
+    manage_sync_watcher remove
+    exit 0
+fi
+
 files=(config.toml)
 if ! "$sync_magpie"; then
     [[ -f "$source_home/config.toml" && -r "$source_home/config.toml" ]] || {
         echo "Cannot read $source_home/config.toml; use --source to select the host Codex home." >&2
         exit 1
     }
-    if ! "$magpie" && [[ -e "$source_home/auth.json" || -L "$source_home/auth.json" ]]; then
+    if ! "$magpie" && ! "$sync_config" && [[ -e "$source_home/auth.json" || -L "$source_home/auth.json" ]]; then
         [[ -f "$source_home/auth.json" && -r "$source_home/auth.json" ]] || { echo 'Cannot read host auth.json.' >&2; exit 1; }
         files+=(auth.json)
     fi
 fi
+if [[ -z "${CODEX_IMPORT_SG_RETRY:-}" && -S /var/run/docker.sock && ! -w /var/run/docker.sock ]] && command -v sg >/dev/null 2>&1; then
+    current_user="$(id -un 2>/dev/null || true)"
+    if [[ -n "$current_user" ]] && id -nG "$current_user" 2>/dev/null | tr ' ' '\n' | grep -Fxq docker; then
+        export CODEX_IMPORT_SG_RETRY=1
+        printf -v quoted_cmd '%q ' bash "${BASH_SOURCE[0]}" "${orig_args[@]}"
+        exec sg docker -c "$quoted_cmd"
+    fi
+fi
+
 if [[ -z "$container" ]]; then
     ids="$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=app)"
     [[ -n "$ids" ]] || { echo "No running app container for project $project; use --project or --container." >&2; exit 1; }
@@ -237,7 +455,8 @@ def probe_excluded_client():
 try:
     require(sys.platform == "linux" and os.getuid() != 0, "Run Magpie setup on Linux as its non-root host user, not with sudo.")
     magpie_executable = shutil.which("magpie") or os.environ.get("MAGPIE_EXECUTABLE")
-    require(magpie_executable is not None and Path(magpie_executable).is_absolute() and Path(magpie_executable).is_file() and os.access(magpie_executable, os.X_OK), "Cannot find an executable Magpie CLI for this host user.")
+    if action not in ("lock", "stage-existing"):
+        require(magpie_executable is not None and Path(magpie_executable).is_absolute() and Path(magpie_executable).is_file() and os.access(magpie_executable, os.X_OK), "Cannot find an executable Magpie CLI for this host user.")
     if action == "lock":
         private_dir(state_dir)
         lock_file = state_dir / "magpie-gateway.lock"
@@ -245,6 +464,15 @@ try:
         fd = os.open(lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         print(lock_file)
+    elif action == "stage-existing":
+        private_dir(state_dir)
+        previous_state = snapshot(state_file)
+        require(previous_state is not None, "Initialize --magpie-gateway as the Magpie service owner first; config sync requires the existing managed key state.")
+        identity = json.loads(previous_state)
+        require(all(isinstance(identity.get(k), str) and identity[k] for k in ("id", "name", "key")), "Invalid managed Magpie key state; restore its private backup before retrying.")
+        net = network()
+        payload = {"base_url": "http://" + net["gateway"] + ":3425/v1", "key": identity["key"]}
+        run(["docker", "exec", "-i", container, "sh", "-eu", "-c", 'umask 077; cat > "$1/magpie-gateway.json"', "sh", stage], data=json.dumps(payload))
     elif action in ("begin", "begin-sync"):
         env = process_env()
         require(env.get("HOME") == os.environ.get("HOME") and env.get("XDG_CONFIG_HOME", str(Path.home() / ".config")) == os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")), "The Magpie service uses another HOME/XDG_CONFIG_HOME; run with that user's configuration.")
@@ -375,10 +603,18 @@ if "$sync_magpie"; then
         exit 0
     fi
     magpie=true
+elif "$sync_config"; then
+    provider_mode="$(check_magpie_container)"
+    if [[ "$provider_mode" == managed ]]; then
+        magpie=true
+    elif [[ -e "$source_home/auth.json" || -L "$source_home/auth.json" ]]; then
+        [[ -f "$source_home/auth.json" && -r "$source_home/auth.json" ]] || { echo 'Cannot read host auth.json.' >&2; exit 1; }
+        files+=(auth.json)
+    fi
 fi
 
 # Non-interactive SSH does not load the service owner's interactive PATH.
-if "$magpie" && ! command -v magpie >/dev/null; then
+if "$magpie" && ! "$sync_config" && ! command -v magpie >/dev/null; then
     magpie_pid="$(systemctl --user show magpie.service --property=MainPID --value)"
     [[ "$magpie_pid" =~ ^[1-9][0-9]*$ ]] || { echo 'An active current-user magpie.service is required.' >&2; exit 1; }
     MAGPIE_EXECUTABLE="$(readlink -f "/proc/$magpie_pid/exe")"
@@ -429,13 +665,18 @@ if "$magpie"; then
     command -v flock >/dev/null || { echo 'Magpie setup requires flock on the host.' >&2; exit 1; }
     magpie_lock_path="$(magpie_gateway lock)"
     exec {magpie_lock_fd}<>"$magpie_lock_path"
-    flock -n "$magpie_lock_fd" || { echo 'Another Magpie gateway import is running; no host changes were made.' >&2; exit 1; }
-    if "$sync_magpie"; then
-        magpie_backup="$(magpie_gateway begin-sync)"
+    if "$sync_config"; then
+        flock -w 30 "$magpie_lock_fd" || { echo 'Timed out waiting for another Magpie config sync; no container files were replaced.' >&2; exit 1; }
+        magpie_gateway stage-existing
     else
-        magpie_backup="$(magpie_gateway begin)"
+        flock -n "$magpie_lock_fd" || { echo 'Another Magpie gateway import is running; no host changes were made.' >&2; exit 1; }
+        if "$sync_magpie"; then
+            magpie_backup="$(magpie_gateway begin-sync)"
+        else
+            magpie_backup="$(magpie_gateway begin)"
+        fi
+        magpie_gateway prepare
     fi
-    magpie_gateway prepare
 fi
 
 if "$sync_magpie"; then
@@ -449,7 +690,7 @@ fi
 
 # Parse with the runtime already shipped in the image; never print source contents.
 apply_config() {
-docker exec -e "CODEX_IMPORT_STAGE=$stage" -e "CODEX_IMPORT_MAGPIE=$magpie" -e "CODEX_IMPORT_PHASE=$1" "$container" node --input-type=module -e '
+docker exec -e "CODEX_IMPORT_STAGE=$stage" -e "CODEX_IMPORT_MAGPIE=$magpie" -e "CODEX_IMPORT_SKIP_IF_UNCHANGED=$sync_config" -e "CODEX_IMPORT_PRUNE_BACKUPS=$sync_config" -e "CODEX_IMPORT_PHASE=$1" "$container" node --input-type=module -e '
     import { createRequire } from "node:module";
     const require = createRequire(import.meta.url);
     const { parse: parseToml } = require("smol-toml");
@@ -517,6 +758,18 @@ docker exec -e "CODEX_IMPORT_STAGE=$stage" -e "CODEX_IMPORT_MAGPIE=$magpie" -e "
         if (missing.length) console.warn(`Warning: provider environment variables missing in container: ${missing.join(", ")}. Host shell exports are not copied.`);
         if (!files.includes("auth.json") && process.env.CODEX_IMPORT_MAGPIE !== "true") console.warn("Warning: host auth.json is absent; existing container auth.json is unchanged. Host environment and OS keyring credentials are not copied.");
 
+        if (process.env.CODEX_IMPORT_SKIP_IF_UNCHANGED === "true") {
+            const unchanged = files.every(name => {
+                const live = path.join(home, name);
+                const stat = fs.lstatSync(live, { throwIfNoEntry: false });
+                return Boolean(stat && stat.isFile() && Buffer.compare(fs.readFileSync(live), fs.readFileSync(path.join(stage, name))) === 0);
+            });
+            if (unchanged) {
+                console.log("Container Codex configuration is already up to date.");
+                process.exit(10);
+            }
+        }
+
         // Validate staged files with the shipped CLI, before touching the live config.
         const overrides = files.includes(catalogName) ? ["-c", `model_catalog_json=${JSON.stringify(path.join(stage, catalogName))}`] : [];
         const validation = spawnSync("codex", ["app-server", "--print-startup-config", ...overrides], {
@@ -541,6 +794,9 @@ docker exec -e "CODEX_IMPORT_STAGE=$stage" -e "CODEX_IMPORT_MAGPIE=$magpie" -e "
         }
         backup = fs.mkdtempSync(path.join(home, `config-backup-${new Date().toISOString().replace(/[:.]/g, "-")}-`));
         fs.chmodSync(backup, 0o700);
+        const backupMarker = ".container-loader-managed-backup";
+        fs.writeFileSync(path.join(backup, backupMarker), "managed\n", { mode: 0o600 });
+        fs.chmodSync(path.join(backup, backupMarker), 0o600);
         for (const name of previous) {
             fs.copyFileSync(path.join(home, name), path.join(backup, name), fs.constants.COPYFILE_EXCL);
             fs.chmodSync(path.join(backup, name), 0o600);
@@ -565,12 +821,34 @@ docker exec -e "CODEX_IMPORT_STAGE=$stage" -e "CODEX_IMPORT_MAGPIE=$magpie" -e "
         }
         fail(`Import failed; ${restored ? "replaced files were restored" : "automatic restore failed; restore manually"}. Backup: ${backup}`);
     }
+    if (process.env.CODEX_IMPORT_PRUNE_BACKUPS === "true") {
+        try {
+            const backups = fs.readdirSync(home)
+                .filter(name => {
+                    if (!name.startsWith("config-backup-")) return false;
+                    const dir = path.join(home, name);
+                    return fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() &&
+                        fs.lstatSync(path.join(dir, ".container-loader-managed-backup"), { throwIfNoEntry: false })?.isFile();
+                })
+                .sort();
+            for (const old of backups.slice(0, Math.max(0, backups.length - 5))) {
+                fs.rmSync(path.join(home, old), { recursive: true, force: true });
+            }
+        } catch { /* Backup retention cleanup is best-effort. */ }
+    }
     console.log(`Imported: ${files.join(", ")} -> ${home}\nContainer backup: ${backup}\nHost files were preserved.`);
 '
 }
 
-apply_config prepare
-if "$magpie"; then
+prepare_status=0
+apply_config prepare || prepare_status=$?
+if ((prepare_status == 10)); then
+    magpie_complete=true
+    exit 0
+elif ((prepare_status != 0)); then
+    exit "$prepare_status"
+fi
+if "$magpie" && ! "$sync_config"; then
     magpie_gateway activate
     magpie_gateway commit
 fi
@@ -580,6 +858,39 @@ magpie_complete=true
 if "$restart"; then
     docker restart "$container"
     echo 'Application restarted. Open a new Codex conversation to verify the provider and authentication.'
+elif "$sync_config"; then
+    if [[ "$(uname -s 2>/dev/null || true)" == Linux && "$(id -u 2>/dev/null || echo 0)" != "0" ]]; then
+        manage_sync_watcher reconcile 2>/dev/null || true
+    fi
+    reload_mode="$(docker exec "$container" node --input-type=module -e '
+        const port = process.env.PORT || "3000";
+        const attempts = 3;
+        let result = "unreachable";
+        for (let attempt = 0; attempt < attempts; attempt++) {
+            try {
+                const response = await fetch(`http://127.0.0.1:${port}/api/codex/status`, { cache: "no-store" });
+                if (response.ok) {
+                    const data = await response.json().catch(() => null);
+                    if (data && typeof data === "object" && !Array.isArray(data)) {
+                        result = data.configAutoReload === true ? "auto" : "legacy";
+                        break;
+                    }
+                }
+            } catch { /* retry transient failure */ }
+            if (attempt + 1 < attempts) await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        process.stdout.write(result);
+    ' 2>/dev/null || echo unreachable)"
+    if [[ "$reload_mode" == auto ]]; then
+        echo 'Container Codex configuration synced; runtime auto-reload triggered.'
+    elif [[ "$reload_mode" == legacy ]] && "$restart_legacy"; then
+        echo 'Container image predates live Codex config reload; restarting container.'
+        docker restart "$container"
+    elif [[ "$reload_mode" == unreachable ]]; then
+        echo 'Container Codex configuration synced, but /api/codex/status was unavailable; skipping automatic restart.'
+    else
+        printf 'Container Codex configuration synced. Restart the app when idle if running an older image: docker restart %q\n' "$container"
+    fi
 else
     printf 'Restart the app when no tasks are running: docker restart %q\n' "$container"
 fi

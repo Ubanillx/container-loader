@@ -29,6 +29,7 @@ export interface CodexStatus {
   mcpToolCount: number;
   mcpToolNames?: string[];
   mcpUrl: string;
+  configAutoReload?: boolean;
   error?: string;
   diagnostics?: string[];
 }

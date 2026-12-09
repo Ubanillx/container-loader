@@ -5,36 +5,37 @@ import { FILE_ID_PATTERN } from "@/lib/ai/file-types";
 import * as XLSX from "xlsx";
 import { buildExcelWorkbook } from "@/lib/exporters/excel";
 import { buildExportModel } from "@/lib/exporters/exportData";
-import { containerSourceSignature, fleetOptionFromContainer, getFleetDimensions, isStandardContainer, primaryContainerFields, requireWorkspaceTopGap, requiresFleetPacking, restoreFleetConfig, STANDARD_CONTAINER_TYPES, switchPackingMode, validateFleetConfig } from "@/lib/fleetConfig";
+import { fleetOptionFromContainer, getFleetDimensions, isStandardContainer, requireWorkspaceTopGap, STANDARD_CONTAINER_TYPES, switchPackingMode } from "@/lib/fleetConfig";
 import { gramsToKg, kgToGrams, num } from "@/lib/format";
 import { createGoods, normalizeHandlingMarks, validateGoodsListForCompute } from "@/lib/goods";
 import { translate } from "@/lib/i18n/translate";
-import { runPackingJob } from "@/lib/packing/engine";
-import { buildPackingJob, defaultContainer } from "@/lib/packing/job";
+import { runPackingInPool } from "@/lib/server/packingPool";
 import { applyResultEditToManual, manualPlanSignature, orientationFromItem, validateManualContainerSpec } from "@/lib/packing/manual";
 import { palletPlanText, wedgePalletPlan } from "@/lib/packing/pallet";
-import { palletPreviewSources, selectFeasiblePalletSpec } from "@/lib/packing/palletPreview";
-import { autoResultInputSignature, isPackingResultExportable } from "@/lib/packing/resultSignature";
+import { isPackingResultExportable } from "@/lib/packing/resultSignature";
 import { theoryCapacity } from "@/lib/packing/theory";
 import { deriveSkuDistribution } from "@/components/results/skuDistribution";
 import { deleteItem, rotateItem } from "@/lib/resultEdit";
-import { clearUnpinnedHistory, createHistoryRecord, deleteHistoryRecord, getHistoryRecord, listHistorySummaries, updateHistoryRecord } from "@/lib/server/historyDb";
+import { listHistoryIds, listHistorySummaries, type HistorySummary } from "@/lib/server/historyDb";
 import { extractUploadedFileContent, getUploadedFile } from "@/lib/server/uploadedFiles";
 import { summarizeSnapshot } from "@/lib/workspaceSummary";
 import type { WorkspaceSnapshot } from "@/lib/persistence";
-import type { ContainerFormState, FleetConfig, FleetDimensions } from "@/lib/store";
+import type { ContainerFormState, FleetDimensions } from "@/lib/store";
 import { clearDerivedHandlingMarks, ORIENTATION_CODES } from "@/lib/packing/orientation";
-import type { Goods, Lang, PackedItem, PackingResult } from "@/lib/packing/types";
+import type { Lang, PackedItem, PackingResult } from "@/lib/packing/types";
 import { isWedgeGood, isWedgeItem, wedgeOrientationCode } from "@/lib/packing/wedge";
 import { MAX_DOCUMENT_CHARS, MAX_SPREADSHEET_BASE64, parseCargoDocument, type CargoDocumentInput } from "./documentParser";
-import type { WorkbenchCommand } from "./events";
+import { isViewSelection, type WorkbenchCommand } from "./events";
+import { historyOperations, stageHistory } from "./batch-history";
+import { runBatchScenarios, scenarioUsesWorkspace } from "./batch-scenarios";
 import { requireCurrentManualResult, setManualPlan, validateManualPlan, type ManualPlanInput } from "./manual-plan";
+import { applyAutoPacking, configureFleetState, findGood, normalizeWorkspace, palletPreview, prepareAutoPacking } from "./packing-state";
 import { cargoAliases, cargoRowSchema, goodFields, orientationCodes, patchGood, type GoodPatch } from "./cargo-input";
 import { withPackingBudget } from "@/lib/packing/validate";
 import { buildTemplateWorkbook } from "@/lib/importers/template";
 import { emptyWorkspace, isWorkspaceSnapshot, reconcileSnapshotSequences } from "./snapshot";
 import { array, boolean, choice, integer, nullable, number, object, str, validate } from "./schema";
-import { publishWorkspaceCommand, readWorkspace, resolveTargetClientId, writeWorkspace } from "./workspace-bridge";
+import { publishWorkspaceCommand, readWorkspaceState, resolveTargetClientId, serializeWorkspaceMutation, writeWorkspace, type EventMeta } from "./workspace-bridge";
 
 const describe = (schema: ReturnType<typeof object>, description: string) => ({ ...schema, description });
 type Schema = ReturnType<typeof object>;
@@ -64,7 +65,7 @@ const dimensions = {
 const fleetOption = describe(object({
   type: describe(str(80), "唯一柜源标识，最多 80 字符。标准柜型为 20GP、40GP、40HQ、45HQ，自定义柜源须提供尺寸。"),
   name: describe(str(80), "唯一显示名称，最多 80 字符，省略时使用 type。"),
-  maxCount: describe(nullable(integer(1)), "该柜源的可用库存，正整数。null 或省略表示不限。"),
+  maxCount: describe(nullable(integer(1)), "该柜源的可用库存，正整数。新柜源省略时默认不限，configure_fleet 更新已有柜源时省略则保留原上限。传 null 清除上限。"),
   cost: describe(number(0, 1_000_000_000), "单柜费用，0–1,000,000,000，同一次方案比较须使用同一币种。未报价可省略。"),
   dimensions: describe(object(dimensions, Object.keys(dimensions)), "完整柜内尺寸、柜门尺寸与载重。自定义柜源必填全部六项，标准柜源省略时用预设。"),
 }, ["type"]), "一种可用柜源，至少填写 type。");
@@ -128,7 +129,7 @@ const tool = (name: string, description: string, inputSchema: ReturnType<typeof 
   name, description, inputSchema, annotations: { readOnlyHint, destructiveHint, openWorldHint: false },
 });
 
-export const mcpTools = [
+const workspaceTools = [
   tool("get_workspace_state", "读取当前工作台和最近装柜结果摘要。尺寸用 mm，重量用 kg。有效方案的 loadRate 为 0–1，无效手动预览按原始体积相加，可超过 1。", object({ clientId }), true),
   tool("set_goods", "替换或追加货物。尺寸用 mm，重量用 kg。异形箱使用 triangle、trapezoid 或 l_shaped 原生几何，禁止拆成阶梯方箱或用外接方箱替代。", object({ clientId,
     mode: describe(choice("replace", "append"), "replace 替换货物并重置结果及手动摆放，append 保留现有货物并追加。"),
@@ -150,7 +151,7 @@ export const mcpTools = [
     fleetMaxTotal: describe(nullable(integer(1)), "跨柜源总开柜上限，正整数。1 为仅开一柜，null 为不限，省略保留现值。"),
     ...fleetSettings,
   })),
-  tool("run_packing", "在引擎时间预算内同步运行自动装柜。浏览器支持实时取消及 WebGL PDF 导出。", object({ clientId, lang,
+  tool("run_packing", "使用后台计算线程运行自动装柜，并写入工作台。浏览器支持实时取消及 WebGL PDF 导出。", object({ clientId, lang,
     planIndex: describe(integer(0, 2), "单 SKU 规则网格备选方案索引 0–2，默认 0。检查 planApplied 和 selectedPlanIndex。") })),
   tool("select_container", "按 index 或 containerNumber 查看单柜，或用 viewScope=all 切换总览。", { ...object({ clientId, ...indexFields,
     viewScope: describe(choice("single", "all"), "single 或省略为查看单柜，须传一个柜号选择器。all 为查看总览，不传柜号。") }), oneOf: [
@@ -230,6 +231,66 @@ export const mcpTools = [
     format: { ...choice("json", "xlsx_base64", "template_xlsx_base64"), default: "json", description: "json（默认）返回结构化装柜方案。xlsx_base64 导出结果，template_xlsx_base64 导出导入模板（无需结果）。两种 Excel 格式都返回文件名和 Base64。" }, lang }), true),
 ];
 
+const batchTools = workspaceTools.filter(({ name }) => name !== "list_history" && name !== "read_uploaded_file");
+const batchStepFields = {
+  id: describe(str(64), "可选步骤标识，最多 64 字符，原样返回以便定位。不能用它引用同批 save_history 生成的历史 ID，必须在后续调用中传实际 ID。"),
+  tool: describe(choice(...batchTools.map(({ name }) => name)), "要调用的单工作台工具。仅接受列表中的工具，禁止嵌套批量工具。"),
+  arguments: describe({ type: "object" }, "目标工具的参数对象，按该工具的完整参数规则校验。省略 clientId 时注入外层工作台 ID。"),
+};
+const batchStep = object(batchStepFields, ["tool"]);
+const batchOperationsFields = {
+  clientId,
+  atomic: describe({ ...boolean, default: true }, "默认 true。所有步骤成功后统一提交工作台和历史；任一步失败则全部回滚。"),
+  stopOnError: describe({ ...boolean, default: true }, "默认 true，遇到首个错误停止。仅 atomic 为 false 时可传 false 继续执行。"),
+};
+const batchOperationsExclusion: Schema = { not: { type: "object", required: ["stopOnError"],
+  properties: { stopOnError: { const: false }, atomic: { not: { const: false } } } } };
+const batchOperationsInput = { ...object({ ...batchOperationsFields,
+  steps: describe(array(batchStep, 1, 50), "按数组顺序执行的 1–50 个工作台步骤。"),
+}, ["steps"]), ...batchOperationsExclusion };
+const batchOperationsSchema = { ...batchOperationsInput, properties: { ...batchOperationsFields,
+  steps: describe(array({ ...batchStep, oneOf: batchTools.map(({ name, inputSchema }) => ({
+    ...namedChoice("tool", name), properties: { tool: { const: name }, arguments: inputSchema },
+    required: validate(inputSchema, {}) ? ["tool", "arguments"] : ["tool"],
+  })) }, 1, 50), "按数组顺序执行的 1–50 个工作台步骤。"),
+} };
+const scenarioPatch = describe({
+  ...object({ ...selectorFields,
+    patch: describe({ ...object(goodFields), minProperties: 1, allOf: cargoAliases }, "非空货物补丁，只更新提供的字段。"),
+  }, ["patch"]), ...oneSelector("id", "name"),
+}, "按货物 ID 或唯一名称定位一条 SKU，再应用补丁。");
+const scenarioSchema = describe(object({
+  id: describe(str(64), "唯一方案标识，最多 64 字符。以此标识选择要应用的方案。"),
+  label: describe(str(120), "用于区分方案的名称，最多 120 字符。"),
+  goods: describe(array(describe(cargoRowSchema, "一条完整的货物记录，尺寸用 mm，单件重量用 kg。"), 1, 200),
+    "本方案的完整货物清单，1–200 种。省略时继承当前工作台货物。"),
+  goodPatches: describe(array(scenarioPatch, 1, 200), "按顺序更新本方案的货物，支持继承或本次提供的货物。"),
+  fleet: describe(array(fleetOption, 1, 100), "本方案的完整可用柜源，1–100 条。省略时继承当前工作台柜源。"),
+  fleetMaxTotal: describe(nullable(integer(1)), "跨柜源总开柜上限。null 表示不限。独立方案默认不限，继承工作台的方案默认沿用工作台上限。"),
+  ...fleetSettings,
+  planIndex: describe(integer(0, 2), "单 SKU 规则网格备选方案索引 0–2，默认 0。"),
+}, ["id"]), "可独立配置货物、柜源和装柜规则的一种方案。");
+const scenarioBatchFields = {
+  clientId: describe(clientId, "目标工作台 ID。方案继承货物、柜源或需要应用结果时使用；可解析到活跃工作台。"),
+  lang,
+  maxConcurrency: describe(integer(1, 8), "本批次最大并发数，1–8，由服务端计算线程池容量进一步限制。"),
+  timeBudgetMs: describe({ ...integer(500, 20_000), default: 8000 }, "单方案引擎时间预算，500–20,000 毫秒，默认 8,000 毫秒。"),
+  rankBy: describe({ ...choice("containers", "cost", "loadRate", "unplaced"), default: "containers" },
+    "先比较未装件数，再比较指定指标：containers 柜数少、cost 已完整报价且费用低、loadRate 平均装载率高、unplaced 未装件数少。"),
+  applyBest: describe({ ...boolean, default: false }, "true 时将排名第一的成功方案写入工作台。默认 false，与 applyScenarioId 互斥。"),
+  applyScenarioId: describe(str(64), "指定要写入工作台的成功方案 ID，与 applyBest: true 互斥。"),
+};
+const scenarioBatchInput = { ...object({ ...scenarioBatchFields, scenarios: array({}, 1, 32) }, ["scenarios"]),
+  not: { type: "object" as const, required: ["applyBest", "applyScenarioId"], properties: { applyBest: { const: true } } } };
+const scenarioBatchSchema = { ...scenarioBatchInput, properties: { ...scenarioBatchFields,
+  scenarios: describe(array(scenarioSchema, 1, 32), "独立计算的 1–32 个方案，方案 ID 不可重复。"),
+} };
+
+export const mcpTools = [...workspaceTools,
+  tool("run_batch_operations", "按顺序执行最多 50 个单工作台步骤，例如批量改货、配置柜源、计算并保存历史。默认原子提交。list_history 和 read_uploaded_file 须直接调用。", batchOperationsSchema, false, true),
+  tool("batch_pack_scenarios", "在计算线程池中并行比较最多 32 个装柜方案或独立订单，可选应用某个结果。完整指定各方案货物与柜源时可无工作台运行。", scenarioBatchSchema, false, true),
+];
+
 function summarizeResult(result: PackingResult | null) {
   if (!result) return null;
   const distribution = deriveSkuDistribution(result);
@@ -258,14 +319,8 @@ function summarizeResult(result: PackingResult | null) {
 }
 
 function currentSnapshot(id: string) {
-  const saved = reconcileSnapshotSequences(readWorkspace(id) ?? emptyWorkspace());
-  const container = { ...defaultContainer, ...saved.container };
-  const restored = restoreFleetConfig(container, saved);
-  return { ...saved, ...restored,
-    manualSource: saved.manualSource ?? (saved.inactiveFleet === undefined && saved.fleetEnabled ? fleetOptionFromContainer(container) : null),
-    container: saved.mode === "manual" ? container : {
-    ...container, ...primaryContainerFields(restored.fleet), singleContainer: restored.fleetMaxTotal === 1,
-  } };
+  const { snapshot, revision } = readWorkspaceState(id);
+  return normalizeWorkspace(snapshot ?? { ...emptyWorkspace(), updatedAt: revision });
 }
 
 function workspaceState(snapshot: WorkspaceSnapshot) {
@@ -282,13 +337,6 @@ function workspaceState(snapshot: WorkspaceSnapshot) {
 export function currentWorkspaceResource(client?: string) {
   const id = resolveTargetClientId(client);
   return { clientId: id, ...workspaceState(currentSnapshot(id)) };
-}
-
-function findGood(snapshot: WorkspaceSnapshot, id: unknown, name: unknown): Goods {
-  const matches = snapshot.goods.filter((good) => id !== undefined ? good.id === id : good.name === String(name).trim());
-  if (!matches.length) throw new Error("未找到该货物");
-  if (matches.length !== 1) throw new Error("货物名称重复，请使用 ID");
-  return matches[0];
 }
 
 function containerIndex(args: Record<string, unknown>): number | undefined {
@@ -313,12 +361,6 @@ function placementId(containerIndex: number, item: PackedItem): string {
   const { refId, x, y, z, L, W, H, wedgeFlip, wedgeSlopeReversed, wedgeHeightReversed, wedgeAxis, wedgeHeightAxis } = item;
   return `c${containerIndex}:${refId}:${createHash("sha256").update(JSON.stringify([x, y, z, L, W, H, item.orient,
     wedgeFlip, wedgeSlopeReversed, wedgeHeightReversed, wedgeAxis, wedgeHeightAxis])).digest("base64url")}`;
-}
-
-function palletPreview(good: Goods, snapshot: WorkspaceSnapshot): Goods {
-  if (!good.isPallet) return good;
-  const sources = palletPreviewSources(snapshot.mode, snapshot.fleet ?? [], snapshot.container);
-  return selectFeasiblePalletSpec(good, sources, snapshot.container).good;
 }
 
 function exportWorkbook(workbook: XLSX.WorkBook, filename: string) {
@@ -368,7 +410,14 @@ function getTheoryCapacity(snapshot: WorkspaceSnapshot, args: Record<string, unk
   return { containerType: spec.name, dimensionsMm: [spec.l, spec.w, spec.h], cgap: clearance, capacities };
 }
 
-async function executeTool(name: string, args: Record<string, unknown>, id: string): Promise<object> {
+type BatchContext = {
+  snapshot?: WorkspaceSnapshot;
+  save?: (snapshot: WorkspaceSnapshot, meta: EventMeta) => WorkspaceSnapshot;
+  publish: (meta: EventMeta) => void;
+  history: ReturnType<typeof historyOperations>;
+};
+
+async function executeTool(name: string, args: Record<string, unknown>, id: string, batch?: BatchContext): Promise<object> {
   if (name === "list_history") return { items: listHistorySummaries(id, args.query as string | undefined, args.limit as number | undefined) };
   let cargoInput: CargoDocumentInput = args;
   let extraction: { truncated?: boolean; scannedPdf?: boolean } = {};
@@ -386,9 +435,13 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
     cargoInput = { content: text, workbook, defaultUnit: args.defaultUnit as CargoDocumentInput["defaultUnit"] };
     extraction = { truncated: truncated ?? false, scannedPdf: isScannedPdf ?? false };
   }
-  const snapshot = currentSnapshot(id);
-  const save = (updated: WorkspaceSnapshot, summary: string, uiCommands: WorkbenchCommand[] = []) =>
-    writeWorkspace(id, updated, { sourceTool: name, summary, uiCommands });
+  const snapshot = batch?.snapshot ? normalizeWorkspace(batch.snapshot) : currentSnapshot(id);
+  const save = (updated: WorkspaceSnapshot, summary: string, uiCommands: WorkbenchCommand[] = []) => {
+    const meta = { sourceTool: name, summary, uiCommands };
+    return batch?.save ? batch.save(updated, meta) : writeWorkspace(id, updated, meta, { expectedUpdatedAt: snapshot.updatedAt });
+  };
+  const publish = (meta: EventMeta) => batch ? batch.publish(meta) : publishWorkspaceCommand(id, meta);
+  const history = () => batch?.history ?? historyOperations(id);
   const setGoods = (list: GoodPatch[], mode: "replace" | "append", dryRun = false) => {
     const replacing = mode === "replace";
     if (!replacing && !list.length) throw new Error("追加的货物不能为空");
@@ -440,59 +493,21 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
       return { removed: { id: good.id, name: good.name }, goodsCount: goods.length };
     }
     case "configure_fleet": {
-      const { fleet: inputs, inactiveFleet: remembered, removeInactiveTypes, fleetMaxTotal: maxTotal, ...settings } = args as {
-        fleet?: Array<Omit<FleetConfig, "maxCount"> & { maxCount?: number | null }>;
-        inactiveFleet?: Array<Omit<FleetConfig, "maxCount"> & { maxCount?: number | null }>;
-        removeInactiveTypes?: string[];
-        fleetMaxTotal?: number | null;
-      } & Partial<Pick<ContainerFormState, keyof typeof fleetSettings>>;
-      const savedOptions = new Map([...snapshot.inactiveFleet, ...snapshot.fleet].map((option) => [option.type, option]));
-      const normalize = (option: NonNullable<typeof inputs>[number]): FleetConfig => {
-        const type = option.type.trim();
-        const previous = savedOptions.get(type);
-        return { ...previous, ...option, type, name: option.name?.trim() ?? previous?.name,
-          maxCount: option.maxCount === undefined ? previous?.maxCount ?? null : option.maxCount };
-      };
-      const inactiveInputs = remembered?.map(normalize) ?? [];
-      if (inactiveInputs.length && !validateFleetConfig(inactiveInputs, null, 0)) throw new Error("未启用柜源无效，请核对唯一名称、尺寸、柜门与库存");
-      for (const option of inactiveInputs) savedOptions.set(option.type, option);
-      const fleet = inputs?.map(normalize) ?? snapshot.fleet;
-      const fleetMaxTotal = maxTotal === undefined ? snapshot.fleetMaxTotal ?? null : maxTotal;
-      if (settings.zoneOverlapLen !== undefined && settings.zoneOverlapMode === undefined) {
-        settings.zoneOverlapMode = settings.zoneOverlapLen > 0 ? "custom" : "auto";
-      }
-      const container = { ...snapshot.container, ...primaryContainerFields(fleet), ...settings, singleContainer: fleetMaxTotal === 1 };
-      if (fleet.length && !validateFleetConfig(fleet, fleetMaxTotal, container.cgap)) throw new Error("柜源无效，请核对唯一名称、尺寸、柜门、库存与箱间隙");
-      const fleetEnabled = requiresFleetPacking(fleet, fleetMaxTotal);
-      const activeTypes = new Set(fleet.map(({ type }) => type));
-      const removedTypes = new Set(removeInactiveTypes?.map((type) => type.trim()));
-      const inactiveFleet = [...savedOptions.values()].filter(({ type }) => !activeTypes.has(type) && !removedTypes.has(type));
-      // The auto fleet can be edited without replacing the source of an open manual plan.
-      const savedContainer = snapshot.mode === "manual"
-        ? { ...container, ...primaryContainerFields([fleetOptionFromContainer(snapshot.container)]) } : container;
-      const topGap = container.topGap;
-      const changed = inputs !== undefined || maxTotal !== undefined || Object.keys(settings).some((key) =>
-        container[key as keyof typeof fleetSettings] !== snapshot.container[key as keyof typeof fleetSettings]);
-      const updated = { ...snapshot, container: savedContainer, fleet, inactiveFleet, fleetMaxTotal, fleetEnabled, planIdx: changed ? 0 : snapshot.planIdx };
-      requireWorkspaceTopGap(updated);
+      const updated = configureFleetState(snapshot, args);
       updated.goods = budget(() => updated.goods.map((good) => palletPreview(good, updated)));
       if (manualPlanSignature(updated) !== manualPlanSignature(snapshot)) updated.manualValidation = null;
+      const { fleet, inactiveFleet, fleetMaxTotal, fleetEnabled, container } = updated;
+      const { topGap } = container;
       save(updated, "配置可用柜源");
       const { cgap, strictStackLayers, balanceLength, sameSkuStackOnly, uniformOrientation, packOrder, zonePacking, zoneOverlapMode, zoneOverlapLen, noLooseOnPallet } = container;
       return { fleet, inactiveFleet, fleetMaxTotal, fleetEnabled, cgap, topGap, strictStackLayers, balanceLength, sameSkuStackOnly, uniformOrientation, packOrder, zonePacking, zoneOverlapMode, zoneOverlapLen, noLooseOnPallet };
     }
     case "run_packing": {
-      if (!snapshot.goods.length) throw new Error("请先录入货物");
-      validateGoodsListForCompute(snapshot.goods);
-      const state = { ...snapshot, ...switchPackingMode(snapshot, "auto"), planIdx: (args.planIndex as number | undefined) ?? 0 };
-      const job = buildPackingJob(state, (args.lang as Lang | undefined) ?? "zh-CN");
-      if (!job) throw new Error("请先配置有效柜源");
-      const { result, goods } = runPackingJob(job);
-      const effectivePlanIndex = result._planSel ?? 0;
+      const { state, job } = prepareAutoPacking(snapshot, (args.lang as Lang | undefined) ?? "zh-CN", args.planIndex as number | undefined);
+      const outcome = await runPackingInPool(job);
+      const { result } = outcome;
       const planApplied = Boolean(result._plans?.length) && (args.planIndex === undefined || result._planSel === args.planIndex);
-      const saved = save({ ...state, goods, result, lastAuto: result, manualValidation: null, resultSourceSignature: containerSourceSignature(state),
-        resultInputSignature: autoResultInputSignature({ ...state, goods }), planIdx: effectivePlanIndex, activeContainer: 0,
-        detailCollapsed: result.containers.some(({ items }) => items.length > 20), calcState: "" }, "运行 3D 装柜计算", [{ type: "show_result" }]);
+      const saved = save(applyAutoPacking(state, outcome), "运行 3D 装柜计算", [{ type: "show_result" }]);
       return { result: summarizeResult(result), resultRevision: saved.updatedAt, planApplied };
     }
     case "select_container": {
@@ -502,7 +517,7 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
         const containerCount = snapshot.result?.containers.length ?? 0;
         if (!containerCount) throw new Error("当前没有装柜结果");
         const viewScope = containerCount === 1 ? "single" : "all";
-        publishWorkspaceCommand(id, { sourceTool: name, summary: "切换货柜总览", uiCommands: [{ type: "select_container", viewScope }] });
+        publish({ sourceTool: name, summary: "切换货柜总览", uiCommands: [{ type: "select_container", viewScope }] });
         return { viewScope, effectiveViewScope: viewScope, containerCount };
       }
       if (index === undefined) throw new Error("查看单柜时请指定柜号");
@@ -521,7 +536,7 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
       const settings = args as Omit<Extract<WorkbenchCommand, { type: "open_panel" }>, "type">;
       if (!Object.keys(settings).length) throw new Error("至少提供一个面板设置");
       if (settings.dockMaximized) settings.dockCollapsed = false;
-      publishWorkspaceCommand(id, { sourceTool: name, summary: "调整工作台面板", uiCommands: [{ type: "open_panel", ...settings }] });
+      publish({ sourceTool: name, summary: "调整工作台面板", uiCommands: [{ type: "open_panel", ...settings }] });
       return settings;
     }
     case "get_theory_capacity": return budget(() => getTheoryCapacity(snapshot, args));
@@ -587,12 +602,12 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
       return { ...validation, resultRevision: saved.updatedAt, result: summarizeResult(validation.result) };
     }
     case "save_history": {
-      const item = createHistoryRecord({ clientId: id, ...summarizeSnapshot(snapshot, args.title as string | undefined), payload: snapshot });
-      publishWorkspaceCommand(id, { sourceTool: name, summary: "保存历史方案", uiCommands: [{ type: "refresh_history" }] });
+      const item = history().create({ ...summarizeSnapshot(snapshot, args.title as string | undefined), payload: snapshot });
+      publish({ sourceTool: name, summary: "保存历史方案", uiCommands: [{ type: "refresh_history" }] });
       return { item };
     }
     case "restore_history": {
-      const record = getHistoryRecord(id, String(args.id));
+      const record = history().get(String(args.id));
       if (!record || !isWorkspaceSnapshot(record.payload)) throw new Error("历史方案不存在或已损坏");
       const payload = reconcileSnapshotSequences(record.payload);
       save(payload, "恢复历史方案", payload.result ? [{ type: "show_result" }] : []);
@@ -601,22 +616,22 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
     case "update_history": {
       const { id: itemId, title, pinned } = args as { id: string; title?: string; pinned?: boolean };
       if (title === undefined && pinned === undefined) throw new Error("至少提供 title 或 pinned");
-      const item = updateHistoryRecord(id, itemId, { title, pinned });
+      const item = history().update(itemId, { title, pinned });
       if (!item) throw new Error("历史方案不存在");
-      publishWorkspaceCommand(id, { sourceTool: name, summary: "更新历史方案", uiCommands: [{ type: "refresh_history", updated: item }] });
+      publish({ sourceTool: name, summary: "更新历史方案", uiCommands: [{ type: "refresh_history", updated: item }] });
       return { item };
     }
     case "delete_history": {
       let outcome: { deletedId: string } | { clearedCount: number; deletedIds: string[] };
       if (args.clearUnpinned === true) {
-        const deletedIds = clearUnpinnedHistory(id);
+        const deletedIds = history().clear();
         outcome = { clearedCount: deletedIds.length, deletedIds };
-      } else if (typeof args.id === "string" && deleteHistoryRecord(id, args.id)) {
+      } else if (typeof args.id === "string" && history().remove(args.id)) {
         outcome = { deletedId: args.id };
       } else {
         throw new Error(args.id ? "历史方案不存在" : "请提供 id 或 clearUnpinned: true");
       }
-      publishWorkspaceCommand(id, { sourceTool: name, summary: "删除历史方案", uiCommands: [
+      publish({ sourceTool: name, summary: "删除历史方案", uiCommands: [
         { type: "refresh_history", ...("deletedId" in outcome ? { deletedId: outcome.deletedId } : { clearUnpinned: true, deletedIds: outcome.deletedIds }) },
       ] });
       return outcome;
@@ -637,23 +652,182 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
   }
 }
 
+type BatchStep = { id?: string; tool: string; arguments?: Record<string, unknown> };
+type BatchStepResult = { stepIndex: number; id?: string; tool: string } & (
+  { ok: true; result: object } | { ok: false; error: string }
+);
+
+function finalBatchCommands(commands: WorkbenchCommand[], snapshot: WorkspaceSnapshot): WorkbenchCommand[] {
+  const settings = commands.filter((command) => command.type === "workspace_settings");
+  const lastSettings = settings.at(-1);
+  type SettingsPatch = NonNullable<typeof lastSettings>["patch"];
+  const fields = new Set(settings.flatMap(({ patch }) => Object.keys(patch) as (keyof SettingsPatch)[]));
+  const patch = Object.fromEntries([...fields].map((field) => [field, snapshot[field]])) as SettingsPatch;
+  return commands.flatMap((command): WorkbenchCommand[] => {
+    switch (command.type) {
+      case "workspace_settings": return command === lastSettings ? [{ type: "workspace_settings", patch }] : [];
+      case "select_container":
+        return command.index === undefined || command.index === snapshot.activeContainer ? [command] : [];
+      case "focus_sku":
+        return command.index === snapshot.activeContainer && command.goodId === snapshot.selectedGoodId ? [command] : [];
+      case "show_result": return snapshot.result ? [command] : [];
+      case "clear_manual_validation": return snapshot.manualValidation ? [] : [command];
+      default: return [command];
+    }
+  });
+}
+
+type BatchOperations = { steps: BatchStep[]; atomic?: boolean; stopOnError?: boolean };
+const presentationTools = new Set(["open_panel", "select_container", "focus_sku", "save_history", "update_history", "delete_history"]);
+
+function batchEvent(uiCommands: WorkbenchCommand[]): EventMeta {
+  return { sourceTool: "run_batch_operations", summary: "执行工作台批量操作", uiCommands };
+}
+
+async function runBatchOperations(id: string, input: BatchOperations) {
+  const { steps, atomic = true, stopOnError = true } = input;
+  for (const [index, step] of steps.entries()) {
+    if (step.arguments?.clientId !== undefined && step.arguments.clientId !== id) {
+      throw new Error(`步骤 ${index + 1} 不能访问其他工作台`);
+    }
+  }
+  const baseline = currentSnapshot(id);
+  const revision = Math.max(Date.now(), baseline.updatedAt + 1);
+  let stagedHistory: ReturnType<typeof stageHistory> | undefined;
+  let changed = false;
+  let fullSync = false;
+  const commands: WorkbenchCommand[] = [];
+  const batch: BatchContext & { snapshot: WorkspaceSnapshot } = {
+    snapshot: baseline,
+    save(snapshot, meta) {
+      changed = true;
+      fullSync ||= !isViewSelection(meta.uiCommands);
+      commands.push(...meta.uiCommands);
+      batch.snapshot = { ...snapshot, updatedAt: revision };
+      return batch.snapshot;
+    },
+    publish(meta) { commands.push(...meta.uiCommands); },
+    get history() { return stagedHistory ??= stageHistory(id); },
+  };
+  const presentationOnly = !atomic && steps.every(({ tool, arguments: args }) =>
+    presentationTools.has(tool) || (tool === "set_workspace_settings" && args?.mode === undefined) ||
+    batchTools.some(({ name, annotations }) => name === tool && annotations.readOnlyHint));
+  let latestView: WorkspaceSnapshot = baseline;
+  const presentation: BatchContext | undefined = presentationOnly ? {
+    save(snapshot, meta) {
+      const updatedAt = publishWorkspaceCommand(id, batchEvent(meta.uiCommands), {
+        snapshot, expectedUpdatedAt: snapshot.updatedAt, emit: false,
+      })!;
+      commands.push(...meta.uiCommands);
+      latestView = { ...snapshot, updatedAt };
+      return latestView;
+    },
+    publish: batch.publish,
+    history: historyOperations(id),
+  } : undefined;
+  const results: BatchStepResult[] = [];
+  for (const [stepIndex, step] of steps.entries()) {
+    const definition = batchTools.find(({ name }) => name === step.tool)!;
+    const args = { ...step.arguments, clientId: id };
+    const info = { stepIndex, id: step.id, tool: step.tool };
+    try {
+      const error = validate(definition.inputSchema, args, `steps[${stepIndex}].arguments`);
+      if (error) throw new Error(error);
+      const toolInput = { ...step.arguments };
+      delete toolInput.clientId;
+      const result = await executeTool(step.tool, toolInput, id, atomic ? batch : presentation);
+      results.push({ ...info, ok: true, result });
+    } catch (error) {
+      results.push({ ...info, ok: false, error: toolError(error) });
+      if (stopOnError) break;
+    }
+  }
+
+  const succeededSteps = results.filter(({ ok }) => ok).length;
+  const failedSteps = results.length - succeededSteps;
+  const committed = atomic ? failedSteps === 0 : succeededSteps > 0;
+  let updatedAt: number | undefined;
+  if (atomic && committed) {
+    const uiCommands = changed ? finalBatchCommands(commands, batch.snapshot) : commands;
+    const meta = { ...batchEvent(uiCommands),
+      ...(fullSync && isViewSelection(uiCommands) ? { restoreSnapshot: true } : {}) };
+    const commit = { expectedUpdatedAt: baseline.updatedAt, updatedAt: revision, commitHistory: stagedHistory?.commit };
+    updatedAt = fullSync ? writeWorkspace(id, batch.snapshot, meta, commit).updatedAt
+      : publishWorkspaceCommand(id, meta, { ...commit, snapshot: changed ? batch.snapshot : undefined });
+  } else if (!atomic && committed) {
+    const latest = readWorkspaceState(id).revision;
+    if (latest !== baseline.updatedAt) updatedAt = latest;
+    if (presentation) publishWorkspaceCommand(id, batchEvent(finalBatchCommands(commands, latestView)));
+  }
+  const saves = results.filter((step): step is Extract<BatchStepResult, { ok: true }> & { result: { item: HistorySummary } } =>
+    step.ok && step.tool === "save_history");
+  if (saves.length) {
+    const retained = new Set(listHistoryIds(id));
+    for (const step of saves) {
+      if (!retained.has(step.result.item.id)) results[step.stepIndex] = { ...step, result: { retained: false } };
+    }
+  }
+  return { totalSteps: steps.length, executedSteps: results.length, succeededSteps, failedSteps, committed, atomic, updatedAt, results };
+}
+
+const toolError = (error: unknown) => error instanceof Error ? error.message : "工具执行失败";
+
+function exportReceipt(result: object) {
+  if (!("base64" in result)) return result;
+  const { filename, mimeType, sizeBytes } = result as ReturnType<typeof exportWorkbook>;
+  return { filename, mimeType, sizeBytes, base64InStructuredContent: true };
+}
+
 export async function callMcpTool(name: string, args: unknown, boundClientId?: string) {
   try {
     const definition = mcpTools.find((entry) => entry.name === name);
     if (!definition) throw new Error(`未知工具 ${name}`);
-    const error = validate(definition.inputSchema, args);
-    if (error) throw new Error(error);
+    const schema = name === "batch_pack_scenarios" ? scenarioBatchInput : name === "run_batch_operations" ? batchOperationsInput : definition.inputSchema;
+    const error = validate(schema, args);
+    if (error) {
+      if (name === "run_batch_operations" && validate(batchOperationsExclusion, args)) {
+        throw new Error("stopOnError 为 false 时须显式设置 atomic: false");
+      }
+      throw new Error(error);
+    }
     const { clientId: requestedClientId, ...input } = args as Record<string, unknown>;
     if (boundClientId && requestedClientId !== undefined && requestedClientId !== boundClientId) throw new Error("工具不能访问其他工作台");
-    const id = resolveTargetClientId(boundClientId ?? requestedClientId as string | undefined);
-    const result = await executeTool(name, input, id);
+    const target = boundClientId ?? requestedClientId as string | undefined;
+    if (name === "batch_pack_scenarios") {
+      const scenarioInput = input as Parameters<typeof runBatchScenarios>[0];
+      const apply = scenarioInput.applyBest === true || scenarioInput.applyScenarioId !== undefined;
+      const destinationId = apply ? resolveTargetClientId(target) : undefined;
+      const sourceId = scenarioUsesWorkspace(scenarioInput, scenarioSchema) ? destinationId ?? resolveTargetClientId(target) : undefined;
+      const run = () => {
+        const source = sourceId ? currentSnapshot(sourceId) : undefined;
+        const target = destinationId ? source ? { snapshot: source, revision: source.updatedAt } : readWorkspaceState(destinationId) : undefined;
+        const current = target?.snapshot;
+        const destination = destinationId && target ? { clientId: destinationId, revision: target.revision,
+          display: current ? { unit: current.unit, shade: current.shade, hudCollapsed: current.hudCollapsed } : undefined } : undefined;
+        return runBatchScenarios(scenarioInput, scenarioSchema, source, destination);
+      };
+      const result = destinationId ? await serializeWorkspaceMutation(destinationId, run) : await run();
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+    }
+    const id = resolveTargetClientId(target);
+    const batch = name === "run_batch_operations" ? input as BatchOperations : undefined;
+    const readOnlyBatch = batch?.steps.every(({ tool, arguments: args }) => {
+      const step = batchTools.find(({ name }) => name === tool);
+      return Boolean(step && (step.annotations.readOnlyHint || (tool === "import_cargo_document" && args?.dryRun === true)) &&
+        !validate(step.inputSchema, args ?? {}));
+    });
+    const run = () => batch ? runBatchOperations(id, batch) : executeTool(name, input, id);
+    const result = await (definition.annotations.readOnlyHint || readOnlyBatch || (name === "import_cargo_document" && input.dryRun === true)
+      ? run() : serializeWorkspaceMutation(id, run));
     let receipt = result;
-    if (name === "export_packing_plan" && "base64" in result) {
-      const { filename, mimeType, sizeBytes } = result as ReturnType<typeof exportWorkbook>;
-      receipt = { filename, mimeType, sizeBytes, base64InStructuredContent: true };
+    if (name === "export_packing_plan") receipt = exportReceipt(result);
+    if ("results" in result && name === "run_batch_operations") {
+      const batch = result as Awaited<ReturnType<typeof runBatchOperations>>;
+      receipt = { ...batch, results: batch.results.map((step) => step.ok && step.tool === "export_packing_plan"
+        ? { ...step, result: exportReceipt(step.result) } : step) };
     }
     return { content: [{ type: "text", text: JSON.stringify(receipt) }], structuredContent: result };
   } catch (error) {
-    return { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : "工具执行失败" }] };
+    return { isError: true, content: [{ type: "text", text: toolError(error) }] };
   }
 }

@@ -28,7 +28,13 @@ export interface WorkspaceRow {
   payload: unknown;
 }
 
-const MAX_HISTORY_PER_CLIENT = 100;
+export const MAX_HISTORY_PER_CLIENT = 100;
+export const PINNED_HISTORY_LIMIT_MESSAGE = `已置顶历史方案已达上限（${MAX_HISTORY_PER_CLIENT} 条），请先取消置顶或删除旧方案后再保存`;
+export const HISTORY_RETENTION_MESSAGE = "历史方案超出保留范围，请调整历史方案后再保存";
+
+export class HistoryOwnershipError extends Error {
+  constructor() { super("该历史方案 ID 已属于其他工作台"); }
+}
 
 let dbInstance: DatabaseSync | null = null;
 let dbInitError: Error | null = null;
@@ -91,6 +97,20 @@ export function checkHistoryDbHealth(): void {
   getDb().prepare("SELECT 1").get();
 }
 
+export function withHistoryTransaction<T>(commit: () => T): T {
+  const db = getDb();
+  const nested = db.isTransaction;
+  db.exec(nested ? "SAVEPOINT history_write" : "BEGIN IMMEDIATE");
+  try {
+    const result = commit();
+    db.exec(nested ? "RELEASE history_write" : "COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec(nested ? "ROLLBACK TO history_write; RELEASE history_write" : "ROLLBACK");
+    throw error;
+  }
+}
+
 export function sanitizeClientId(raw: string | null | undefined): string {
   const cleaned = (raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
   return cleaned || "default";
@@ -135,7 +155,9 @@ export function saveWorkspaceSession(clientId: string, updatedAt: number, payloa
   const cid = sanitizeClientId(clientId);
   const ts = Number.isFinite(updatedAt) && updatedAt > 0 ? Math.floor(updatedAt) : Date.now();
   const json = JSON.stringify(payload);
-  const write = db.prepare(`
+  const write = expectedUpdatedAt === 0
+    ? db.prepare("INSERT OR IGNORE INTO workspace_sessions (client_id, updated_at, payload_json) VALUES (?, ?, ?)").run(cid, ts, json)
+    : db.prepare(`
     INSERT INTO workspace_sessions (client_id, updated_at, payload_json)
     VALUES (?, ?, ?)
     ON CONFLICT(client_id) DO UPDATE SET
@@ -184,6 +206,14 @@ export function listHistoryIds(clientId: string): string[] {
   return rows.map(({ id }) => id);
 }
 
+export function listAllHistorySummaries(clientId: string): HistorySummary[] {
+  const rows = getDb().prepare(`SELECT id, title, pinned, mode, container_name, sku_count, box_count,
+    container_count, fill_rate, total_weight_kg, created_at, updated_at FROM history_records
+    WHERE client_id = ? ORDER BY rowid`)
+    .iterate(sanitizeClientId(clientId)) as Iterable<Record<string, unknown>>;
+  return Array.from(rows, mapSummary);
+}
+
 export function getHistoryRecord(clientId: string, id: string): HistoryRecord | null {
   const db = getDb();
   const row = db
@@ -221,13 +251,11 @@ export interface CreateHistoryInput {
   payload: unknown;
 }
 
-export function createHistoryRecord(input: CreateHistoryInput): HistorySummary {
-  const db = getDb();
-  const cid = sanitizeClientId(input.clientId);
+export function prepareHistoryRecord(input: CreateHistoryInput): HistorySummary {
   const id = (input.id || "").trim().slice(0, 64) || crypto.randomUUID();
   const now = Number.isFinite(input.createdAt) && (input.createdAt ?? 0) > 0 ? Math.floor(input.createdAt!) : Date.now();
   const title = (input.title || "").trim().slice(0, 120) || input.containerName || "40HQ";
-  const pinned = input.pinned ? 1 : 0;
+  const pinned = Boolean(input.pinned);
   const mode = input.mode === "manual" ? "manual" : "auto";
   const containerName = (input.containerName || "40HQ").trim().slice(0, 40);
   const skuCount = Math.max(0, Math.floor(Number(input.skuCount) || 0));
@@ -235,9 +263,27 @@ export function createHistoryRecord(input: CreateHistoryInput): HistorySummary {
   const containerCount = Math.max(0, Math.floor(Number(input.containerCount) || 0));
   const fillRate = Number.isFinite(input.fillRate) ? Number(input.fillRate.toFixed(2)) : 0;
   const totalWeightKg = Number.isFinite(input.totalWeightKg) ? Number(input.totalWeightKg.toFixed(2)) : 0;
+  return { id, title, pinned, mode, containerName, skuCount, boxCount, containerCount,
+    fillRate, totalWeightKg, createdAt: now, updatedAt: now };
+}
+
+export function createHistoryRecord(input: CreateHistoryInput): HistorySummary {
+  return withHistoryTransaction(() => insertHistoryRecord(input));
+}
+
+function insertHistoryRecord(input: CreateHistoryInput): HistorySummary {
+  const db = getDb();
+  const cid = sanitizeClientId(input.clientId);
+  const item = prepareHistoryRecord(input);
+  const { id, title, pinned, mode, containerName, skuCount, boxCount, containerCount, fillRate, totalWeightKg, createdAt } = item;
   const payloadJson = JSON.stringify(input.payload);
 
-  db.prepare(`
+  if (!pinned && !db.prepare("SELECT 1 FROM history_records WHERE id = ?").get(id)) {
+    const count = db.prepare("SELECT COUNT(*) AS count FROM history_records WHERE client_id = ? AND pinned = 1").get(cid);
+    if (Number(count?.count) >= MAX_HISTORY_PER_CLIENT) throw new Error(PINNED_HISTORY_LIMIT_MESSAGE);
+  }
+
+  const write = db.prepare(`
     INSERT INTO history_records (
       id, client_id, title, pinned, mode, container_name,
       sku_count, box_count, container_count, fill_rate, total_weight_kg,
@@ -256,11 +302,12 @@ export function createHistoryRecord(input: CreateHistoryInput): HistorySummary {
       total_weight_kg = excluded.total_weight_kg,
       updated_at = excluded.updated_at,
       payload_json = excluded.payload_json
+    WHERE history_records.client_id = excluded.client_id
   `).run(
     id,
     cid,
     title,
-    pinned,
+    Number(pinned),
     mode,
     containerName,
     skuCount,
@@ -268,10 +315,11 @@ export function createHistoryRecord(input: CreateHistoryInput): HistorySummary {
     containerCount,
     fillRate,
     totalWeightKg,
-    now,
-    now,
+    createdAt,
+    createdAt,
     payloadJson
   );
+  if (Number(write.changes) === 0) throw new HistoryOwnershipError();
 
   // Trim old unpinned records beyond cap
   db.prepare(`
@@ -279,31 +327,28 @@ export function createHistoryRecord(input: CreateHistoryInput): HistorySummary {
     WHERE client_id = ? AND pinned = 0 AND id NOT IN (
       SELECT id FROM history_records
       WHERE client_id = ?
-      ORDER BY pinned DESC, created_at DESC
+      ORDER BY pinned DESC, created_at DESC, rowid
       LIMIT ?
     )
   `).run(cid, cid, MAX_HISTORY_PER_CLIENT);
 
-  return {
-    id,
-    title,
-    pinned: Boolean(pinned),
-    mode,
-    containerName,
-    skuCount,
-    boxCount,
-    containerCount,
-    fillRate,
-    totalWeightKg,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const retained = db.prepare("SELECT created_at FROM history_records WHERE id = ? AND client_id = ?").get(id, cid);
+  if (!retained) throw new Error(HISTORY_RETENTION_MESSAGE);
+  return { ...item, createdAt: Number(retained.created_at) };
+}
+
+export type HistoryPatch = { title?: string; pinned?: boolean };
+
+export function patchHistorySummary(existing: HistorySummary, patch: HistoryPatch, updatedAt: number): HistorySummary {
+  return { ...existing, title: patch.title?.trim().slice(0, 120) || existing.title,
+    pinned: patch.pinned ?? existing.pinned, updatedAt };
 }
 
 export function updateHistoryRecord(
   clientId: string,
   id: string,
-  patch: { title?: string; pinned?: boolean }
+  patch: HistoryPatch,
+  updatedAt = Date.now(),
 ): HistorySummary | null {
   const db = getDb();
   const cid = sanitizeClientId(clientId);
@@ -316,19 +361,17 @@ export function updateHistoryRecord(
     .get(id, cid) as Record<string, unknown> | undefined;
   if (!existing) return null;
 
-  const title = patch.title !== undefined ? patch.title.trim().slice(0, 120) || String(existing.title) : String(existing.title);
-  const pinned = patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : Number(existing.pinned) ? 1 : 0;
-  const updatedAt = Date.now();
+  const item = patchHistorySummary(mapSummary(existing), patch, updatedAt);
 
   db.prepare("UPDATE history_records SET title = ?, pinned = ?, updated_at = ? WHERE id = ? AND client_id = ?").run(
-    title,
-    pinned,
+    item.title,
+    Number(item.pinned),
     updatedAt,
     id,
     cid
   );
 
-  return mapSummary({ ...existing, title, pinned, updated_at: updatedAt });
+  return item;
 }
 
 export function deleteHistoryRecord(clientId: string, id: string): boolean {

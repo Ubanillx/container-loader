@@ -11,6 +11,7 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    "generated/**",
     "next-env.d.ts",
     // Migration references and QA scratch/evidence (not product code):
     ".reference/**",

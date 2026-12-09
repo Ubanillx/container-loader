@@ -157,6 +157,8 @@ actions.push(action);
 fs.writeFileSync(log, JSON.stringify(actions));
 if (action === "lock") {
   const lock = path.join(root, "magpie.lock"); fs.writeFileSync(lock, ""); console.log(lock);
+} else if (action === "stage-existing") {
+  fs.writeFileSync(path.join(stage, "magpie-gateway.json"), JSON.stringify({ base_url: "http://172.18.0.1:3425/v1", key: "fixture-private-gateway-key" }), { mode: 0o600 });
 } else if (action === "begin" || action === "begin-sync") {
   const backup = path.join(root, "magpie-backup"); fs.mkdirSync(backup, { recursive: true }); console.log(backup);
 } else if (action === "prepare") {
@@ -305,4 +307,102 @@ test("embedded Magpie Node probe reads its private payload and sends authenticat
         assert.equal(stdout, String(expected));
         assert.doesNotMatch(stdout + stderr, /fixture-http-key/);
     }
+});
+
+test("sync-config updates Magpie container config when host changes, skips when unchanged, and respects auto-reload vs legacy restart", async t => {
+    const f = gatewayFixture(t);
+    assert.equal(f.runGateway().status, 0);
+    rmSync(f.restartLog);
+    rmSync(f.preflightLog);
+
+    let statusMode = "auto";
+    let statusCalls = 0;
+    const server = createServer((req, res) => {
+        if (req.url === "/api/codex/status") {
+            statusCalls++;
+            if (statusMode === "503") {
+                res.writeHead(503, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ error: "starting" }));
+                return;
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(statusMode === "auto" ? { configAutoReload: true } : { model: "old" }));
+            return;
+        }
+        res.writeHead(404);
+        res.end();
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const port = String(server.address().port);
+    const runSyncConfig = (extraArgs = []) => new Promise((resolveRun, rejectRun) => {
+        const child = spawn("bash", [script, "--source", f.source, "--sync-config", ...extraArgs], {
+            env: {
+                ...process.env,
+                PATH: `${join(f.root, "bin")}:${process.env.PATH}`,
+                IMPORT_TARGET: f.target,
+                PREFLIGHT_LOG: f.preflightLog,
+                RESTART_LOG: f.restartLog,
+                MAGPIE_TEST_ROOT: f.root,
+                PORT: port,
+            },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", chunk => { stdout += chunk; });
+        child.stderr.on("data", chunk => { stderr += chunk; });
+        child.once("error", rejectRun);
+        child.once("close", status => resolveRun({ status, stdout, stderr }));
+    });
+
+    // 1. Unchanged host config skips CLI preflight, install, and restart.
+    const unchanged = await runSyncConfig(["--restart-legacy"]);
+    assert.equal(unchanged.status, 0, unchanged.stderr);
+    assert.match(unchanged.stdout, /already up to date/);
+    assert.equal(existsSync(f.preflightLog), false);
+    assert.equal(existsSync(f.restartLog), false);
+    assert.deepEqual(f.actions().slice(5), ["lock", "stage-existing"]);
+
+    // 2. Host catalog change with auto-reload-capable container updates files without restarting container or Magpie.
+    const personalBackup = join(f.target, "config-backup-000-personal");
+    mkdirSync(personalBackup);
+    writeFileSync(join(personalBackup, "keep.txt"), "do not delete");
+    for (let i = 1; i <= 5; i++) {
+        const managed = join(f.target, `config-backup-2026-01-0${i}-old`);
+        mkdirSync(managed);
+        writeFileSync(join(managed, ".container-loader-managed-backup"), "managed\n");
+    }
+    const updatedCatalog = JSON.stringify({ models: [{ slug: "topmax/deepseek-v4-pro" }] });
+    writeFileSync(f.sourceCatalog, updatedCatalog);
+    const syncedAuto = await runSyncConfig(["--restart-legacy"]);
+    assert.equal(syncedAuto.status, 0, syncedAuto.stderr);
+    assert.match(syncedAuto.stdout, /runtime auto-reload triggered/);
+    assert.equal(readFileSync(join(f.target, "imported-model-catalog.json"), "utf8"), updatedCatalog);
+    assert.equal(existsSync(f.preflightLog), true);
+    assert.equal(existsSync(f.restartLog), false);
+    assert.equal(existsSync(join(personalBackup, "keep.txt")), true);
+    assert.equal(readdirSync(f.target).filter(name => name.startsWith("config-backup-") && existsSync(join(f.target, name, ".container-loader-managed-backup"))).length, 5);
+    assert.deepEqual(f.actions().slice(7), ["lock", "stage-existing"]);
+    assert.doesNotMatch(syncedAuto.stdout + syncedAuto.stderr, /fixture-private-gateway-key|host-auth-must-not-be-copied/);
+
+    // 3. Transient HTTP 503 retries and does NOT trigger a legacy restart.
+    statusMode = "503";
+    statusCalls = 0;
+    const transientCatalog = JSON.stringify({ models: [{ slug: "topmax/gpt-6.2-astra" }] });
+    writeFileSync(f.sourceCatalog, transientCatalog);
+    const syncedTransient = await runSyncConfig(["--restart-legacy"]);
+    assert.equal(syncedTransient.status, 0, syncedTransient.stderr);
+    assert.match(syncedTransient.stdout, /skipping automatic restart/);
+    assert.equal(statusCalls, 3);
+    assert.equal(existsSync(f.restartLog), false);
+
+    // 4. Confirmed legacy container (HTTP 200 without configAutoReload) restarts only when --restart-legacy is passed.
+    statusMode = "legacy";
+    const legacyCatalog = JSON.stringify({ models: [{ slug: "topmax-fast/gpt-6.2-sol" }] });
+    writeFileSync(f.sourceCatalog, legacyCatalog);
+    const syncedLegacy = await runSyncConfig(["--restart-legacy"]);
+    assert.equal(syncedLegacy.status, 0, syncedLegacy.stderr);
+    assert.match(syncedLegacy.stdout, /restarting container/);
+    assert.equal(readFileSync(join(f.target, "imported-model-catalog.json"), "utf8"), legacyCatalog);
+    assert.equal(existsSync(f.restartLog), true);
 });

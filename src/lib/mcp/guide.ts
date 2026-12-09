@@ -32,6 +32,7 @@ export const MCP_SERVER_INSTRUCTIONS = [
   orientationRule,
   "先用 get_workspace_state 核对货物、柜源、库存及现有结果。用 import_cargo_document（先 dryRun: true 核对解析结果）或 set_goods 写入货物，按用户要求选择 append 或 replace。用 configure_fleet 设置柜源、库存及高级规则，只提交所需变更。",
   "自动装柜用 run_packing（单 SKU 规则网格可选 planIndex 0–2），核对未装货物和警告。单件编辑前，用 get_container_items 分页读取目标柜号、itemIndex、resultRevision 和 placementId，再一起传给 edit_packed_item（resultRevision 对应 expectedRevision）。指定坐标、姿态或反扣状态时用 set_manual_plan 和 validate_manual_plan。确认结果有效后用 export_packing_plan 导出。",
+  "批量改 SKU、配置柜源、计算并保存等连续操作用 run_batch_operations，默认原子提交。比较柜型、装载规则或独立订单用 batch_pack_scenarios 并行计算，每个方案都提供 goods 和 fleet 时可无工作台运行。HTTP 和 stdio 支持最多 32 项 JSON-RPC 批量请求。",
   `填写异形尺寸、选姿态、设托盘或柜源规则、手动摆放、微调或导出前，用 resources/read 读取 ${MCP_GUIDE_URI}。tools/list 提供各工具参数与限制。`,
 ].join("\n");
 
@@ -48,6 +49,13 @@ export const MCP_USAGE_GUIDE = `# Container Loader MCP 使用指南
 5. 用 \`save_history\` 保存当前快照，或用 \`export_packing_plan\` 导出当前结果。货物或柜源发生变化后，重新运行装柜或完成手动校验，再导出。
 
 尺寸、坐标和间隙均用 mm，货重、限重和承重用 kg。有效方案的 \`loadRate\` 为 0..1，例如 0.82 表示 82%。\`valid: false\` 的手动预览按各箱原始体积相加，货物重叠时可能超过 1。历史摘要的 \`fillRate\` 使用百分数。以下体积公式的单位为 mm³，换算 m³ 时除以 10⁹。
+
+## 批量编辑和并行装柜
+
+- \`run_batch_operations\` 按顺序执行 1–50 个步骤。每步用 \`{ id?, tool, arguments? }\`，参数和单独调用一致，\`clientId\` 由外层注入。适合批量修改 SKU，或一次执行 \`set_goods → configure_fleet → run_packing → save_history\`。默认 \`atomic: true\` 与 \`stopOnError: true\`，后一步读取前一步暂存的状态，全部成功后工作台与历史一起提交，界面只收到一次同步事件。检查 \`committed\` 和各步的 \`ok\`、\`error\`。设置 \`atomic: false, stopOnError: false\` 可独立提交并在失败后继续执行。批量工具不能嵌套。步骤返回的 Excel Base64 只在 \`structuredContent.results[].result.base64\` 中提供。
+- 步骤的 \`id\` 是原样返回的标签。要使用 \`save_history\` 生成的历史 ID，等待批次提交，再在后续调用中传入返回的 \`item.id\`。保存步骤产生的记录若被后续步骤移除或随批次回滚，结果标记为 \`retained: false\`。\`list_history\` 和 \`read_uploaded_file\` 须直接调用。
+- \`batch_pack_scenarios\` 并行计算 1–32 个方案。每项提供唯一 \`id\`，可继承工作台货物或柜源，也可为独立订单提供完整 \`goods\` 和 \`fleet\`。\`goodPatches\` 用 SKU 的 ID 或唯一名称修改本方案的货物，柜源规则使用 \`configure_fleet\` 的同名字段。若所有项均指定货物和柜源且只比较结果，省略 \`clientId\` 即可无工作台运行。逐项检查 \`ok\` 和 \`error\`。排名先按未装件数升序，再按 \`rankBy\` 的柜数（默认）、已完整报价的费用、平均装载率或未装件数比较。需要确认并写入工作台时可用 \`applyBest: true\` 或 \`applyScenarioId\`，二者只能选一个。
+- HTTP 和 stdio 支持由 1–32 条消息组成的 JSON-RPC 请求数组。同一工作台的写操作按数组顺序执行。读操作、不同工作台的操作和无工作台的方案比较可以并行。通知不产生回复。需要前一步结果或统一回滚时，使用 \`run_batch_operations\`。
 
 ## 货物和四种原生箱型
 
@@ -147,7 +155,7 @@ MCP 和浏览器遵守 \`allowRotate: false\` 的箱底朝向限制。\`doNotSta
 
 ## 自动结果检查和单件微调
 
-\`run_packing\` 切换到自动模式，在引擎时间预算内同步计算并写入 3D 结果。实时取消和 WebGL PDF 导出属于浏览器功能。\`planIndex\` 为单 SKU 规则网格方案的备选索引（0–2，默认 0）。检查 \`planApplied\` 和结果中的 \`selectedPlanIndex\` 确认应用情况。每次至多一个 SKU 可填写 \`qty: 0\` 或空字符串自动装满。单柜源算法每次最多展开 12,000 个装载单元。\`lang\` 支持 \`zh-CN\`（默认）、\`en\`、\`ja\`。
+\`run_packing\` 切换到自动模式，由服务端计算线程在引擎时间预算内计算，完成后写入 3D 结果。实时取消和 WebGL PDF 导出属于浏览器功能。\`planIndex\` 为单 SKU 规则网格方案的备选索引（0–2，默认 0）。检查 \`planApplied\` 和结果中的 \`selectedPlanIndex\` 确认应用情况。每次至多一个 SKU 可填写 \`qty: 0\` 或空字符串自动装满。单柜源算法每次最多展开 12,000 个装载单元。\`lang\` 支持 \`zh-CN\`（默认）、\`en\`、\`ja\`。
 
 \`get_container_items\` 默认读活动柜，\`index\` / \`containerNumber\` 只能选一个。可用 \`goodId\` 或唯一 \`name\` 过滤，返回的 \`refId\` 即 SKU 的 \`goodId\`。\`offset\` 按筛选后的列表从 0 开始，\`limit\` 为 1–500，默认 100。按 \`nextOffset\` 分页。\`itemIndex\` 是在柜内全部装载单元中的索引，托盘的 \`count\` 可大于 1。用 \`includeCartons: true\` 查看异形托盘内的 \`wedgePallet.cartons\`。
 

@@ -6,6 +6,7 @@ node_modules
 .oil-ui
 .next
 out
+generated
 data
 .scratch
 .qa-*

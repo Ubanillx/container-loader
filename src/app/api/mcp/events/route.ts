@@ -15,7 +15,8 @@ export function GET(req: NextRequest) {
     start(controller) {
       let closed = false;
       const send = (event: WorkspaceEvent) => {
-        if (!closed) controller.enqueue(encoder.encode(`${event.type === "workspace_sync" ? `id: ${event.updatedAt}\n` : ""}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
+        const hasId = event.type === "workspace_sync" || event.persisted === true;
+        if (!closed) controller.enqueue(encoder.encode(`${hasId ? `id: ${event.updatedAt}\n` : ""}event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
       };
       const unsubscribe = subscribeWorkspaceEvents(clientId, send, true);
       const heartbeat = setInterval(() => controller.enqueue(encoder.encode(": heartbeat\n\n")), 15_000);

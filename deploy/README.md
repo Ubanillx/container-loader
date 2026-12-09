@@ -99,6 +99,26 @@ bash deploy/import-codex-config.sh --project container-loader --magpie-gateway -
 
 此操作创建专用 `container-loader-` 网关密钥，将 provider 设置为 `container_loader_magpie`，写入 `~/.local/state/container-loader/magpie-gateway.json` 和用户级 `magpie.service.d/zz-container-loader-gateway.conf`，重启 Magpie，并验证排除客户端 403、缺少密钥 401、应用密钥 200。配置和密钥状态按 0700/0600 保存，失败后恢复原配置。主机需 Python 3 与 flock，运行镜像通过 Node 和 smol-toml 处理配置。每次重建容器后执行 `--sync-magpie-gateway` 更新容器 IP 白名单，Jenkins 发布脚本会自动执行。SSH 部署用户应为同一个 Magpie 服务所有者。
 
+### 自动保持与主机模型一致
+
+当主机 Magpie 刷新 `magpie-models.json` 或修改 `~/.codex/config.toml` 默认模型时，可执行轻量幂等同步（不重启 Magpie，配置无变化时直接跳过，支持实时重载的镜像会在空闲时自动重载 `codex app-server`，无需重启容器）：
+
+```bash
+bash /opt/container-loader/current/import-codex-config.sh --project container-loader --sync-config --restart-legacy
+```
+
+如需在主机文件变更时自动同步，可安装用户级 systemd `.path` 监听器（默认监听 `$HOME/.codex/config.toml` 及其中引用的 `model_catalog_json` 文件）：
+
+```bash
+bash /opt/container-loader/current/import-codex-config.sh --project container-loader --install-sync-watcher
+```
+
+如需停用并清理该监听器：
+
+```bash
+bash /opt/container-loader/current/import-codex-config.sh --remove-sync-watcher
+```
+
 ## Jenkins 与 GHCR
 
 Jenkins 节点标签为 `docker-linux`，SCM 分支设为 `*/deploy`，启用 GitHub webhook。配置以下凭据。

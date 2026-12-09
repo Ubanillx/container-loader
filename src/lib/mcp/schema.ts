@@ -19,7 +19,7 @@ type Schema = {
   maxItems?: number;
   pattern?: string;
   enum?: string[];
-  default?: string;
+  default?: string | boolean | number;
   anyOf?: Schema[];
   oneOf?: Schema[];
   description?: string;

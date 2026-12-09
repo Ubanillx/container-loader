@@ -34,7 +34,7 @@ function expectFieldDescriptions(schema: PublishedSchema, path: string) {
   if (schema.properties) expect(schema.additionalProperties, path).toBe(false);
   for (const [name, field] of Object.entries(schema.properties ?? {})) {
     const fieldPath = `${path}.${name}`;
-    expect(field.description, fieldPath).toMatch(/\S/);
+    expect(field.description, fieldPath).toMatch(/\p{Script=Han}/u);
     expectFieldDescriptions(field, fieldPath);
   }
   if (schema.items) expectFieldDescriptions(schema.items, `${path}[]`);
@@ -234,14 +234,23 @@ describe("Container Loader Streamable HTTP MCP", () => {
     const notice = new NextRequest(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"jsonrpc":"2.0","method":"notifications/initialized"}' });
     expect((await POST(notice)).status).toBe(202);
     const { result } = await (await call("tools/list")).json();
-    expect(result.tools).toHaveLength(23);
+    expect(result.tools.map(({ name }: { name: string }) => name)).toEqual([
+      "get_workspace_state", "set_goods", "update_good", "remove_good", "configure_fleet", "run_packing", "select_container",
+      "focus_sku", "open_panel", "list_history", "save_history", "restore_history", "import_cargo_document", "read_uploaded_file",
+      "set_workspace_settings", "get_theory_capacity", "get_container_items", "edit_packed_item", "set_manual_plan", "validate_manual_plan",
+      "update_history", "delete_history", "export_packing_plan", "run_batch_operations", "batch_pack_scenarios",
+    ]);
     expect(result.tools).toContainEqual(expect.objectContaining({ name: "import_cargo_document",
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } }));
     expect(result.tools).toContainEqual(expect.objectContaining({ name: "read_uploaded_file",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }));
     for (const entry of result.tools) {
-      expect(entry.description, entry.name).toMatch(/\S/);
+      expect(entry.description, entry.name).toMatch(/\p{Script=Han}/u);
       expectFieldDescriptions(entry.inputSchema, entry.name);
+    }
+    for (const name of ["run_batch_operations", "batch_pack_scenarios"]) {
+      expect(result.tools.find((entry: { name: string }) => entry.name === name).annotations)
+        .toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
     }
     expect(await (await call("ping")).json()).toMatchObject({ result: {} });
     expect(await (await call("resources/list")).json()).toMatchObject({ result: { resources: [
@@ -260,7 +269,8 @@ describe("Container Loader Streamable HTTP MCP", () => {
     for (const term of ["box", "triangle", "trapezoid", "l_shaped", "阶梯1/3", "阶梯2/3", "get_workspace_state", "0 <= h2 < h", "l*w*(h+h2)/2",
       "expectedRevision", "placementId", "dryRun", "箱体交替明暗配色（按层/行区分相邻箱体）", "previewItemCount",
       "import_cargo_document", "set_goods", "configure_fleet", "run_packing", "get_container_items", "edit_packed_item",
-      "set_manual_plan", "validate_manual_plan", "get_theory_capacity", "save_history", "export_packing_plan"]) {
+      "set_manual_plan", "validate_manual_plan", "get_theory_capacity", "save_history", "export_packing_plan",
+      "run_batch_operations", "batch_pack_scenarios", "JSON-RPC"]) {
       expect(text).toContain(term);
     }
     const examples = JSON.parse(text.match(/```json\n([\s\S]*?)\n```/)[1]);
@@ -618,7 +628,7 @@ describe("Round 2 document imports and export receipts", () => {
     expect(result.content[0].text.length).toBeLessThan(300);
     const guide = (await (await call("resources/read", { uri: usageGuideUri })).json()).result.contents[0].text;
     expect(guide).toContain("可能超过 1");
-    expect(guide).toContain("同步计算");
+    expect(guide).toContain("服务端计算线程");
     expect(guide).toContain("WebGL PDF");
   });
 });

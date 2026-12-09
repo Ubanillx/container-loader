@@ -23,14 +23,28 @@ export function rpcError(id: string | number | null, code: number, message: stri
 }
 
 export async function handleMcpMessage(message: unknown, boundClientId?: string) {
+  if (!Array.isArray(message)) return handleSingleMessage(message, boundClientId);
+  if (message.length === 0 || message.length > 32) return rpcError(null, -32600, "Invalid Request");
+  // Workspace writes are queued by clientId in callMcpTool, including writes from other HTTP requests.
+  const replies = (await Promise.all(message.map((item) => handleSingleMessage(item, boundClientId))))
+    .filter((reply) => reply !== null);
+  return replies.length ? replies : null;
+}
+
+async function handleSingleMessage(message: unknown, boundClientId?: string) {
   if (!isRecord(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string" ||
-    (message.id !== undefined && typeof message.id !== "string" && typeof message.id !== "number")) {
+    (message.id != null && typeof message.id !== "string" && typeof message.id !== "number")) {
     return rpcError(null, -32600, "Invalid Request");
   }
   const { id, method } = message;
-  // MCP notifications are acknowledged by the HTTP transport without a JSON-RPC response.
-  if (id === undefined) return null;
-  const params = message.params ?? {};
+  const params = message.params === undefined ? {} : message.params;
+  if (id === undefined) {
+    if (method === "tools/call" && isRecord(params) && typeof params.name === "string" &&
+      (params.arguments === undefined || isRecord(params.arguments))) {
+      await callMcpTool(params.name, params.arguments ?? {}, boundClientId);
+    }
+    return null;
+  }
   if (!isRecord(params)) return rpcError(id, -32602, "Invalid params");
   const result = (value: object) => ({ jsonrpc: "2.0", id, result: value });
   switch (method) {

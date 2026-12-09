@@ -508,7 +508,7 @@ describe("MCP audit regressions", () => {
       expect(useAppStore.getState()).toMatchObject({ goods, container, fleet, manual, activeContainer: 1, selectedGoodId: 1 });
       const replayDisplay = { type: "workspace_settings", patch: { unit: initial.unit, shade: initial.shade,
         hudCollapsed: initial.hudCollapsed, detailCollapsed: initial.detailCollapsed } };
-      expect(getWorkspaceReplay(id, initial.updatedAt)?.uiCommands).toEqual([{ type: "focus_sku", index: 1, goodId: 1 }, replayDisplay]);
+      expect(getWorkspaceReplay(id, initial.updatedAt)?.uiCommands).toEqual([{ type: "focus_sku", index: 1, goodId: 1 }]);
       expect(getWorkspaceReplay(id, initial.updatedAt - 1)).toMatchObject({ restoreSnapshot: true, uiCommands: [
         { type: "show_result" }, { type: "focus_sku", index: 1, goodId: 1 }, replayDisplay,
       ] });
@@ -857,7 +857,7 @@ describe("MCP audit regressions", () => {
 });
 
 describe("Round 3 workbench regressions", () => {
-  it.each(["display", "append", "mode", "append-then-focus"])("reconciles an in-flight workspace PUT against %s", async (change) => {
+  it.each(["display", "display-batch", "append", "mode", "append-then-focus"])("reconciles an in-flight workspace PUT against %s", async (change) => {
     const id = `round3-put-${change}`;
     const tool = client(id);
     await tool("set_goods", { goods: [box], mode: "replace" });
@@ -899,12 +899,16 @@ describe("Round 3 workbench regressions", () => {
     effects.collect = null;
     const cleanups = queued.map((effect) => effect());
     try {
-      store.setState({ goods: [{ ...initial.goods[0], name: "Local draft" }] });
+      store.setState({ goods: [{ ...initial.goods[0], name: "Local draft" }], ...(change === "display-batch" ? { unit: "cm" } : {}) });
       const writing = persistence.flushWorkspaceNow();
       await firstPut;
       try {
         if (change === "display") expect(await tool("set_workspace_settings", { shade: false, unit: "cm",
           hudCollapsed: true, detailCollapsed: true })).toHaveProperty("structuredContent");
+        else if (change === "display-batch") {
+          expect(await tool("run_batch_operations", { steps: [{ tool: "set_workspace_settings", arguments: { shade: false } },
+            { tool: "save_history" }] })).toHaveProperty("structuredContent");
+        }
         else if (change === "mode") expect(await tool("set_workspace_settings", { mode: "manual" })).toHaveProperty("structuredContent");
         else {
           expect(await tool("set_goods", { goods: [{ ...box, name: "Remote append" }], mode: "append" })).toHaveProperty("structuredContent");
@@ -919,6 +923,14 @@ describe("Round 3 workbench regressions", () => {
         ]);
         expect(readWorkspace(id)).toMatchObject({ shade: false, unit: "cm", goods: [{ name: "Local draft" }] });
         expect(store.getState()).toMatchObject({ shade: false, goods: [{ name: "Local draft" }] });
+      } else if (change === "display-batch") {
+        expect(acknowledgements).toMatchObject([
+          { accepted: false, sourceTool: "run_batch_operations", display: { shade: false } }, { accepted: true, sourceTool: null },
+        ]);
+        expect(acknowledgements[0]).not.toHaveProperty("display.unit");
+        const draft = { shade: false, unit: "cm", goods: [{ name: "Local draft" }] };
+        expect(readWorkspace(id)).toMatchObject(draft);
+        expect(store.getState()).toMatchObject(draft);
       } else {
         expect(acknowledgements).toHaveLength(1);
         expect(acknowledgements[0]).toMatchObject({ accepted: false, sourceTool: change === "mode" ? "set_workspace_settings" :
@@ -1211,7 +1223,10 @@ describe("Round 4 workbench regressions", () => {
     await tool("set_workspace_settings", { unit: "cm" });
     const display = { unit: "cm", shade: false, hudCollapsed: true, detailCollapsed: true };
     const replay = getWorkspaceReplay(id, before.updatedAt);
-    expect(replay).toMatchObject({ sourceTool: "set_workspace_settings", uiCommands: [{ type: "workspace_settings", patch: display }] });
+    expect(replay).toMatchObject({ sourceTool: "set_workspace_settings", uiCommands: [
+      { type: "workspace_settings", patch: { ...display, selectedGoodId: 1 } },
+      { type: "select_container", index: 0 },
+    ] });
     if (replay?.type !== "workspace_sync") throw new Error("Missing settings replay");
     applyRemoteWorkspaceSync(before);
     applyRemoteWorkspaceSync(replay.snapshot, replay.uiCommands, replay.restoreSnapshot);
