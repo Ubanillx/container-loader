@@ -52,8 +52,7 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
   }, [active, activeContainer, goods, guideOrder, isOverview, result]);
   const counts = {
     summary: 0,
-    // Only steps the crew can follow are shown, so a warned plan must not advertise them.
-    guide: guides.reduce((sum, { steps }) => sum + (steps[0]?.accessWarning ? 0 : steps.length), 0),
+    guide: guides.reduce((sum, { steps }) => sum + steps.length, 0),
     detail: isOverview ? (result?.containers.reduce((sum, container) => sum + countDetailRows(container, detailCollapsed || isMobile), 0) ?? 0)
       : countDetailRows(active, detailCollapsed || isMobile),
     unplaced: distribution.unplacedCount,

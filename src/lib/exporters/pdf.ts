@@ -213,7 +213,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
       writeLines(summary, 23, PARAGRAPH_LINE, MUTED);
       y = overviewTop + overviewHeight + 12;
 
-      for (const step of warning ? [] : steps) {
+      for (const step of steps) {
         const copy = loadingGuideStepText(lang, step);
         ctx.font = font(23);
         const lines = [copy.layer, ...copy.instructions, ...copy.notes].flatMap((line) => wrap(line, GUIDE_COPY_WIDTH));
@@ -316,6 +316,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     y += 28;
   }
 
+  drawLoadingGuide();
   if (details.length) {
     drawTable([
       ["pdfContainerNo", 68, true], ["colName", 172], ["pdfPlacedDims", 214], ["exportBoxQuantity", 108, true],
@@ -325,7 +326,6 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
       `${row.x}, ${row.y}, ${row.z}`, row.loadForm, row.group || MISSING,
     ]), { title: "detailTitle", legend: "pdfCoordinatesLegend" });
   }
-  drawLoadingGuide();
   if (unplaced.length) {
     drawTable([
       ["colName", 185], ["exportReasonCategory", 160], ["exportPieceQuantity", 120, true],

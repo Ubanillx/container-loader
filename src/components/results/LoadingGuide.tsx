@@ -43,7 +43,7 @@ export function LoadingGuide({ guides, lang }: { guides: { container: ContainerR
           {steps.length > 0 && <GuideIllustration diagram={buildGuideDiagram(container.spec, layers)} lang={lang} label={loadingGuideImageLabel(lang, steps)} />}
         </header>
         <ol className="loading-guide-steps">
-          {!warning && steps.map((step) => {
+          {steps.map((step) => {
             const { index, heading, layer, instructions, notes } = loadingGuideStepText(lang, step);
             return <li key={step.index} className="loading-guide-step">
               <div className="loading-guide-copy">

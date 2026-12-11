@@ -16,7 +16,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
   canExpand: boolean;
   counts: Record<DockTab, number>;
   metrics: ReturnType<typeof deriveResultMetrics>;
-  /** The loading guide withheld its steps because no verified order exists. */
+  /** The loading guide could not verify an entry path. */
   guideWarned?: boolean;
   onToggle: () => void;
   onToggleMax: () => void;
@@ -56,11 +56,9 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
           const [prefix, suffix] = t(tabLabels[value]).split("{n}");
           const warning = (value === "warnings" && counts.warnings > 0) || (value === "guide" && guideWarned);
           const unplaced = value === "unplaced" && counts.unplaced > 0;
-          // A warned guide has no steps to count: show the alert instead of a misleading number.
-          const shown = value === "guide" && guideWarned ? "" : count;
           return <Tabs.Trigger className="dock-tab" key={value} value={value} aria-label={t(tabLabels[value], { n: count })}>
             {warning && <TriangleAlert size={13} aria-hidden="true" />}
-            {prefix.trimEnd()}{suffix !== undefined && shown !== "" && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{shown}</span>}{suffix}
+            {prefix.trimEnd()}{suffix !== undefined && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{count}</span>}{suffix}
           </Tabs.Trigger>;
         })}
       </Tabs.List>
