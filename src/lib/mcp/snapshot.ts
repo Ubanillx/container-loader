@@ -34,7 +34,8 @@ export function isOrderComparisonRow(row: unknown): row is OrderComparisonRow {
 }
 
 export function isPlanOption(plan: unknown): plan is PlanOption {
-  return isRecord(plan) && text(plan.desc) && integer(plan.total) && nonnegative(plan.loadRate);
+  return isRecord(plan) && text(plan.desc) && integer(plan.total) && nonnegative(plan.loadRate) &&
+    optional(plan.loadable, bool) && optional(plan.recommended, bool);
 }
 const dimensions = (v: unknown) => isRecord(v) && all(v, ["l", "w", "h", "maxLoad", "doorW", "doorH"], nonnegative);
 const fleetOption = (v: unknown) => isRecord(v) && text(v.type) && (v.maxCount === null || integer(v.maxCount)) &&

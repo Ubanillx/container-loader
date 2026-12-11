@@ -137,6 +137,8 @@ export interface PackingJob {
   strictStackLayers?: boolean;
   lang: Lang;
   planIndex: number;
+  /** Distinguishes selecting the first card from requesting the default plan. */
+  explicitPlanSelection?: boolean;
   /** 搜索预算：单柜默认 20000ms，柜队默认 12000ms、最多 20000ms */
   timeBudgetMs: number;
 }
@@ -292,6 +294,8 @@ export interface PlanOption {
   desc: string;
   total: number;
   loadRate: number;
+  loadable?: boolean;
+  recommended?: boolean;
 }
 
 export interface PackingResult {
@@ -373,6 +377,8 @@ export interface ManualBox {
 }
 
 export interface TheoryCapacityBoxResult {
+  layerCounts?: number[];
+  loadable?: boolean;
   unit: "箱";
   total: number;
   perLayer: number;

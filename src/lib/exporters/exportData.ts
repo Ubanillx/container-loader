@@ -1,6 +1,7 @@
 import { deriveResultMetrics } from "@/components/results/resultMetrics";
 import { translate } from "@/lib/i18n/translate";
 import { classifyUnplacedReason } from "@/lib/packing/unplacedReason";
+import { localizePackingWarning } from "@/lib/i18n/packingWarnings";
 import type { Goods, Lang, PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
 import { isWedgeShape, itemVolume, wedgeDimensions } from "@/lib/packing/wedge";
 
@@ -25,14 +26,15 @@ interface UnplacedGroup {
 export function buildExportModel(lang: Lang, result: PackingResult, goods?: Goods[]) {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
   const goodsById = new Map(goods?.map((good) => [good.id, good]));
-  const warnings = (result.warnings ?? []).map((message) => ({ scope: t("exportFleetScope"), message }));
+  const localWarning = (message: string) => localizePackingWarning(lang, message);
+  const warnings = (result.warnings ?? []).map((message) => ({ scope: t("exportFleetScope"), message: localWarning(message) }));
 
   const includeKg = (grams: number | undefined) => grams === undefined ? null : roundKg(grams);
   const containers = result.containers.map((container, index) => {
     const containerNo = index + 1;
     const spec = container.spec ?? result.spec;
     const balance = container.weightBalance;
-    const containerWarnings = container.warnings ?? [];
+    const containerWarnings = (container.warnings ?? []).map(localWarning);
     for (const message of containerWarnings) {
       warnings.push({ scope: t("containerNumber", { n: containerNo }), message });
     }

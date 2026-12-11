@@ -265,6 +265,17 @@ describe("Container Loader Streamable HTTP MCP", () => {
     expect(await (await call("resources/read", { uri: workspaceUri })).json()).toMatchObject({ error: { code: -32002 } });
     const reply = await (await call("resources/read", { uri: usageGuideUri })).json();
     expect(reply).toMatchObject({ result: { contents: [{ uri: usageGuideUri, mimeType: "text/markdown", text: expect.stringMatching(/\S/) }] } });
+    expect(reply.result.contents[0].text.match(/^.*`open_panel` 至少提交一项.*$/m)?.[0]).toContain("`guide`");
+    // A caller that omits planIndex gets the default recommendation, which is not
+    // always card 0; the guide must not claim otherwise.
+    expect(reply.result.contents[0].text).not.toContain("（0–2，默认 0）");
+    expect(reply.result.contents[0].text).toMatch(/省略时采用默认推荐方案/);
+    // Fixed demand above the recommendation picks a bigger card, so the default
+    // can land on index 0 even though it is not the recommended card.
+    expect(reply.result.contents[0].text).toMatch(/固定数量超过推荐方案容量时，若某张更大方案能装下全部需求则改选它/);
+    // The branches disagree when nothing holds everything, so the guide must not
+    // promise a single behaviour there.
+    expect(reply.result.contents[0].text).toMatch(/当没有任何方案能装下全部需求时，不同计算分支的取舍可能不同/);
     const { text } = reply.result.contents[0];
     for (const term of ["box", "triangle", "trapezoid", "l_shaped", "阶梯1/3", "阶梯2/3", "get_workspace_state", "0 <= h2 < h", "l*w*(h+h2)/2",
       "expectedRevision", "placementId", "dryRun", "箱体交替明暗配色（按层/行区分相邻箱体）", "previewItemCount",

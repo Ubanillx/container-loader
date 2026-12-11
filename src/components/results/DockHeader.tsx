@@ -9,13 +9,15 @@ import { useAppStore } from "@/lib/store";
 import { displayKg, percent } from "./resultMetrics";
 import { describeCg, type deriveResultMetrics } from "./resultMetrics";
 
-export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metrics, onToggle, onToggleMax }: {
+export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metrics, guideWarned = false, onToggle, onToggleMax }: {
   tab: DockTab;
   collapsed: boolean;
   maximized: boolean;
   canExpand: boolean;
   counts: Record<DockTab, number>;
   metrics: ReturnType<typeof deriveResultMetrics>;
+  /** The loading guide withheld its steps because no verified order exists. */
+  guideWarned?: boolean;
   onToggle: () => void;
   onToggleMax: () => void;
 }) {
@@ -36,7 +38,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
   const maxLabel = t(maximized ? "layout.dockRestore" : "layout.dockMaximize");
   const ToggleIcon = collapsed ? PanelBottomOpen : PanelBottomClose;
   const MaxIcon = maximized ? Minimize2 : Maximize2;
-  const tabLabels = { summary: "results.xlsSheetSummary", detail: "results.tabDetail", unplaced: "results.tabUnplaced", warnings: "results.tabWarnings", strategy: "results.tabStrategy" } as const;
+  const tabLabels = { summary: "results.xlsSheetSummary", guide: "results.tabGuide", detail: "results.tabDetail", unplaced: "results.tabUnplaced", warnings: "results.tabWarnings", strategy: "results.tabStrategy" } as const;
   const scope = isOverview && result ? t("results.scopeAllCount", { n: result.containers.length.toLocaleString(lang) })
     : active ? `${t("results.containerNumber", { n: (activeContainer + 1).toLocaleString(lang) })} · ${active.spec.name || t("viewer.hudCustom")}` : null;
   const averageLoad = result?.containers.length ? result.containers.reduce((sum, container) => sum + container.loadRate, 0) / result.containers.length : 0;
@@ -52,11 +54,13 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
         {(Object.keys(tabLabels) as DockTab[]).map((value) => {
           const count = counts[value].toLocaleString(lang);
           const [prefix, suffix] = t(tabLabels[value]).split("{n}");
-          const warning = value === "warnings" && counts.warnings > 0;
+          const warning = (value === "warnings" && counts.warnings > 0) || (value === "guide" && guideWarned);
           const unplaced = value === "unplaced" && counts.unplaced > 0;
+          // A warned guide has no steps to count: show the alert instead of a misleading number.
+          const shown = value === "guide" && guideWarned ? "" : count;
           return <Tabs.Trigger className="dock-tab" key={value} value={value} aria-label={t(tabLabels[value], { n: count })}>
             {warning && <TriangleAlert size={13} aria-hidden="true" />}
-            {prefix.trimEnd()}{suffix !== undefined && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{count}</span>}{suffix}
+            {prefix.trimEnd()}{suffix !== undefined && shown !== "" && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{shown}</span>}{suffix}
           </Tabs.Trigger>;
         })}
       </Tabs.List>

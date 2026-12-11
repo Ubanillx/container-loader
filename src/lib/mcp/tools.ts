@@ -152,7 +152,7 @@ const workspaceTools = [
     ...fleetSettings,
   })),
   tool("run_packing", "使用后台计算线程运行自动装柜，并写入工作台。浏览器支持实时取消及 WebGL PDF 导出。", object({ clientId, lang,
-    planIndex: describe(integer(0, 2), "单 SKU 规则网格备选方案索引 0–2，默认 0。检查 planApplied 和 selectedPlanIndex。") })),
+    planIndex: describe(integer(0, 2), "单 SKU 规则网格备选方案索引 0–2，省略时采用默认方案。检查 planApplied 和 selectedPlanIndex。") })),
   tool("select_container", "按 index 或 containerNumber 查看单柜，或用 viewScope=all 切换总览。", { ...object({ clientId, ...indexFields,
     viewScope: describe(choice("single", "all"), "single 或省略为查看单柜，须传一个柜号选择器。all 为查看总览，不传柜号。") }), oneOf: [
     { allOf: [namedChoice("viewScope", "all"), without("index", "containerNumber")] },
@@ -162,7 +162,7 @@ const workspaceTools = [
     ...object({ clientId, ...goodSelector, ...indexFields }), ...oneSelector("goodId", "name"), ...exclusive("index", "containerNumber"),
   }),
   tool("open_panel", "切换结果区或手动模式标签，展开、收起或最大化面板。至少提供一个面板设置。", { ...object({ clientId,
-    dockTab: describe(choice("summary", "detail", "unplaced", "warnings", "strategy"), "结果区标签：summary 汇总、detail 明细、unplaced 未装、warnings 警告、strategy 装柜策略。"),
+    dockTab: describe(choice("summary", "guide", "detail", "unplaced", "warnings", "strategy"), "结果区标签：summary 汇总、guide 装货说明书、detail 明细、unplaced 未装、warnings 警告、strategy 装柜策略。"),
     dockCollapsed: describe(boolean, "true 折叠结果区，false 展开。若同时设 dockMaximized: true，则展开。"),
     leftCollapsed: describe(boolean, "true 折叠左侧配置区，false 展开。"),
     dockMaximized: describe(boolean, "仅桌面有效。true 展开并最大化结果区，false 恢复常规大小。"),
@@ -268,7 +268,7 @@ const scenarioSchema = describe(object({
   fleet: describe(array(fleetOption, 1, 100), "本方案的完整可用柜源，1–100 条。省略时继承当前工作台柜源。"),
   fleetMaxTotal: describe(nullable(integer(1)), "跨柜源总开柜上限。null 表示不限。独立方案默认不限，继承工作台的方案默认沿用工作台上限。"),
   ...fleetSettings,
-  planIndex: describe(integer(0, 2), "单 SKU 规则网格备选方案索引 0–2，默认 0。"),
+  planIndex: describe(integer(0, 2), "单 SKU 规则网格备选方案索引 0–2，省略时采用默认方案。"),
 }, ["id"]), "可独立配置货物、柜源和装柜规则的一种方案。");
 const scenarioBatchFields = {
   clientId: describe(clientId, "目标工作台 ID。方案继承货物、柜源或需要应用结果时使用；可解析到活跃工作台。"),

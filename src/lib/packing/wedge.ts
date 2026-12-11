@@ -375,6 +375,70 @@ export function prismsOverlap(a: ItemGeometry & { refId?: number }, b: ItemGeome
   });
 }
 
+/** Checks whether a shaped item translated along one axis intersects another solid at any point in the sweep. */
+export function sweptPrismsOverlap(
+  moving: ItemGeometry & { refId?: number },
+  obstacle: ItemGeometry & { refId?: number },
+  axis: PackingAxis,
+  from: number,
+  to: number,
+): boolean {
+  if (from === to) return prismsOverlap({ ...moving, [axis]: moving[axis] + from }, obstacle, 0);
+  if (isLShapeItem(moving)) {
+    return itemSubBoxes(moving).some((part) => sweptPrismsOverlap(part, obstacle, axis, from, to));
+  }
+  if (isLShapeItem(obstacle)) {
+    return itemSubBoxes(obstacle).some((part) => sweptPrismsOverlap(moving, part, axis, from, to));
+  }
+
+  if (!isWedgeItem(moving) && !isWedgeItem(obstacle)) {
+    const otherAxes = AXES.filter((candidate) => candidate !== axis);
+    if (otherAxes.some((candidate) =>
+      Math.min(moving[candidate] + moving[AXIS_DIM[candidate]], obstacle[candidate] + obstacle[AXIS_DIM[candidate]]) -
+        Math.max(moving[candidate], obstacle[candidate]) <= PACKING_EPS)) return false;
+    const minOffset = Math.min(from, to);
+    const maxOffset = Math.max(from, to);
+    return Math.min(moving[axis] + moving[AXIS_DIM[axis]] + maxOffset, obstacle[axis] + obstacle[AXIS_DIM[axis]]) -
+      Math.max(moving[axis] + minOffset, obstacle[axis]) > PACKING_EPS;
+  }
+
+  const movingProfile = isWedgeItem(moving) ? prismProfile(moving) : undefined;
+  const obstacleProfile = isWedgeItem(obstacle) ? prismProfile(obstacle) : undefined;
+  const axes: Point3[] = cardinalAxes.map((cardinal) => ({ ...cardinal }));
+  const addAxis = (candidate: Point3) => {
+    const norm = Math.hypot(candidate.x, candidate.y, candidate.z);
+    if (norm < 1e-9) return;
+    const unit = { x: candidate.x / norm, y: candidate.y / norm, z: candidate.z / norm };
+    if (Math.max(Math.abs(unit.x), Math.abs(unit.y), Math.abs(unit.z)) >= 1 - 1e-14 ||
+      axes.some((existing) => Math.abs(existing.x * unit.x + existing.y * unit.y + existing.z * unit.z) >= 1 - 1e-14)) return;
+    axes.push(unit);
+  };
+  for (const profile of [movingProfile, obstacleProfile]) {
+    if (!profile) continue;
+    addAxis(profile.normal);
+    for (const cardinal of cardinalAxes) addAxis(cross(profile.edge, cardinal));
+  }
+  if (movingProfile && obstacleProfile) addAxis(cross(movingProfile.edge, obstacleProfile.edge));
+
+  let allowedFrom = Math.min(from, to);
+  let allowedTo = Math.max(from, to);
+  for (const separatingAxis of axes) {
+    const [movingMin, movingMax] = prismProjection(moving, separatingAxis, movingProfile);
+    const [obstacleMin, obstacleMax] = prismProjection(obstacle, separatingAxis, obstacleProfile);
+    const rate = separatingAxis[axis];
+    if (Math.abs(rate) < 1e-12) {
+      if (Math.min(movingMax, obstacleMax) - Math.max(movingMin, obstacleMin) <= PACKING_EPS) return false;
+      continue;
+    }
+    const first = (obstacleMin + PACKING_EPS - movingMax) / rate;
+    const second = (obstacleMax - PACKING_EPS - movingMin) / rate;
+    allowedFrom = Math.max(allowedFrom, Math.min(first, second));
+    allowedTo = Math.min(allowedTo, Math.max(first, second));
+    if (allowedTo <= allowedFrom) return false;
+  }
+  return true;
+}
+
 /** Horizontal face at the item's minimum or maximum z, in world coordinates. */
 function convexContactPolygon(item: ItemGeometry, top: boolean): Point2[] {
   if (!top && item.wedgePallet) {

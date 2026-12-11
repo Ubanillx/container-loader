@@ -16,7 +16,11 @@ export function toCount(v: unknown): number {
   return Math.max(0, Math.floor(Number(v) || 0));
 }
 
-/** kg → 克：>=0 四舍五入（旧 A / toGrams） */
+/**
+ * kg → 克：>=0 四舍五入（旧 A / toGrams）。
+ * 必须与冻结的旧 worker 逐字一致：装箱结果依赖这个取值，改用精确十进制解析会在
+ * 小数边界改变装箱数（例如 0.5005 kg）。所以转换保留旧语义，精度问题只在显示侧处理。
+ */
 export function toGrams(v: unknown): number {
   return Math.max(0, Math.round(1e3 * (Number(v) || 0)));
 }

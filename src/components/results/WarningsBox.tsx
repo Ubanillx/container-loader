@@ -2,27 +2,33 @@
 
 import { CircleCheck, CircleAlert } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import type { PackingResult } from "@/lib/packing/types";
+import type { Lang, PackingResult } from "@/lib/packing/types";
 
 import { useT } from "@/lib/i18n/useT";
+import { localizePackingWarning } from "@/lib/i18n/packingWarnings";
 
 /** 告警列表（原 Pe 中 #warnings 段，app.deobf.js:1904-1910） */
-export function collectWarnings(result: PackingResult | null, activeIndex: number, t: ReturnType<typeof useT>["t"], allContainers = false) {
+export function collectWarnings(result: PackingResult | null, activeIndex: number, t: ReturnType<typeof useT>["t"], allContainers = false, lang: Lang = "zh-CN") {
   if (!result) return [];
   const missingWeightWarning = "部分货物未填写单重，重量与累计承重校验不完整，请装柜前补齐实测重量";
+  const local = (warning: string) => localizePackingWarning(lang, warning);
   // Fleet results also copy each container's warnings to the result root.
   const containerWarnings = new Set(result.fleetPlan ? result.containers.flatMap((container) => container.warnings) : []);
   const warnings = result.warnings.filter((warning) => warning !== missingWeightWarning && !containerWarnings.has(warning));
+  // Already translated: added by the UI, not by the engine.
+  const uiWarnings = new Set<string>();
   if (result.spec?.sameSkuStackOnly) {
-    warnings.push(t("results.warnSameSku"));
+    const sameSku = t("results.warnSameSku");
+    uiWarnings.add(sameSku);
+    warnings.push(sameSku);
   }
   const scopedContainers = allContainers ? result.containers.map((container, index) => ({ container, index }))
     : result.containers[activeIndex] ? [{ container: result.containers[activeIndex], index: activeIndex }] : [];
   return [
-    ...warnings.map((warning) => t("results.warningFleetScope", { warning })),
+    ...warnings.map((warning) => uiWarnings.has(warning) ? warning : t("results.warningFleetScope", { warning: local(warning) })),
     ...scopedContainers.flatMap(({ container, index }) => (container.warnings ?? [])
       .filter((warning) => warning !== missingWeightWarning)
-      .map((warning) => t("results.warningContainerScope", { n: index + 1, warning }))),
+      .map((warning) => t("results.warningContainerScope", { n: index + 1, warning: local(warning) }))),
   ];
 }
 

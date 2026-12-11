@@ -1,34 +1,26 @@
 /**
- * 理论容量（主线程版，权威来源：app.deobf.js 的 Mt 内联副本 3441-3669）。
- * UI 显示以本函数结果为准；Worker 中的同名副本是死代码，不移植。
+ * 理论容量。基线公式来自 app.deobf.js 的 Mt，混层候选与装箱引擎共用。
  *
  * 副作用：托盘分支会像旧版一样回写传入 good 的 palletResolvedLayers / perPallet。
  * 调用方若传 store 内对象，需自行先拷贝（旧版也是直接改 d 中的对象）。
  */
-import type { Goods, TheoryCapacityPalletResult, TheoryCapacityResult } from "./types";
-import { effectiveOrientationCodes, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
+import type { ContainerSpec, Goods, PackedItem, TheoryCapacityPalletResult, TheoryCapacityResult } from "./types";
+import { applyHandlingMarks, effectiveOrientationCodes, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
 import { makeWedgePallet, palletLayoutForGood, syncPalletQuantity, wedgePalletPlan } from "./pallet";
 import { checkPackingTime, sideTopDims } from "./validate";
 import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
 import { isWedgeGood, validWedgeHeight } from "./wedge";
 import { wedgeGridCapacity } from "./wedgePacking";
+import { canLoadLayerPlan, layerCombinationPlans, unitWeightLimit } from "./layerPlans";
+import { canLoadUniformCapacity, canLoadWedgeCapacity } from "./engine";
 
-export interface TheoryContainerSpec {
-  l: number;
-  w: number;
-  h: number;
-  topGap?: number;
-  doorW: number;
-  doorH: number;
-  uniformOrientation?: boolean;
-  maxLoad?: number;
-  strictStackLayers?: boolean;
-}
+export type TheoryContainerSpec = Pick<ContainerSpec, "l" | "w" | "h" | "doorW" | "doorH"> & Partial<ContainerSpec>;
 
 export function theoryCapacity(
   container: TheoryContainerSpec,
   gap: number,
-  good: Goods
+  good: Goods,
+  hasZones = false,
 ): TheoryCapacityResult | null {
   const contL = +container.l;
   const contW = +container.w;
@@ -39,6 +31,8 @@ export function theoryCapacity(
   const gapW = +gap || 0;
   if (!(contL > 0) || !(contW > 0) || !(contH > 0)) return null;
   if (!validWedgeHeight(good)) return null;
+  const maxLoad = container.maxLoad ?? Number.MAX_VALUE;
+  const spec = { ...container, name: container.name ?? "theory", doorW, doorH, maxLoad };
 
   if (good.isPallet) {
     const boxL = +good.l;
@@ -153,12 +147,15 @@ export function theoryCapacity(
 
   if (isWedgeGood(good)) {
     const choice = wedgeGridCapacity(good, container, gap);
-    return choice ? { unit: "箱", total: choice.total, perLayer: choice.perLayer, layers: choice.layers } : null;
+    if (!choice) return null;
+    const loadable = canLoadWedgeCapacity(spec, gapL, good, choice.total);
+    return { unit: "箱", total: choice.total, perLayer: choice.perLayer, layers: choice.layers, ...(!loadable && { loadable: false }) };
   }
 
   const boxL = toMm(good.l);
   const boxW = toMm(good.w);
   const boxH = toMm(good.h);
+  good = applyHandlingMarks({ ...good });
   const codes = good.allowedOrientations?.length ? effectiveOrientationCodes(good) : undefined;
   const locked = resolveOrientationLock(good, container, gap);
   const candidates = orientations({
@@ -280,12 +277,35 @@ export function theoryCapacity(
       best = { per: perLayerBase + restL.per + restW.per, uH: oH, layers, total };
     }
   }
+  const weight = toGrams(good.weight);
+  const loadLimit = unitWeightLimit(weight, maxLoad);
+  if (loadLimit === 0) return null;
+  const sample: PackedItem = {
+    refId: good.id, name: good.name, L: boxL, W: boxW, H: boxH,
+    x: 0, y: 0, z: 0, count: 1, weight,
+    priority: good.priority, group: good.group, isPallet: false,
+    allowedOrientations: candidates,
+    stackable: !good.doNotStack && good.stackable !== false,
+    baseStackable: !good.doNotStack && good.stackable !== false,
+    maxLayers: good.maxLayers, maxTopWeight: toGrams(good.maxTopWeight), sideTopDims: sideTopOptions,
+  };
+  const plans = hasZones || (best?.total ?? 0) >= loadLimit ? [] : layerCombinationPlans(sample, spec, gapL, candidates);
+  const largest = plans[0];
+  if (largest && largest.total > (best?.total ?? 0)) {
+    const recommended = plans.find((plan) => canLoadLayerPlan(plan, spec, gapL, sample, candidates));
+    const mixed = recommended ?? largest;
+    return { unit: "箱", total: mixed.total, perLayer: mixed.perLayer, layers: mixed.layers,
+      layerCounts: mixed.layerCounts, loadable: Boolean(recommended) };
+  }
   if (!best) return null;
   const boxBest = best as BoxChoice;
+  const total = Math.min(boxBest.total, loadLimit);
+  const loadable = canLoadUniformCapacity(spec, gapL, sample, total);
   return {
     unit: "箱",
-    total: boxBest.total,
+    total,
     perLayer: boxBest.per,
     layers: boxBest.layers,
+    ...(!loadable && { loadable: false }),
   };
 }

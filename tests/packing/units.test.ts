@@ -29,6 +29,17 @@ describe("单位换算", () => {
     expect(kgToGrams(12.345)).toBe(12345);
   });
 
+  it("kg→克保持旧引擎的浮点语义，不从十进制原文重算", () => {
+    // Packing results depend on this value, so it must stay byte-identical to the
+    // frozen legacy worker. Parsing the decimal text instead changed the rounding
+    // at decimal boundaries (0.5005 kg became 501 g instead of 500 g) and shifted
+    // the box count on tight limits.
+    expect(toGrams(0.5005)).toBe(500);
+    expect(kgToGrams(0.5005)).toBe(500);
+    expect(toGrams(0.0005)).toBe(1);
+    expect(toGrams(12.345)).toBe(12345);
+  });
+
   it("柜型 maxLoad：kg 预设 → 克", () => {
     expect(CONTAINER_TYPES["40HQ"].maxLoad).toBe(28690);
     expect(containerSpec("40HQ").maxLoad).toBe(28690000);

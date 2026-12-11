@@ -4,7 +4,7 @@ import { validateGoodsListForCompute } from "./goods";
 import { flushContainerSetupSync } from "./goodsReducer";
 import { useAppStore } from "./store";
 import { translate } from "./i18n/useT";
-import { buildPackingJob } from "./packing/job";
+import { buildPackingJob, recomputePlanIndex } from "./packing/job";
 import { runPackingJob, type PackingHandle } from "./packing/client";
 import { packingStepKey } from "./packing/progress";
 import type { PackingResult } from "./packing/types";
@@ -32,10 +32,11 @@ export function cancelAutoCompute(): void {
 }
 
 /** 自动装载计算（对应原版 ye()） */
-export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: {
+export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false, selectedPlanIndex }: {
   onSuccess?: () => void;
   onStart?: () => void;
   keepMobilePanel?: boolean;
+  selectedPlanIndex?: number;
 } = {}): void {
   const store = useAppStore.getState();
   const { lang } = store;
@@ -48,7 +49,10 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
 
   flushContainerSetupSync();
   const packingInputs = useAppStore.getState();
-  const job = buildPackingJob(packingInputs, lang);
+  // A plain recompute carries no card choice: it must resolve the default
+  // recommendation like the MCP entry does. Only an explicit card click passes
+  // selectedPlanIndex, and that still wins inside the engine.
+  const job = buildPackingJob({ ...packingInputs, planIdx: recomputePlanIndex(packingInputs.planIdx, selectedPlanIndex) }, lang, selectedPlanIndex);
   if (!job) {
     alert(t(store.fleet.length ? "setup.fleetInvalid" : "setup.fleetEmpty"));
     return;
@@ -103,6 +107,7 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false }: 
         return;
       }
       cur.replaceGoodsList(resultGoods);
+      cur.setPlanIdx(result._planSel ?? 0);
       applyResult(cur, result, t);
       onSuccess?.();
     },

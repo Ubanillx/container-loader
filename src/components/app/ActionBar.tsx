@@ -81,7 +81,7 @@ export function ActionBar() {
     if (kind === "pdf") useAppStore.setState({ exportingPdf: true });
     try {
       if (kind === "xls") exportExcel(lang, result, goods);
-      else await exportPdf(lang, result, goods);
+      else await exportPdf(lang, result, goods, current.container.packOrder);
     } catch {
       setCalcState(t("results.exportFailed", { format: kind === "xls" ? "Excel" : "PDF" }));
     } finally {

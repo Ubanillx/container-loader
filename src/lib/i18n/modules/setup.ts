@@ -263,6 +263,12 @@ export const dict: Record<string, DictEntry> = {
     en: "Enter carton dimensions in Cargo Entry first",
     ja: "「2.貨物登録」で荷物の寸法を入力してください",
   },
+  "setup.theoryApproxTotal": { "zh-CN": "≈{total} 箱", en: "≈{total} cartons", ja: "約 {total} 箱" },
+  "setup.theoryApproxMixed": { "zh-CN": "≈{total} 箱（逐层 {counts}）", en: "≈{total} cartons ({counts} by layer)", ja: "約 {total} 箱（段ごとに {counts}）" },
+  "setup.theoryLoadableMixed": { "zh-CN": "可装 {total} 箱（逐层 {counts}）", en: "{total} cartons with a verified loading sequence ({counts} by layer)", ja: "搬入順確認済み：{total} 箱（段ごとに {counts}）" },
+  "setup.theoryError": { "zh-CN": "暂时无法计算理论容量，请调整参数后重试。", en: "Capacity calculation is unavailable. Adjust the inputs and try again.", ja: "理論容量を計算できません。条件を調整して再試行してください。" },
+  "setup.theoryCalculating": { "zh-CN": "计算中…", en: "Calculating…", ja: "計算中…" },
+  "setup.theoryRecalculating": { "zh-CN": "（重新计算中…）", en: " (recalculating…)", ja: "（再計算中…）" },
   "setup.theoryApproxBoxes": {
     "zh-CN": "≈ {total} 箱（{perLayer}箱/层 × {layers}层）",
     en: "≈ {total} Boxes ({perLayer} boxes/layer × {layers} layers)",

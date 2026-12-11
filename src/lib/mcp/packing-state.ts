@@ -82,11 +82,11 @@ export function configureFleetState(snapshot: NormalizedWorkspace, args: FleetCo
   return updated;
 }
 
-export function prepareAutoPacking(snapshot: NormalizedWorkspace, lang: Lang, planIndex = 0) {
+export function prepareAutoPacking(snapshot: NormalizedWorkspace, lang: Lang, planIndex?: number) {
   if (!snapshot.goods.length) throw new Error("请先录入货物");
   validateGoodsListForCompute(snapshot.goods);
-  const state = { ...snapshot, ...switchPackingMode(snapshot, "auto"), planIdx: planIndex };
-  const job = buildPackingJob(state, lang);
+  const state = { ...snapshot, ...switchPackingMode(snapshot, "auto"), planIdx: 0 };
+  const job = buildPackingJob(state, lang, planIndex);
   if (!job) throw new Error("请先配置有效柜源");
   return { state, job };
 }

@@ -1,6 +1,9 @@
 import { jsPDF } from "jspdf";
+import { loadingGuideDiagramLabels, loadingGuideStepText, loadingGuideSummary } from "@/lib/i18n/loadingGuideText";
 import { translate } from "@/lib/i18n/translate";
-import type { Goods, Lang, PackingResult } from "@/lib/packing/types";
+import { buildLoadingGuide, groupGuideLayers } from "@/lib/packing/loadingGuide";
+import { buildGuideDiagram, GUIDE_DIAGRAM_HEIGHT, GUIDE_DIAGRAM_WIDTH, type GuideDiagram } from "@/lib/packing/loadingGuideDiagram";
+import type { Goods, Lang, PackingResult, PackOrder } from "@/lib/packing/types";
 import { getViewerCapture } from "@/lib/viewerCapture";
 import { buildExportModel, formatKgPrecise } from "./exportData";
 import {
@@ -16,6 +19,12 @@ const ROW_LINE = 34;
 const CELL_PADDING = 10;
 const PARAGRAPH_LINE = 34;
 const MISSING = "-";
+const GUIDE_FIGURE_SCALE = 1.5;
+const GUIDE_FIGURE_HEIGHT = GUIDE_DIAGRAM_HEIGHT * GUIDE_FIGURE_SCALE;
+const GUIDE_FIGURE_LEFT = PAGE_W - MARGIN - GUIDE_DIAGRAM_WIDTH * GUIDE_FIGURE_SCALE;
+const GUIDE_COPY_WIDTH = GUIDE_FIGURE_LEFT - MARGIN - 24;
+const GUIDE_STROKES = { frame: MUTED, door: MUTED, done: "#cbd5e1", active: ACCENT };
+const GUIDE_FILLS = { done: "#f1f5f9", light: "#e6f4ff", medium: "#91caff", strong: ACCENT };
 
 type Cell = string | number;
 type Column = readonly [label: string, weight: number, numeric?: boolean];
@@ -38,7 +47,7 @@ function createCanvas(width: number, height: number) {
   return { canvas, context };
 }
 
-export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods[]): Promise<void> {
+export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods[], order: PackOrder = "inside"): Promise<void> {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
   const { containers, details, totals, unplaced, warnings, weightNotice } = buildExportModel(lang, result, goods);
   const capture = getViewerCapture();
@@ -156,6 +165,80 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     y += 28;
   }
 
+  function drawGuideDiagram(diagram: GuideDiagram) {
+    const x = (value: number) => GUIDE_FIGURE_LEFT + value * GUIDE_FIGURE_SCALE;
+    const top = (value: number) => y + value * GUIDE_FIGURE_SCALE;
+    for (const { points, stroke, fill, open } of diagram.shapes) {
+      const [[firstX, firstY], ...rest] = points;
+      ctx.beginPath();
+      ctx.moveTo(x(firstX), top(firstY));
+      for (const [px, py] of rest) ctx.lineTo(x(px), top(py));
+      if (!open) ctx.lineTo(x(firstX), top(firstY));
+      if (fill) {
+        ctx.fillStyle = GUIDE_FILLS[fill];
+        ctx.fill();
+      }
+      ctx.strokeStyle = GUIDE_STROKES[stroke];
+      ctx.lineWidth = stroke === "active" ? 0.8 : 1.25;
+      ctx.stroke();
+    }
+    ctx.lineWidth = 1;
+    ctx.font = font(15);
+    ctx.fillStyle = MUTED;
+    ctx.textAlign = "center";
+    for (const { at: [px, py], text: label } of [
+      { at: diagram.door, text: t("guide.doorLabel") }, ...loadingGuideDiagramLabels(lang, diagram),
+    ]) ctx.fillText(label, x(px), top(py - 9));
+    ctx.textAlign = "left";
+  }
+
+  function drawLoadingGuide() {
+    if (!result.containers.length) return;
+    for (const [index, container] of result.containers.entries()) {
+      const steps = buildLoadingGuide(container, result.wonOrder ?? order, goods);
+      const layers = groupGuideLayers(steps);
+      const warning = steps[0]?.accessWarning;
+      ctx.font = font(27, true);
+      const caption = wrap(`${t("containerNumber", { n: index + 1 })} · ${containers[index].type}`, GUIDE_COPY_WIDTH);
+      ctx.font = font(23);
+      const notice = warning ? wrap(t("guide.accessWarning"), GUIDE_COPY_WIDTH) : [];
+      const summary = wrap(steps.length ? loadingGuideSummary(lang, layers) : translate(lang, "empty.noPlacement"), GUIDE_COPY_WIDTH);
+      const overviewHeight = Math.max(steps.length ? GUIDE_FIGURE_HEIGHT : 0, caption.length * 38 + (summary.length + notice.length) * PARAGRAPH_LINE);
+      ensure(overviewHeight + (index === 0 ? 44 : 0));
+      if (index === 0) text(t("guide.title"), 31, 44, INK, true);
+      const overviewTop = y;
+      if (steps.length) drawGuideDiagram(buildGuideDiagram(container.spec, layers));
+      writeLines(caption, 27, 38, INK, true);
+      writeLines(notice, 23, PARAGRAPH_LINE, INK, true);
+      writeLines(summary, 23, PARAGRAPH_LINE, MUTED);
+      y = overviewTop + overviewHeight + 12;
+
+      for (const step of warning ? [] : steps) {
+        const copy = loadingGuideStepText(lang, step);
+        ctx.font = font(23);
+        const lines = [copy.layer, ...copy.instructions, ...copy.notes].flatMap((line) => wrap(line, GUIDE_COPY_WIDTH));
+        ctx.font = font(25, true);
+        const heading = wrap(`${t("containerNumber", { n: index + 1 })} · ${copy.index} · ${copy.heading}`, GUIDE_COPY_WIDTH);
+        const maxHeadingLines = Math.floor((CONTENT_BOTTOM - MARGIN - 22 - lines.length * PARAGRAPH_LINE) / 38);
+        // Preserve the complete name in the details when it cannot fit on one step page.
+        if (heading.length > maxHeadingLines) heading.splice(maxHeadingLines - 1, heading.length, "…");
+        const blockHeight = Math.max(GUIDE_FIGURE_HEIGHT, heading.length * 38 + lines.length * PARAGRAPH_LINE) + 22;
+        ensure(blockHeight);
+        const stepTop = y;
+        drawGuideDiagram(buildGuideDiagram(container.spec, layers, step));
+        writeLines(heading, 25, 38, INK, true);
+        writeLines(lines, 23, PARAGRAPH_LINE, MUTED);
+        y = stepTop + blockHeight;
+        ctx.strokeStyle = BORDER;
+        ctx.beginPath();
+        ctx.moveTo(MARGIN, y - 10);
+        ctx.lineTo(PAGE_W - MARGIN, y - 10);
+        ctx.stroke();
+      }
+      y += 16;
+    }
+  }
+
   startPage();
   text(t("pdfTitle"), 50, 68, INK, true);
   text(t("pdfExportedAt", { date: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date()) }), 24, 38, MUTED);
@@ -242,6 +325,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
       `${row.x}, ${row.y}, ${row.z}`, row.loadForm, row.group || MISSING,
     ]), { title: "detailTitle", legend: "pdfCoordinatesLegend" });
   }
+  drawLoadingGuide();
   if (unplaced.length) {
     drawTable([
       ["colName", 185], ["exportReasonCategory", 160], ["exportPieceQuantity", 120, true],

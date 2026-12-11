@@ -3,6 +3,8 @@ import { countDetailRows } from "@/components/results/DetailTable";
 import { collectWarnings } from "@/components/results/WarningsBox";
 import { deriveResultMetrics } from "@/components/results/resultMetrics";
 import { useAppStore } from "@/lib/store";
+import { translate } from "@/lib/i18n/translate";
+import { slopePairWarning } from "@/lib/packing/validate";
 import type { ContainerResult, PackingResult } from "@/lib/packing/types";
 import { containerSpec } from "../packing/fixtures";
 
@@ -77,5 +79,26 @@ describe("overview scope", () => {
       "results.warningContainerScope:{\"n\":1,\"warning\":\"A警告\"}",
       "results.warningContainerScope:{\"n\":2,\"warning\":\"B警告\"}",
     ]);
+  });
+
+  it("translates the engine's strap warning in the web warnings tab for every language", () => {
+    // The PDF export already localised this warning; the web tab used to show
+    // the Chinese source text in English and Japanese sessions.
+    const real = (lang: "zh-CN" | "en" | "ja") => (key: string, params?: Record<string, string | number>) =>
+      translate(lang, key, params);
+    const fleet = result([container(0, [slopePairWarning])]);
+    for (const [lang, expected] of [
+      ["zh-CN", "绑带或缠绕膜"],
+      ["en", "straps or stretch wrap"],
+      ["ja", "ベルトまたはストレッチフィルム"],
+    ] as const) {
+      const [warning] = collectWarnings(fleet, 0, real(lang), true, lang);
+      expect(warning).toContain(expected);
+      // Japanese also uses CJK, so check the Chinese source text itself is gone.
+      if (lang !== "zh-CN") expect(warning).not.toContain(slopePairWarning);
+    }
+    // Warnings without a dictionary entry pass through untouched.
+    expect(collectWarnings(result([container(0, ["超重: 本柜 1kg / 限重 1kg"])]), 0, real("en"), true, "en")[0])
+      .toContain("超重: 本柜 1kg / 限重 1kg");
   });
 });

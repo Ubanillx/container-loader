@@ -151,11 +151,11 @@ MCP 和浏览器遵守 \`allowRotate: false\` 的箱底朝向限制。\`doNotSta
 - 附件首次调用可用 \`{"fileId":"…","dryRun":true}\`。预览和写入按同一规则跳过无效行。JSON 行的 \`weightUnit\`（\`kg\` / \`g\`）适用于单重、托盘自重、托盘最大承重及最大上层承重。二进制 Excel 读取全部工作表并返回 \`sheetCount\`。附件导入还返回 \`truncated\` 和 \`scannedPdf\`。
 - \`set_workspace_settings\` 至少提交一项。\`unit\`（\`mm\` / \`cm\`）只改显示单位，\`mode\`（\`auto\` / \`manual\`）切换模式。\`shade\` 控制箱体交替明暗配色（按层/行区分相邻箱体），\`hudCollapsed\` 和 \`detailCollapsed\` 控制折叠，\`selectedGoodId\` 用现有 SKU ID 选中货物或用 \`null\` 取消选中。
 - \`select_container\` 用从 0 开始的 \`index\` 或从 1 开始的 \`containerNumber\` 选择单柜。\`viewScope: "all"\` 查看总览且不能传柜号。只有一柜时实际视图为 \`single\`。\`focus_sku\` 用 \`goodId\` 或唯一 \`name\` 高亮货物，未指定柜号时使用第一只含该 SKU 的柜。
-- \`open_panel\` 至少提交一项。\`dockTab\` 支持 \`summary\`、\`detail\`、\`unplaced\`、\`warnings\`、\`strategy\`。\`manualTab\` 只在手动模式生效，支持 \`goods\`、\`manual\`。\`dockCollapsed\`、\`leftCollapsed\` 控制折叠。桌面端可用 \`dockMaximized: true\` 展开并最大化结果区。
+- \`open_panel\` 至少提交一项。\`dockTab\` 支持 \`summary\`、\`detail\`、\`unplaced\`、\`warnings\`、\`strategy\`、\`guide\`。\`manualTab\` 只在手动模式生效，支持 \`goods\`、\`manual\`。\`dockCollapsed\`、\`leftCollapsed\` 控制折叠。桌面端可用 \`dockMaximized: true\` 展开并最大化结果区。
 
 ## 自动结果检查和单件微调
 
-\`run_packing\` 切换到自动模式，由服务端计算线程在引擎时间预算内计算，完成后写入 3D 结果。实时取消和 WebGL PDF 导出属于浏览器功能。\`planIndex\` 为单 SKU 规则网格方案的备选索引（0–2，默认 0）。检查 \`planApplied\` 和结果中的 \`selectedPlanIndex\` 确认应用情况。每次至多一个 SKU 可填写 \`qty: 0\` 或空字符串自动装满。单柜源算法每次最多展开 12,000 个装载单元。\`lang\` 支持 \`zh-CN\`（默认）、\`en\`、\`ja\`。
+\`run_packing\` 切换到自动模式，由服务端计算线程在引擎时间预算内计算，完成后写入 3D 结果。实时取消和 WebGL PDF 导出属于浏览器功能。\`planIndex\` 为单 SKU 规则网格方案的备选索引（0–2）。省略时采用默认推荐方案：单柜自动装满会选已确认能排出入柜顺序、箱数合适的方案；固定数量超过推荐方案容量时，若某张更大方案能装下全部需求则改选它（此时可能是索引 0，即使它不是推荐卡）。当没有任何方案能装下全部需求时，不同计算分支的取舍可能不同，以结果中的 \`selectedPlanIndex\` 和未装清单为准。缺省结果的 \`selectedPlanIndex\` 可能是 0、1 或 2。想强制指定某一张卡时才传索引。检查 \`planApplied\` 和结果中的 \`selectedPlanIndex\` 确认应用情况。每次至多一个 SKU 可填写 \`qty: 0\` 或空字符串自动装满。单柜源算法每次最多展开 12,000 个装载单元。\`lang\` 支持 \`zh-CN\`（默认）、\`en\`、\`ja\`。
 
 \`get_container_items\` 默认读活动柜，\`index\` / \`containerNumber\` 只能选一个。可用 \`goodId\` 或唯一 \`name\` 过滤，返回的 \`refId\` 即 SKU 的 \`goodId\`。\`offset\` 按筛选后的列表从 0 开始，\`limit\` 为 1–500，默认 100。按 \`nextOffset\` 分页。\`itemIndex\` 是在柜内全部装载单元中的索引，托盘的 \`count\` 可大于 1。用 \`includeCartons: true\` 查看异形托盘内的 \`wedgePallet.cartons\`。
 

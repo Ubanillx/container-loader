@@ -715,6 +715,22 @@ function boxLoadDeltas(state: SupportState, box: PackedItem, support: SupportRes
 function supportedBoxLoadDeltas(state: SupportState, box: PackedItem, support: SupportResult, strictStackLayers = false) {
   const deltas = new Map<PackedItem, number>();
   if (!support.supporters.length || (!strictStackLayers && !(box.weight > 0))) return deltas;
+  // Most uniform-grid cartons bear on a single column. The branch-aware
+  // traversal is only needed once a load actually splits across supporters.
+  let links = support.supporters;
+  let depth = 2;
+  let load = box.weight;
+  while (links.length === 1) {
+    const { box: below, area } = links[0];
+    load = (load * area) / area;
+    if ((strictStackLayers && Number(below.maxLayers) > 0 && depth > Number(below.maxLayers)) || below.stackable === false ||
+      (Number(below.maxTopWeight) > 0 && (Number(below.loadAbove) || 0) + load > Number(below.maxTopWeight) + 1e-6)) return null;
+    deltas.set(below, load);
+    links = state.supportLinks.get(below) ?? [];
+    depth++;
+  }
+  if (!links.length) return deltas;
+  deltas.clear();
   const supportingArea = support.supporters.reduce((sum, s) => sum + s.area, 0);
   const layers = strictStackLayers ? new Map<PackedItem, number>() : undefined;
   for (const s of support.supporters) {
@@ -1198,12 +1214,13 @@ export function recomputeContainer(
   gap: number,
   interiorVol: number,
   maxLoad: number,
-  balance = false
+  balance = false,
+  allowBalanceWithoutZones = false,
 ): void {
   if (
     balance &&
     spec.balanceLength &&
-    !spec.zonePacking &&
+    (!spec.zonePacking || allowBalanceWithoutZones) &&
     container.items.length &&
     container.items.every((item) => item.weight > 0)
   ) {

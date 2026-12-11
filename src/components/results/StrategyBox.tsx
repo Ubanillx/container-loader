@@ -27,7 +27,6 @@ export function StrategyBox({ orderTieSummary }: {
   const result = useAppStore((s) => s.result);
   const computing = useAppStore((s) => s.computing);
   const mode = useAppStore((s) => s.mode);
-  const setPlanIdx = useAppStore((s) => s.setPlanIdx);
   const plans = Array.isArray(result?._plans) && result._plans.every(isPlanOption) ? result._plans : [];
   const orders = Array.isArray(result?.orderComparison) ? result.orderComparison.filter(isOrderComparisonRow) : [];
   const baseline = plans[0];
@@ -38,16 +37,17 @@ export function StrategyBox({ orderTieSummary }: {
 
   return (
     <div id="strategyBox">
-      {hasPlans ? (
+      {hasPlans || baseline?.loadable !== undefined ? (
         <div className="strategy-grid">
           {plans.map((plan, idx) => {
             const active = idx === (result?._planSel ?? 0);
             const change = plan.total - baseline.total;
+            const recommended = plan.recommended ?? idx === 0;
             return (
               <button key={idx} type="button" className="plan-card" aria-pressed={active} disabled={mode !== "auto" || computing}
-                title={plan.desc} onClick={() => { setPlanIdx(idx); runAutoCompute(); }}>
+                title={plan.desc} onClick={() => runAutoCompute({ selectedPlanIndex: idx })}>
                 <span className="plan-card-line">
-                  <strong>{t("results.planName", { index: (idx + 1).toLocaleString() })}{idx === 0 ? ` · ${t("results.planRecommended")}` : ""}</strong>
+                  <strong>{t("results.planName", { index: (idx + 1).toLocaleString() })}{recommended ? ` · ${t("results.planRecommended")}` : ""}</strong>
                   <strong>{percent(plan.loadRate)}</strong>
                 </span>
                 <span className="plan-card-meta">
@@ -57,6 +57,7 @@ export function StrategyBox({ orderTieSummary }: {
                   })}</span>
                 </span>
                 <span className="plan-description">{plan.desc}</span>
+                {plan.loadable === false && <span className="plan-access-warning">{t("results.planAccessWarning")}</span>}
               </button>
             );
           })}

@@ -19,6 +19,7 @@ export const dict: Record<string, DictEntry> = {
   "layout.dockRestore": { "zh-CN": "还原结果面板", en: "Restore results panel", ja: "結果パネルを元に戻す" },
   "layout.splitterHint": { "zh-CN": "拖动调整 · 双击还原", en: "Drag to resize · Double-click to reset", ja: "ドラッグで調整・ダブルクリックで戻す" },
   "layout.railSkuCount": { "zh-CN": "{n} 个 SKU", en: "{n} SKUs", ja: "{n} SKU" },
+  "results.tabGuide": { "zh-CN": "装货说明书 {n}", en: "Loading guide {n}", ja: "積み付け手順 {n}" },
   "results.tabDetail": { "zh-CN": "装箱明细 {n}", en: "Load details {n}", ja: "積載明細 {n}" },
   "results.tabWarnings": { "zh-CN": "告警 {n}", en: "Warnings {n}", ja: "警告 {n}" },
   "results.tabStrategy": { "zh-CN": "方案与顺序 {n}", en: "Plans & order {n}", ja: "プランと順序 {n}" },

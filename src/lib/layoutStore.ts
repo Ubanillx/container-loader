@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-export type DockTab = "summary" | "detail" | "unplaced" | "warnings" | "strategy";
+export type DockTab = "summary" | "guide" | "detail" | "unplaced" | "warnings" | "strategy";
 
 type LayoutState = {
   v: 1;

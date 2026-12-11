@@ -8,6 +8,7 @@ import {
   containImage, linesThatFit, normalizeColumnWidths, wrapText,
 } from "@/lib/exporters/pdfLayout";
 import { runPackingJob } from "@/lib/packing/engine";
+import { slopePairWarning } from "@/lib/packing/validate";
 import type { Lang } from "@/lib/packing/types";
 import { registerViewerCapture } from "@/lib/viewerCapture";
 import { containerSpec, makeGood, makeJob } from "../packing/fixtures";
@@ -41,6 +42,17 @@ function mixedFleet(lang: Lang = "zh-CN") {
 }
 
 describe("shared export model", () => {
+  it.each([["en", "Secure them on site with straps"], ["ja", "ベルトまたはストレッチフィルムで固定"]] as const)(
+    "localizes the actual steep paired wedge warning in %s exports", (lang, phrase) => {
+      const good = makeGood({ l: 600, w: 400, h: 400, shape: "triangle", h2: 0, qty: 2 });
+      const spec = containerSpec("40HQ", { l: 600, w: 400, h: 400, doorW: 400, doorH: 400 });
+      const { result, goods } = runPackingJob({ ...makeJob([good], spec), palletCartonRules: true });
+      expect(result.containers[0].warnings).toContain(slopePairWarning);
+      const model = buildExportModel(lang, result, goods);
+      expect(model.warnings.map(({ message }) => message)).toContainEqual(expect.stringContaining(phrase));
+      expect(model.warnings.map(({ message }) => message)).not.toContain(slopePairWarning);
+    });
+
   it("reports box counts, placement units, and tare-inclusive weight at gram precision", () => {
     const { result, goods } = mixedFleet();
     const model = buildExportModel("zh-CN", result, goods);
@@ -223,13 +235,14 @@ describe("PDF drawing", () => {
                   footers.push(text);
                 } else {
                   const width = measure(text);
-                  expect(this.textAlign === "right" ? x - width : x).toBeGreaterThanOrEqual(MARGIN);
-                  expect(this.textAlign === "right" ? x : x + width).toBeLessThanOrEqual(PAGE_W - MARGIN);
-                  expect(y + 23).toBeLessThanOrEqual(CONTENT_BOTTOM);
+                  const left = x - (this.textAlign === "right" ? width : this.textAlign === "center" ? width / 2 : 0);
+                  expect(left).toBeGreaterThanOrEqual(MARGIN);
+                  expect(left + width).toBeLessThanOrEqual(PAGE_W - MARGIN);
+                  expect(y + (this.textAlign === "center" ? 15 : 23)).toBeLessThanOrEqual(CONTENT_BOTTOM);
                   bodyPages.at(-1)!.push(text);
                 }
               },
-              drawImage, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+              drawImage, strokeRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
             };
           },
         });
@@ -255,11 +268,33 @@ describe("PDF drawing", () => {
       expect(reasonPages.length).toBeGreaterThan(1);
       expect(reasonPages.every((lines) => lines.includes("Reason Details"))).toBe(true);
       expect(reasonPages.flat().filter((line) => /^[超长件过柜体尺寸]+$/.test(line) && line !== "超长件").join("")).toBe(reason);
+      const report = bodyPages.flat();
+      const guide = report.indexOf("Loading guide");
+      expect(report).toContain("Cargo Breakdown");
+      expect(report.indexOf("Cargo Breakdown")).toBeLessThan(guide);
+      expect(guide).toBeLessThan(report.indexOf("Unplaced Cargo List"));
+      expect(report.filter((line) => line === "Door")).toHaveLength(4);
+      const stepPages = bodyPages.filter((lines) => lines.some((line) => line.includes("Step 1")));
+      expect(stepPages.flat().filter((line) => line.includes("Step 1"))).toHaveLength(2);
+      expect(stepPages.flat().join(" ")).toContain("Load each pallet as a unit as shown.");
+      for (const lines of stepPages) {
+        expect(lines).toContain("Door");
+        expect(lines.join(" ")).toContain("across the width.");
+      }
       expect(pdf.addPage).toHaveBeenCalledTimes(bodyPages.length - 1);
       expect(footers.filter((text) => text.startsWith("Page "))).toEqual(
         bodyPages.map((_, index) => `Page ${index + 1} / ${bodyPages.length}`)
       );
       expect(pdf.save).toHaveBeenCalledWith("container_loading_guide.pdf");
+
+      bodyPages.length = 0;
+      const lowDoor = containerSpec("40HQ", { l: 1200, w: 400, h: 800, doorW: 400, doorH: 400 });
+      const fourBoxes = makeGood({ l: 600, w: 400, h: 400, qty: 4 });
+      const blocked = runPackingJob(makeJob([fourBoxes], lowDoor, { order: "inside", lang: "en" }));
+      await exportPdf("en", blocked.result, blocked.goods);
+      const blockedReport = bodyPages.flat();
+      expect(blockedReport.join(" ")).toContain("Loading access warning: No clear loading sequence could be verified");
+      expect(blockedReport.some((line) => line.includes("Step 1"))).toBe(false);
     } finally {
       registerViewerCapture(null);
       vi.unstubAllGlobals();

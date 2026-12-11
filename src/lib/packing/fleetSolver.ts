@@ -6,6 +6,7 @@ import { diagnoseFleetUnplaced } from "./unplacedReason";
 import { toCount, toGrams, usableHeight } from "./units";
 import { getPackingDeadline, setPackingDeadline } from "./validate";
 import type { buildItems, calculateAutoQuantity, pack } from "./engine";
+import { loaderSequence } from "./loadingGuideRoute";
 import type { ContainerResult, FleetOption, Goods, PackedItem, PackOrder, PackingJob, PackingProgress, PackingResult, UnplacedItem } from "./types";
 import { goodVolume, isWedgeGood, itemVolume } from "./wedge";
 import { unpackUnplacedWedge, wedgeUnit } from "./wedgePacking";
@@ -442,16 +443,20 @@ export function solveFleet(
         return undefined;
       }
     };
-    const packBest = (selected: Goods[]) => {
+    const selection = job.explicitPlanSelection ? "explicit" : job.palletCartonRules ? "default" : undefined;
+    const packBest = (selected: Goods[], autoQuantity = false) => {
       const units = attempt(() => engine.buildItems(selected, { ...option.spec, gap: job.gap }));
       if (!units?.length) return undefined;
       let best: ContainerResult | undefined;
       for (const [i, order] of orders.entries()) {
         if (i > 0 && (recovery || timedOut || units.length > 400 || Date.now() >= trialDeadline)) break;
         // pack finalizes every nonempty container through the independent physical validator.
-        const result = attempt(() => engine.pack(units, option.spec, job.gap, order, true));
+        const trialSelection = autoQuantity && selection === "default" ? "autoQuantity" : selection;
+        const result = attempt(() => engine.pack(units, option.spec, job.gap, order, true, trialSelection));
         if (result?.budgetExhausted) timedOut = exhausted = true;
         const candidate = result?.containers[0];
+        if (candidate && trialSelection === "autoQuantity" && (result.unplaced.length ||
+          !(result._plans?.[result._planSel ?? 0]?.loadable ?? attempt(() => loaderSequence(candidate.items, candidate.spec))))) continue;
         if (candidate?.items.length && (placedCount(candidate) > placedCount(best) ||
           (placedCount(candidate) === placedCount(best) && candidate.loadRate > (best?.loadRate ?? 0)))) {
           best = candidate;
@@ -469,10 +474,10 @@ export function solveFleet(
       const autoGood = compatible([auto], option)[0];
       if (autoGood) {
         const withAuto = [...(best ? selected : []), autoGood];
-        const estimate = attempt(() => engine.calculateAutoQuantity(autoGood, option.spec, job.gap, job.order, withAuto));
+        const estimate = attempt(() => engine.calculateAutoQuantity(autoGood, option.spec, job.gap, job.order, withAuto, false, selection));
         if (estimate && estimate.qty > 0) {
           autoGood.qty = estimate.qty;
-          const loaded = packBest(withAuto);
+          const loaded = packBest(withAuto, true);
           if (loaded && placedCount(loaded) === cargoCount(withAuto)) best = loaded;
         }
       }

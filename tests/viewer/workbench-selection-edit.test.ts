@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { ActionBar } from "@/components/app/ActionBar";
 import { GoodsPanel } from "@/components/goods/GoodsPanel";
-import { useTheoryCapacityState } from "@/components/setup/TheoryCapacityBox";
+import { TheoryCapacityBox, useTheoryCapacityState } from "@/components/setup/TheoryCapacityBox";
 import { PickInfo } from "@/components/viewer/PickInfo";
 import { runAutoCompute } from "@/lib/compute";
 import { exportExcel } from "@/lib/exporters/excel";
@@ -11,6 +11,9 @@ import { exportPdf } from "@/lib/exporters/pdf";
 import { runManualCompute } from "@/lib/manual";
 import { runPackingJob } from "@/lib/packing/engine";
 import { buildManualContainerSpec, buildManualResult, manualValidationFor } from "@/lib/packing/manual";
+import { theoryCapacity } from "@/lib/packing/theory";
+import type { TheoryRequest, TheoryResponse } from "@/lib/packing/theoryClient";
+import { fleetOptionFromContainer } from "@/lib/fleetConfig";
 import { applyRemoteWorkspaceSync, buildWorkspaceSnapshot } from "@/lib/persistence";
 import { selectExportEnabled, useAppStore } from "@/lib/store";
 import { makeGood } from "../packing/fixtures";
@@ -21,6 +24,7 @@ vi.mock("react", async (importOriginal) => {
   return { ...react,
     useEffect: ((effect, deps) => { if (hooks.effects) hooks.effects.push(effect); else react.useEffect(effect, deps); }) as typeof react.useEffect,
     useCallback: ((callback, deps) => hooks.effects ? callback : react.useCallback(callback, deps)) as typeof react.useCallback,
+    useRef: ((initial) => hooks.effects ? { current: initial } : react.useRef(initial)) as typeof react.useRef,
     useState: (initial: unknown) => hooks.effects ? [initial, hooks.setState] : react.useState(initial),
   };
 });
@@ -75,6 +79,24 @@ function captureHooks<T>(render: () => T) {
   try { return { view: render(), effects }; }
   finally { hooks.effects = null; }
 }
+
+function stubTheoryWorker() {
+  vi.stubGlobal("Worker", class {
+    onmessage?: (event: { data: TheoryResponse }) => void;
+    postMessage(request: TheoryRequest) {
+      const { spec, gap, good, hasZones } = structuredClone(request);
+      queueMicrotask(() => this.onmessage?.({ data: { result: theoryCapacity(spec, gap, good, hasZones), good } }));
+    }
+    terminate() {}
+  });
+}
+
+it("renders the mixed capacity card with actual layer counts instead of a multiplier", () => {
+  const html = renderToStaticMarkup(createElement(TheoryCapacityBox, { state: {
+    kind: "box", total: 138, perLayer: 42, layers: 5, layerCounts: [42, 24, 24, 24, 24], loadable: true,
+  } }));
+  expect(html).toContain("可装 138 箱（逐层 42 + 24 + 24 + 24 + 24）");
+});
 
 it("rotates and deletes manual rows through the actual viewer handlers", () => {
   const good = makeGood({ id: 1, l: 300, w: 200, h: 150, qty: 2 });
@@ -151,7 +173,8 @@ it("checks cached legacy manual export fields and rejects invalid rebuilt rows o
   expect(selectExportEnabled({ ...state, manual: [{ ...state.manual[0], z: "500" }] })).toBe(false);
 });
 
-it("keeps the desktop pallet preview at zero when theory finds the footprint too big", () => {
+it("keeps the desktop pallet preview at zero when theory finds the footprint too big", async () => {
+  stubTheoryWorker();
   const initial = useAppStore.getState();
   const good = makeGood({ l: 400, w: 300, h: 250, isPallet: true, palletL: 1200, palletW: 1000,
     palletPerLayer: 2, palletLayers: 1, perPallet: 0, palletResolvedLayers: 0 });
@@ -160,6 +183,7 @@ it("keeps the desktop pallet preview at zero when theory finds the footprint too
   const { effects } = captureHooks(useTheoryCapacityState);
   const cleanups = effects.map((effect) => effect());
   try {
+    await Promise.resolve();
     expect(hooks.setState).toHaveBeenCalledWith({ kind: "tooBig" });
     expect(update).not.toHaveBeenCalled();
     expect(useAppStore.getState().goods[0]).toMatchObject({ perPallet: 0, palletResolvedLayers: 0 });
@@ -169,7 +193,8 @@ it("keeps the desktop pallet preview at zero when theory finds the footprint too
   }
 });
 
-it("keeps payload-capped pallet previews consistent in desktop theory across standard, overweight-tare and custom cabinets", () => {
+it("keeps payload-capped pallet previews consistent in desktop theory across standard, overweight-tare and custom cabinets", async () => {
+  stubTheoryWorker();
   const initial = useAppStore.getState();
   const basePallet = {
     l: 500, w: 500, h: 300, weight: 20, qty: 8, isPallet: true,
@@ -187,6 +212,7 @@ it("keeps payload-capped pallet previews consistent in desktop theory across sta
   let captured = captureHooks(useTheoryCapacityState);
   let cleanups = captured.effects.map((effect) => effect());
   try {
+    await Promise.resolve();
     expect(hooks.setState).toHaveBeenCalledWith(expect.objectContaining({ kind: "pallet", perPallet: 4, boxLayers: 1 }));
     expect(useAppStore.getState().goods[0]).toMatchObject({ perPallet: 4, palletResolvedLayers: 1 });
   } finally {
@@ -200,6 +226,7 @@ it("keeps payload-capped pallet previews consistent in desktop theory across sta
   captured = captureHooks(useTheoryCapacityState);
   cleanups = captured.effects.map((effect) => effect());
   try {
+    await Promise.resolve();
     expect(hooks.setState).toHaveBeenCalledWith({ kind: "tooBig" });
     expect(update).not.toHaveBeenCalled();
     expect(useAppStore.getState().goods[0]).toMatchObject({ perPallet: 0, palletResolvedLayers: 0 });
@@ -210,10 +237,12 @@ it("keeps payload-capped pallet previews consistent in desktop theory across sta
 
   // 3) Custom cabinet (fleetEnabled: true) displays 4 cartons/pallet matching the store
   const custom = makeGood({ ...basePallet, perPallet: 4, palletResolvedLayers: 1 });
-  useAppStore.setState({ goods: [custom], fleetEnabled: true });
+  const source = fleetOptionFromContainer({ ...useAppStore.getState().container, ctype: "custom" });
+  useAppStore.setState({ goods: [custom], fleet: [source], fleetEnabled: true });
   captured = captureHooks(useTheoryCapacityState);
   cleanups = captured.effects.map((effect) => effect());
   try {
+    await Promise.resolve();
     expect(hooks.setState).toHaveBeenCalledWith(expect.objectContaining({ kind: "pallet", perPallet: 4, boxLayers: 1 }));
     expect(useAppStore.getState().goods[0]).toMatchObject({ perPallet: 4, palletResolvedLayers: 1 });
   } finally {
