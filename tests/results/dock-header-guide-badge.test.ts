@@ -37,14 +37,15 @@ describe("dock header loading-guide badge", () => {
     expect(tab).toMatchObject({ label: "装货说明书 5", badge: "5", badgeClass: "", alertIcon: false });
   });
 
-  it("replaces a misleading step count with an alert when the guide withheld its steps", () => {
-    // The 146-box 40HQ plan has no verified loading order. Advertising "5" steps
-    // that are not shown would send the crew looking for instructions that do not exist.
+  it("keeps the step count beside an alert icon when the guide found no verified order", () => {
+    // The 146-box 40HQ plan has no verified loading order, but its steps are
+    // still listed with a warning, so the count is honest and the icon warns.
     for (const lang of ["zh-CN", "en", "ja"] as const) {
-      const tab = guideTab(render(lang, true, 0));
-      expect(tab.badge, lang).toBeNull();
+      const tab = guideTab(render(lang, true, 5));
+      expect(tab.badge, lang).toBe("5");
+      expect(tab.badgeClass, lang).toContain("dock-badge-warn");
       expect(tab.alertIcon, lang).toBe(true);
-      expect(tab.label, lang).toMatch(/^(装货说明书|Loading guide|積み付け手順) 0$/);
+      expect(tab.label, lang).toMatch(/^(装货说明书|Loading guide|積み付け手順) 5$/);
     }
   });
 });

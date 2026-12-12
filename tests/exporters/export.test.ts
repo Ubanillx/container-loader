@@ -271,8 +271,10 @@ describe("PDF drawing", () => {
       const report = bodyPages.flat();
       const guide = report.indexOf("Loading guide");
       expect(report).toContain("Cargo Breakdown");
-      expect(report.indexOf("Cargo Breakdown")).toBeLessThan(guide);
-      expect(guide).toBeLessThan(report.indexOf("Unplaced Cargo List"));
+      // The guide leads the report so the crew reads the steps before the tables.
+      expect(guide).toBeGreaterThanOrEqual(0);
+      expect(guide).toBeLessThan(report.indexOf("Cargo Breakdown"));
+      expect(report.indexOf("Cargo Breakdown")).toBeLessThan(report.indexOf("Unplaced Cargo List"));
       expect(report.filter((line) => line === "Door")).toHaveLength(4);
       const stepPages = bodyPages.filter((lines) => lines.some((line) => line.includes("Step 1")));
       expect(stepPages.flat().filter((line) => line.includes("Step 1"))).toHaveLength(2);
@@ -294,7 +296,9 @@ describe("PDF drawing", () => {
       await exportPdf("en", blocked.result, blocked.goods);
       const blockedReport = bodyPages.flat();
       expect(blockedReport.join(" ")).toContain("Loading access warning: No clear loading sequence could be verified");
-      expect(blockedReport.some((line) => line.includes("Step 1"))).toBe(false);
+      // Steps are listed even for a warned plan; only their verified instructions are withheld.
+      expect(blockedReport.some((line) => line.includes("Step 1"))).toBe(true);
+      expect(blockedReport.join(" ")).not.toContain("across the width.");
     } finally {
       registerViewerCapture(null);
       vi.unstubAllGlobals();
