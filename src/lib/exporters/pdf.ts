@@ -273,7 +273,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
   summaryRows.push([
     t("exportTotal"), t("pdfContainers", { n: totals.containerCount }), `${totals.boxCount} (${totals.unitCount})`,
     payload(totals.usedWeightKg, totals.maxLoadKg), totals.usedVolM3.toFixed(3), percent(totals.loadRate), MISSING,
-    t(warnings.length ? "xlsStatusReview" : "xlsStatusNormal"),
+    t(totals.needsReview ? "xlsStatusReview" : "xlsStatusNormal"),
   ]);
   drawTable([
     ["pdfContainerNo", 118, true], ["xlsSumType", 92], ["pdfBoxesUnits", 134, true],

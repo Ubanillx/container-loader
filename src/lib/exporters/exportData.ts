@@ -1,6 +1,7 @@
 import { deriveResultMetrics } from "@/components/results/resultMetrics";
 import { translate } from "@/lib/i18n/translate";
 import { classifyUnplacedReason } from "@/lib/packing/unplacedReason";
+import { buildLoadingGuide } from "@/lib/packing/loadingGuide";
 import { localizePackingWarning } from "@/lib/i18n/packingWarnings";
 import type { Goods, Lang, PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
 import { isWedgeShape, itemVolume, wedgeDimensions } from "@/lib/packing/wedge";
@@ -35,6 +36,9 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
     const spec = container.spec ?? result.spec;
     const balance = container.weightBalance;
     const containerWarnings = (container.warnings ?? []).map(localWarning);
+    // A layout whose entry path the guide cannot verify is not "normal": the guide
+    // withholds its walk-through and prints an access warning for this container.
+    const guideWarned = Boolean(buildLoadingGuide(container, "inside", goods ?? [])[0]?.accessWarning);
     for (const message of containerWarnings) {
       warnings.push({ scope: t("containerNumber", { n: containerNo }), message });
     }
@@ -57,7 +61,8 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
       cgOffsetXmm: balance ? Math.round(balance.cg.x - spec.l / 2) : null,
       cgOffsetYmm: balance ? Math.round(balance.cg.y - spec.w / 2) : null,
       warnings: [...containerWarnings],
-      status: t(containerWarnings.length ? "xlsStatusReview" : "xlsStatusNormal"),
+      needsReview: containerWarnings.length > 0 || guideWarned,
+      status: t(containerWarnings.length || guideWarned ? "xlsStatusReview" : "xlsStatusNormal"),
     };
   });
 
@@ -154,6 +159,8 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
       usedVolM3: Number((sum.usedVolume / 1e9).toFixed(3)),
       loadRate: containers.length ? sum.loadRate / containers.length : 0,
       unplacedCount: unplaced.reduce((count, group) => count + group.count, 0),
+      // The fleet is only normal when no container was flagged and no warning was raised.
+      needsReview: warnings.length > 0 || containers.some((container) => container.needsReview),
     },
   };
 }

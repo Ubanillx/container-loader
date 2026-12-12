@@ -52,7 +52,7 @@ export function buildExcelWorkbook(lang: Lang, result: PackingResult, goods?: Go
   summaryRows.push([
     t("exportTotal"), totals.containerCount, "-", totals.boxCount, totals.unitCount, totals.usedWeightKg,
     totals.maxLoadKg, totals.remainingKg, totals.usedVolM3, totals.loadRate,
-    "-", "-", "-", "-", t(warnings.length ? "xlsStatusReview" : "xlsStatusNormal"), weightNotice ?? "",
+    "-", "-", "-", "-", t(totals.needsReview ? "xlsStatusReview" : "xlsStatusNormal"), weightNotice ?? "",
   ]);
   append("xlsSheetSummary", [
     "xlsColContainer", "xlsSumType", "xlsSumDims", "exportTotalBoxes", "xlsSumUnits",

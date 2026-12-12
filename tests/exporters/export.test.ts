@@ -53,6 +53,17 @@ describe("shared export model", () => {
       expect(model.warnings.map(({ message }) => message)).not.toContain(slopePairWarning);
     });
 
+  it("marks a container for review when only the loading guide can see the blocked entry path", () => {
+    // The low door leaves no verified loading sequence, so the guide withholds its
+    // walk-through. The summary must not still call that container "Normal".
+    const lowDoor = containerSpec("40HQ", { l: 1200, w: 400, h: 800, doorW: 400, doorH: 400 });
+    const blocked = runPackingJob(makeJob([makeGood({ l: 600, w: 400, h: 400, qty: 4 })], lowDoor, { order: "inside", lang: "en" }));
+    expect(blocked.result.containers[0].warnings).toEqual([]);
+    const model = buildExportModel("en", blocked.result, blocked.goods);
+    expect(model.containers[0]).toMatchObject({ status: "Review", needsReview: true });
+    expect(model.totals.needsReview).toBe(true);
+  });
+
   it("reports box counts, placement units, and tare-inclusive weight at gram precision", () => {
     const { result, goods } = mixedFleet();
     const model = buildExportModel("zh-CN", result, goods);
