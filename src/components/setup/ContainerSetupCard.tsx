@@ -39,8 +39,10 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
   const title = t(auto ? "setup.sourceTitle" : "setup.parameters");
   const typeLabel = (type: string) => type === "CUSTOM" ? t("common.custom") : type;
   const stock = fleet.map((option) => `${option.name?.trim() || typeLabel(option.type)}${option.maxCount === null ? "" : `×${option.maxCount.toLocaleString(lang)}`}`).join(" + ");
-  const summary = auto ? `${stock || t("setup.sourceNone")} · ${maxTotal === null ? t("setup.sourceNoTotal") : maxTotal === 1
-    ? t("setup.sourceOnlyOne") : t("setup.sourceTotalCount", { n: maxTotal.toLocaleString(lang) })}`
+  const supply = fleet.reduce((sum, option) => sum + (option.maxCount ?? Infinity), 0);
+  const effectiveLimit = Math.min(supply, maxTotal ?? Infinity);
+  const summary = auto ? `${stock || t("setup.sourceNone")} · ${effectiveLimit === Infinity ? t("setup.sourceNoTotal")
+    : t("setup.sourceTotalCount", { n: effectiveLimit.toLocaleString(lang) })}`
     : `${typeLabel(container.ctype)} · ${[container.cl, container.cw, container.ch].map((value) => value.toLocaleString(lang)).join(" × ")} mm`;
 
   const changeManualType = (value: string) => {

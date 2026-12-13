@@ -8,7 +8,7 @@
  *   3. isEn/isJa 由 runPackingJob 根据 job.lang 设置（旧版在 worker onmessage 设置）。
  *   4. buildItems/calculateAutoQuantity 的 goods 默认参数移除，改为显式传入。
  */
-import { MAX_AUTO_QUANTITY, MAX_PACKING_ITEMS, PACK_ORDERS, PACKING_EPS } from "./constants";
+import { AUTO_QUANTITY_NOTICE, MAX_AUTO_QUANTITY, MAX_PACKING_ITEMS, PACK_ORDERS, PACKING_EPS } from "./constants";
 import type {
   ContainerResult,
   ContainerSpec,
@@ -1213,14 +1213,17 @@ interface GridOption {
   baseDesc?: string;
   loadable?: boolean;
   recommended?: boolean;
+  liftCount?: number;
 }
 
 function layeredGridOptions(plans: LayerPlan[], spec: ContainerSpec, sample: PackedItem): GridOption[] {
   return plans.map((plan) => ({
     uL: 0, uW: 0, uH: 0, nX: 0, nY: 0, maxZ: 0, main: 0,
     regs: plan.regions, total: plan.total,
+    liftCount: plan.regions.reduce((sum, r) => sum + (r.oz + r.uH > (spec.doorH || spec.h) + PACKING_EPS ? r.n : 0), 0),
     loadRate: plan.total * sample.L * sample.W * sample.H / (spec.l * spec.w * spec.h),
-    desc: (isEn ? "Mixed layers " : isJa ? "混合レイヤー " : "混合层 ") +
+    desc: (plan.doorAdjusted ? (isEn ? "Door clearance · " : isJa ? "扉側調整 · " : "门端留位 · ") : "") +
+      (isEn ? "Mixed layers " : isJa ? "混合レイヤー " : "混合层 ") +
       [...new Set(plan.regions.map((region) => region.uH))].join(" / "),
   }));
 }
@@ -1232,7 +1235,7 @@ function gridDoorPoses(sample: PackedItem, spec: ContainerSpec) {
 function packLegacyLayeredGrid(items: PackedItem[], spec: ContainerSpec, gap: number, order: PackOrder,
   sample: PackedItem, baseline: PackingResult | null, index: number): PackingResult | null {
   if (baseline?.containers.length === 1 && !baseline.unplaced.length) return null;
-  const plans = layerCombinationPlans(sample, spec, gap, gridDoorPoses(sample, spec));
+  const plans = layerCombinationPlans(sample, spec, gap, gridDoorPoses(sample, spec), false);
   return placeGridOptions(items, spec, gap, order, sample, layeredGridOptions(plans, spec, sample), index);
 }
 
@@ -1253,8 +1256,13 @@ function packLayeredGrid(items: PackedItem[], spec: ContainerSpec, gap: number, 
       break;
     }
   }
-  const recommended = loadable.indexOf(true);
   const options = layeredGridOptions(plans, spec, sample);
+  let recommended = loadable.indexOf(true);
+  if (!auto && recommended >= 0 && items.length <= plans[recommended].total) {
+    // A smaller verified grid can satisfy this order without lifting above the header.
+    const direct = options.findIndex((option, i) => loadable[i] && option.total >= items.length && !option.liftCount);
+    if (direct >= 0) recommended = direct;
+  }
   for (const [index, option] of options.entries()) {
     option.loadable = loadable[index];
     option.recommended = index === recommended;
@@ -1290,7 +1298,15 @@ function packLayeredGrid(items: PackedItem[], spec: ContainerSpec, gap: number, 
     }
     return placed;
   }
-  if (!active.loadable || !placed.containers.some((container) =>
+  if (!active.loadable) {
+    // A partially filled grid can have a clear route. Preserve the full-grid
+    // capacity so choosing the card never changes its position or comparison.
+    if (placed.containers.every((c) => c.items.length < active.total) && hasLoadingSequence(placed)) {
+      active.orderLoadable = true;
+    }
+    return placed;
+  }
+  if (!placed.containers.some((container) =>
     container.items.length < active.total && loaderSequence(container.items, container.spec) === null)) return placed;
 
   // Truncation can change the balancing shift and the lift space at the door.
@@ -1473,14 +1489,17 @@ function placeGridOptions(items: PackedItem[], spec: ContainerSpec, gap: number,
   const gapL = +gap;
   const gapW = +gap;
   if (!options.length || (+sample.weight || 0) > maxLoad) return null;
-  options.sort((a, b) => b.total - a.total || a.regs.length - b.regs.length);
+  // The mixed-layer menu already has stable card indices and a recommended
+  // candidate. Do not invalidate those indices by sorting tied capacities again.
+  if (options[0].loadable === undefined) options.sort((a, b) => b.total - a.total || a.regs.length - b.regs.length);
   const weightLimit = modern ? unitWeightLimit(sample.weight, maxLoad) : Infinity;
-  const planOptions: PlanOption[] = options.slice(0, 3).map(({ desc, baseDesc, total, loadRate, loadable, recommended }) => {
+  const planOptions: PlanOption[] = options.slice(0, 3).map(({ desc, baseDesc, total, loadRate, loadable, recommended, liftCount }) => {
     const capacity = Math.min(total, weightLimit);
     return {
       desc: capacity < total ? baseDesc ?? desc : desc,
       total: capacity, loadRate: loadRate * (capacity / total),
       ...(loadable !== undefined && { loadable, recommended }),
+      ...(loadable && liftCount !== undefined && { liftCount }),
     };
   });
   const selectedIndex = Math.min(Math.max(0, requestedPlanIndex | 0), planOptions.length - 1);
@@ -1923,12 +1942,14 @@ function fillsEarlierContainer(candidate: PackingResult, current: PackingResult)
  * container puts 16 boxes on the floor. Filling earlier containers keeps the
  * reported single-container capacity and the actual plan consistent.
  */
-function betterThan(candidate: PackingResult, current: PackingResult): boolean {  const candidateUnplaced = countUnplaced(candidate);
+function betterThan(candidate: PackingResult, current: PackingResult, candidateAccess?: boolean, currentAccess?: boolean): boolean {
+  const candidateUnplaced = countUnplaced(candidate);
   const currentUnplaced = countUnplaced(current);
   if (candidateUnplaced !== currentUnplaced) return candidateUnplaced < currentUnplaced;
   if (candidate.containers.length !== current.containers.length) {
     return candidate.containers.length < current.containers.length;
   }
+  if (candidateAccess !== currentAccess) return candidateAccess === true;
   const candidateVol = candidate.containers.reduce((sum, container) => sum + (+container.usedVol || 0), 0);
   const currentVol = current.containers.reduce((sum, container) => sum + (+container.usedVol || 0), 0);
   if (candidateVol !== currentVol) return candidateVol > currentVol;
@@ -2090,6 +2111,7 @@ export function runPackingJob(
     }
 
     let best: PackingResult | null = null;
+    let bestAccess: boolean | undefined;
     let bestLoadRate = 0;
     let exhausted = false;
     const compared: NonNullable<PackingResult["orderComparison"]> = [];
@@ -2107,8 +2129,12 @@ export function runPackingJob(
       try {
         checkPackingTime();
         const candidate = pack(units, spec, gap, orderList[index], false, selection);
+        const plan = candidate._plans?.[candidate._planSel ?? 0];
+        const access = selection || units[0].allowedOrientations
+          ? plan?.orderLoadable ?? plan?.loadable ?? hasLoadingSequence(candidate) : undefined;
         compared.push({
           order: orderList[index],
+          ...(access !== undefined && { loadable: access }),
           containers: candidate.containers.length,
           unplaced: countUnplaced(candidate),
           loadRate: candidate.containers.length
@@ -2117,10 +2143,10 @@ export function runPackingJob(
             : 0,
           balance: worstBalance(candidate),
         });
-        if (selection === "autoQuantity" && !planIndex && (candidate.unplaced.length || candidate.containers.length !== 1 ||
-          !(candidate._plans?.[candidate._planSel ?? 0]?.loadable ?? hasLoadingSequence(candidate)))) continue;
-        if (!(best && !betterThan(candidate, best))) {
+        if (selection === "autoQuantity" && !planIndex && (candidate.unplaced.length || candidate.containers.length !== 1 || !access)) continue;
+        if (!best || betterThan(candidate, best, access, bestAccess)) {
           best = candidate;
+          bestAccess = access;
           bestLoadRate = compared.at(-1)!.loadRate;
           best.wonOrder = orderList[index];
         }
@@ -2171,7 +2197,7 @@ export function runPackingJob(
       );
     }
     if (autoFilled) {
-      winner.warnings.push("自动数量为当前启发式策略找到的单柜可行数量，不是全局最优证明；实际装柜仍需现场复核");
+      winner.warnings.push(AUTO_QUANTITY_NOTICE);
     }
     const unitCount = units.reduce((sum, item) => sum + item.count, 0);
     const placedCount =

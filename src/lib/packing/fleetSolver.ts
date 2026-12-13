@@ -448,23 +448,29 @@ export function solveFleet(
       const units = attempt(() => engine.buildItems(selected, { ...option.spec, gap: job.gap }));
       if (!units?.length) return undefined;
       let best: ContainerResult | undefined;
+      let bestAccess = false;
       for (const [i, order] of orders.entries()) {
         if (i > 0 && (recovery || timedOut || units.length > 400 || Date.now() >= trialDeadline)) break;
         // pack finalizes every nonempty container through the independent physical validator.
         const trialSelection = autoQuantity && selection === "default" ? "autoQuantity" : selection;
         const result = attempt(() => engine.pack(units, option.spec, job.gap, order, true, trialSelection));
         if (result?.budgetExhausted) timedOut = exhausted = true;
-        const candidate = result?.containers[0];
-        if (candidate && trialSelection === "autoQuantity" && (result.unplaced.length ||
-          !(result._plans?.[result._planSel ?? 0]?.loadable ?? attempt(() => loaderSequence(candidate.items, candidate.spec))))) continue;
-        if (candidate?.items.length && (placedCount(candidate) > placedCount(best) ||
-          (placedCount(candidate) === placedCount(best) && candidate.loadRate > (best?.loadRate ?? 0)))) {
+        if (!result || (autoQuantity && result.unplaced.length)) continue;
+        const candidate = result.containers[0];
+        if (!candidate?.items.length) continue;
+        const plan = result._plans?.[result._planSel ?? 0];
+        const verified = !trialSelection || (plan?.orderLoadable ?? plan?.loadable ??
+          Boolean(attempt(() => loaderSequence(candidate.items, candidate.spec))));
+        if (trialSelection === "autoQuantity" && !verified) continue;
+        if (placedCount(candidate) > placedCount(best) || (placedCount(candidate) === placedCount(best) &&
+          (verified !== bestAccess ? verified : candidate.loadRate > (best?.loadRate ?? 0)))) {
           best = candidate;
+          bestAccess = verified;
           if (options.length === 1 && result?._plans?.length) {
             uniformPlans.set(candidate, { _plans: result._plans, _planSel: result._planSel });
           }
         }
-        if (result && !result.unplaced.length) break;
+        if (!result.unplaced.length && verified) break;
       }
       return best;
     };

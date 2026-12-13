@@ -37,15 +37,13 @@ describe("dock header loading-guide badge", () => {
     expect(tab).toMatchObject({ label: "装货说明书 5", badge: "5", badgeClass: "", alertIcon: false });
   });
 
-  it("keeps the step count beside an alert icon when the guide found no verified order", () => {
-    // The 146-box 40HQ plan has no verified loading order, but its steps are
-    // still listed with a warning, so the count is honest and the icon warns.
+  it("shows the alert with zero executable steps for a blocked container", () => {
     for (const lang of ["zh-CN", "en", "ja"] as const) {
-      const tab = guideTab(render(lang, true, 5));
-      expect(tab.badge, lang).toBe("5");
+      const tab = guideTab(render(lang, true, 0));
+      expect(tab.badge, lang).toBe("0");
       expect(tab.badgeClass, lang).toContain("dock-badge-warn");
       expect(tab.alertIcon, lang).toBe(true);
-      expect(tab.label, lang).toMatch(/^(装货说明书|Loading guide|積み付け手順) 5$/);
+      expect(tab.label, lang).toMatch(/^(装货说明书|Loading guide|積み付け手順) 0$/);
     }
   });
 });
@@ -58,7 +56,8 @@ it("flags the 146-box card and recommends only the verified 138-box card in all 
   ];
   for (const lang of ["zh-CN", "en", "ja"] as const) {
     vi.mocked(useAppStore).mockImplementation((selector) => selector({
-      lang, mode: "auto", computing: false, result: { _plans: plans, _planSel: 1 },
+      lang, mode: "auto", computing: false, goods: [{ qty: 146 }], fleet: [{ type: "40HQ", maxCount: null }],
+      fleetMaxTotal: null, result: { _plans: plans, _planSel: 1 },
     } as never));
     const html = renderToStaticMarkup(createElement(StrategyBox, { orderTieSummary: null }));
     const [first, second, third] = html.match(/<button[^>]*class="plan-card"[\s\S]*?<\/button>/g) ?? [];
@@ -67,6 +66,7 @@ it("flags the 146-box card and recommends only the verified 138-box card in all 
     expect(first).toContain(warning);
     expect(first).not.toContain(recommended);
     expect(second).toContain(recommended);
+    expect(second).toContain(translate(lang, "results.guide.allocation", { n: 2, last: 8 }));
     expect(second).toContain('aria-pressed="true"');
     expect(third).not.toContain(recommended);
   }

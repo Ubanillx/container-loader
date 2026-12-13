@@ -6,6 +6,7 @@ import type { Lang, PackingResult } from "@/lib/packing/types";
 
 import { useT } from "@/lib/i18n/useT";
 import { localizePackingWarning } from "@/lib/i18n/packingWarnings";
+import { AUTO_QUANTITY_NOTICE } from "@/lib/packing/constants";
 
 /** 告警列表（原 Pe 中 #warnings 段，app.deobf.js:1904-1910） */
 export function collectWarnings(result: PackingResult | null, activeIndex: number, t: ReturnType<typeof useT>["t"], allContainers = false, lang: Lang = "zh-CN") {
@@ -14,7 +15,7 @@ export function collectWarnings(result: PackingResult | null, activeIndex: numbe
   const local = (warning: string) => localizePackingWarning(lang, warning);
   // Fleet results also copy each container's warnings to the result root.
   const containerWarnings = new Set(result.fleetPlan ? result.containers.flatMap((container) => container.warnings) : []);
-  const warnings = result.warnings.filter((warning) => warning !== missingWeightWarning && !containerWarnings.has(warning));
+  const warnings = result.warnings.filter((warning) => warning !== missingWeightWarning && warning !== AUTO_QUANTITY_NOTICE && !containerWarnings.has(warning));
   // Already translated: added by the UI, not by the engine.
   const uiWarnings = new Set<string>();
   if (result.spec?.sameSkuStackOnly) {

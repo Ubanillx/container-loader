@@ -1,8 +1,8 @@
 import { jsPDF } from "jspdf";
-import { loadingGuideDiagramLabels, loadingGuideStepText, loadingGuideSummary } from "@/lib/i18n/loadingGuideText";
+import { loadingGuideClearance, loadingGuideDiagramLabels, loadingGuideStepText, loadingGuideSummary } from "@/lib/i18n/loadingGuideText";
 import { translate } from "@/lib/i18n/translate";
-import { buildLoadingGuide, groupGuideLayers } from "@/lib/packing/loadingGuide";
-import { buildGuideDiagram, GUIDE_DIAGRAM_HEIGHT, GUIDE_DIAGRAM_WIDTH, type GuideDiagram } from "@/lib/packing/loadingGuideDiagram";
+import { containerGuide, groupGuideLayers } from "@/lib/packing/loadingGuide";
+import { buildGuideDiagram, buildGuideViews, GUIDE_DIAGRAM_HEIGHT, GUIDE_DIAGRAM_WIDTH, type GuideDiagram, type GuideShape } from "@/lib/packing/loadingGuideDiagram";
 import type { Goods, Lang, PackingResult, PackOrder } from "@/lib/packing/types";
 import { getViewerCapture } from "@/lib/viewerCapture";
 import { buildExportModel, formatKgPrecise } from "./exportData";
@@ -23,8 +23,9 @@ const GUIDE_FIGURE_SCALE = 1.5;
 const GUIDE_FIGURE_HEIGHT = GUIDE_DIAGRAM_HEIGHT * GUIDE_FIGURE_SCALE;
 const GUIDE_FIGURE_LEFT = PAGE_W - MARGIN - GUIDE_DIAGRAM_WIDTH * GUIDE_FIGURE_SCALE;
 const GUIDE_COPY_WIDTH = GUIDE_FIGURE_LEFT - MARGIN - 24;
-const GUIDE_STROKES = { frame: MUTED, door: MUTED, done: "#cbd5e1", active: ACCENT };
-const GUIDE_FILLS = { done: "#f1f5f9", light: "#e6f4ff", medium: "#91caff", strong: ACCENT };
+const WARNING = "#a64500";
+const GUIDE_STROKES = { frame: MUTED, door: MUTED, done: "#cbd5e1", active: ACCENT, clearance: WARNING };
+const GUIDE_FILLS = { done: "#f1f5f9", light: "#e6f4ff", medium: "#91caff", strong: ACCENT, clearance: "#ffdb98" };
 
 type Cell = string | number;
 type Column = readonly [label: string, weight: number, numeric?: boolean];
@@ -47,9 +48,14 @@ function createCanvas(width: number, height: number) {
   return { canvas, context };
 }
 
-export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods[], order: PackOrder = "inside"): Promise<void> {
+export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods[], order: PackOrder = "inside",
+  edition: "full" | "warehouse" = "full"): Promise<void> {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
-  const { containers, details, totals, unplaced, warnings, weightNotice } = buildExportModel(lang, result, goods);
+  const guides = result.containers.map((c, index) => containerGuide(c, index, goods, result.wonOrder ?? order));
+  const { containers, details, totals, unplaced, warnings, weightNotice } = buildExportModel(lang, result, goods, guides);
+  const blocked = guides.filter((guide) => guide.blocked);
+  const review = blocked.length > 0;
+  const warehouse = edition === "warehouse";
   const capture = getViewerCapture();
   const { canvas, context: ctx } = createCanvas(PAGE_W, PAGE_H);
   const pdf = new jsPDF("p", "mm", "a4");
@@ -165,15 +171,15 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     y += 28;
   }
 
-  function drawGuideDiagram(diagram: GuideDiagram) {
+  function drawGuideDiagram(diagram: GuideDiagram, views?: GuideShape[]) {
     const x = (value: number) => GUIDE_FIGURE_LEFT + value * GUIDE_FIGURE_SCALE;
     const top = (value: number) => y + value * GUIDE_FIGURE_SCALE;
-    for (const { points, stroke, fill, open } of diagram.shapes) {
+    function paint({ points, stroke, fill, open }: GuideShape, offset: number) {
       const [[firstX, firstY], ...rest] = points;
       ctx.beginPath();
-      ctx.moveTo(x(firstX), top(firstY));
-      for (const [px, py] of rest) ctx.lineTo(x(px), top(py));
-      if (!open) ctx.lineTo(x(firstX), top(firstY));
+      ctx.moveTo(x(firstX), top(firstY + offset));
+      for (const [px, py] of rest) ctx.lineTo(x(px), top(py + offset));
+      if (!open) ctx.lineTo(x(firstX), top(firstY + offset));
       if (fill) {
         ctx.fillStyle = GUIDE_FILLS[fill];
         ctx.fill();
@@ -182,6 +188,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
       ctx.lineWidth = stroke === "active" ? 0.8 : 1.25;
       ctx.stroke();
     }
+    for (const shape of diagram.shapes) paint(shape, 0);
     ctx.lineWidth = 1;
     ctx.font = font(15);
     ctx.fillStyle = MUTED;
@@ -189,46 +196,53 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     for (const { at: [px, py], text: label } of [
       { at: diagram.door, text: t("guide.doorLabel") }, ...loadingGuideDiagramLabels(lang, diagram),
     ]) ctx.fillText(label, x(px), top(py - 9));
+    if (views) {
+      for (const shape of views) paint(shape, GUIDE_DIAGRAM_HEIGHT);
+      ctx.fillStyle = MUTED;
+      ctx.fillText(t("guide.topView"), x(81), top(GUIDE_DIAGRAM_HEIGHT + 68));
+      ctx.fillText(t("guide.doorView"), x(201), top(GUIDE_DIAGRAM_HEIGHT + 68));
+    }
     ctx.textAlign = "left";
   }
 
   function drawLoadingGuide() {
     if (!result.containers.length) return;
-    for (const [index, container] of result.containers.entries()) {
-      const steps = buildLoadingGuide(container, result.wonOrder ?? order, goods);
+    for (const { index, container, steps, blocked: warning } of guides) {
       const layers = groupGuideLayers(steps);
-      const warning = steps[0]?.accessWarning;
       ctx.font = font(27, true);
       const caption = wrap(`${t("containerNumber", { n: index + 1 })} · ${containers[index].type}`, GUIDE_COPY_WIDTH);
       ctx.font = font(23);
+      const summary = steps.length ? [loadingGuideSummary(lang, layers), loadingGuideClearance(lang, container.spec, steps),
+        warning ? "" : t("guide.legend")].filter(Boolean).flatMap((s) => wrap(s, GUIDE_COPY_WIDTH)) : [translate(lang, "empty.noPlacement")];
+      ctx.font = font(23, true);
       const notice = warning ? wrap(t("guide.accessWarning"), GUIDE_COPY_WIDTH) : [];
-      const summary = wrap(steps.length ? loadingGuideSummary(lang, layers) : translate(lang, "empty.noPlacement"), GUIDE_COPY_WIDTH);
       const overviewHeight = Math.max(steps.length ? GUIDE_FIGURE_HEIGHT : 0, caption.length * 38 + (summary.length + notice.length) * PARAGRAPH_LINE);
       ensure(overviewHeight + (index === 0 ? 44 : 0));
       if (index === 0) text(t("guide.title"), 31, 44, INK, true);
       const overviewTop = y;
       if (steps.length) drawGuideDiagram(buildGuideDiagram(container.spec, layers));
       writeLines(caption, 27, 38, INK, true);
-      writeLines(notice, 23, PARAGRAPH_LINE, INK, true);
+      writeLines(notice, 23, PARAGRAPH_LINE, WARNING, true);
       writeLines(summary, 23, PARAGRAPH_LINE, MUTED);
       y = overviewTop + overviewHeight + 12;
-
+      if (warning) continue;
       for (const step of steps) {
-        const copy = loadingGuideStepText(lang, step);
+        const copy = loadingGuideStepText(lang, step, container.spec);
         ctx.font = font(23);
-        const lines = [copy.layer, ...copy.instructions, ...copy.notes].flatMap((line) => wrap(line, GUIDE_COPY_WIDTH));
+        const lines = [copy.layer, ...copy.instructions, ...copy.notes, copy.progress, `□  ${t("guide.check")}`]
+          .flatMap((line) => wrap(line, GUIDE_COPY_WIDTH));
         ctx.font = font(25, true);
         const heading = wrap(`${t("containerNumber", { n: index + 1 })} · ${copy.index} · ${copy.heading}`, GUIDE_COPY_WIDTH);
-        const maxHeadingLines = Math.floor((CONTENT_BOTTOM - MARGIN - 22 - lines.length * PARAGRAPH_LINE) / 38);
-        // Preserve the complete name in the details when it cannot fit on one step page.
-        if (heading.length > maxHeadingLines) heading.splice(maxHeadingLines - 1, heading.length, "…");
-        const blockHeight = Math.max(GUIDE_FIGURE_HEIGHT, heading.length * 38 + lines.length * PARAGRAPH_LINE) + 22;
-        ensure(blockHeight);
+        const graphicHeight = GUIDE_FIGURE_HEIGHT + 84 * GUIDE_FIGURE_SCALE;
+        ensure(Math.max(graphicHeight, heading.length * 38 + lines.length * PARAGRAPH_LINE) + 22);
         const stepTop = y;
-        drawGuideDiagram(buildGuideDiagram(container.spec, layers, step));
+        const startOnPage = pageCount;
+        drawGuideDiagram(buildGuideDiagram(container.spec, layers, step), buildGuideViews(container.spec, steps, step));
         writeLines(heading, 25, 38, INK, true);
         writeLines(lines, 23, PARAGRAPH_LINE, MUTED);
-        y = stepTop + blockHeight;
+        if (startOnPage === pageCount) y = Math.max(y, stepTop + graphicHeight);
+        y += 22;
+        if (y > CONTENT_BOTTOM) continue;
         ctx.strokeStyle = BORDER;
         ctx.beginPath();
         ctx.moveTo(MARGIN, y - 10);
@@ -240,11 +254,13 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
   }
 
   startPage();
-  text(t("pdfTitle"), 50, 68, INK, true);
+  text(t("pdfTitle"), 44, 60, INK, true);
+  text(t(warehouse ? "guide.warehouse" : "guide.full"), 25, 38, ACCENT, true);
+  if (review) text(`${t("guide.reference")} · ${blocked.map(({ index }) => t("containerNumber", { n: index + 1 })).join(", ")}`, 26, 38, WARNING, true);
   text(t("pdfExportedAt", { date: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date()) }), 24, 38, MUTED);
   text([
     t("pdfContainers", { n: totals.containerCount }),
-    t("pdfLoadedBoxes", { n: totals.boxCount }),
+    t("guide.planned", { n: totals.boxCount }),
     t("fleetWeight", { n: kg(totals.usedWeightKg) }),
     t("fleetAverage", { n: percent(totals.loadRate) }),
     t("fleetUnplaced", { n: totals.unplacedCount }),
@@ -276,9 +292,9 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     t(totals.needsReview ? "xlsStatusReview" : "xlsStatusNormal"),
   ]);
   drawTable([
-    ["pdfContainerNo", 118, true], ["xlsSumType", 92], ["pdfBoxesUnits", 134, true],
-    ["pdfPayload", 215, true], ["xlsSumVolume", 148, true], ["xlsSumLoadRate", 96, true],
-    ["pdfHalfWeight", 205, true], ["xlsSumStatus", 96],
+    ["pdfContainerNo", 78, true], ["xlsSumType", 100], ["pdfBoxesUnits", 164, true],
+    ["pdfPayload", 200, true], ["xlsSumVolume", 178, true], ["xlsSumLoadRate", 98, true],
+    ["pdfHalfWeight", 198, true], ["xlsSumStatus", 88],
   ], summaryRows, { title: "title", total: true });
 
   for (const container of containers) {
@@ -293,7 +309,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     const titleLines = wrap(t("pdfFigureTitle", { n: container.containerNo, type: container.type }));
     ctx.font = font(24);
     const infoLines = wrap([
-      t("pdfLoadedBoxes", { n: container.boxCount }), `${t("xlsSumLoadRate")} ${percent(container.loadRate)}`,
+      t("guide.planned", { n: container.boxCount }), `${t("xlsSumLoadRate")} ${percent(container.loadRate)}`,
       `${t("pdfPayload")} ${payload(container.usedWeightKg, container.maxLoadKg)}`,
     ].join("  ·  "));
     ensure(titleLines.length * 44 + infoLines.length * 36 + (image ? 8 + FIGURE_H : PARAGRAPH_LINE));
@@ -316,8 +332,20 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     y += 28;
   }
 
+  if (warehouse && details.length) {
+    const cargo = new Map<string, Cell[]>();
+    for (const row of details) {
+      const dimensions = `${row.L}×${row.W}×${row.H}`;
+      const key = JSON.stringify([row.containerNo, row.name, dimensions, row.loadForm, row.group]);
+      const line = cargo.get(key) ?? [row.containerNo, row.name, dimensions, row.loadForm, row.group || MISSING, 0];
+      line[5] = Number(line[5]) + row.boxCount;
+      cargo.set(key, line);
+    }
+    drawTable([["pdfContainerNo", 90], ["colName", 225], ["pdfPlacedDims", 245], ["exportLoadForm", 184], ["colGroup", 160],
+      ["exportBoxQuantity", 140, true]], [...cargo.values()], { title: "guide.cargoList" });
+  }
   drawLoadingGuide();
-  if (details.length) {
+  if (!warehouse && details.length) {
     drawTable([
       ["pdfContainerNo", 68, true], ["colName", 172], ["pdfPlacedDims", 214], ["exportBoxQuantity", 108, true],
       ["exportRowWeight", 136, true], ["pdfCoordinates", 164], ["exportLoadForm", 122], ["colGroup", 120],
@@ -334,11 +362,12 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     { title: "unplacedList" });
   }
 
-  ensure(44 + PARAGRAPH_LINE);
-  text(t("pdfWarehouseTitle"), 31, 44, INK, true);
-  ["Order", "Priority", "Groups", "Pallets", "Check", "Plan"].forEach((key, index) => {
-    text(`${index + 1}. ${t(`pdfWarehouse${key}`)}`, 24, PARAGRAPH_LINE, INK);
-  });
+  if (!review) {
+    ensure(44 + PARAGRAPH_LINE);
+    text(t("pdfWarehouseTitle"), 31, 44, INK, true);
+    const checks = warehouse ? ["Check", "Plan"] : ["Order", "Priority", "Groups", "Pallets", "Check", "Plan"];
+    checks.forEach((key, index) => text(`${index + 1}. ${t(`pdfWarehouse${key}`)}`, 24, PARAGRAPH_LINE, INK));
+  }
   y += 28;
   if (warnings.length) {
     drawTable([["exportScope", 189], ["exportDescription", 915]], warnings.map(({ scope, message }) => [scope, message]),
@@ -356,15 +385,15 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     footerCtx.lineTo(PAGE_W - MARGIN, 8.5);
     footerCtx.stroke();
     footerCtx.font = font(20);
-    footerCtx.fillStyle = MUTED;
+    footerCtx.fillStyle = review ? WARNING : MUTED;
     footerCtx.textBaseline = "top";
     footerCtx.textAlign = "left";
-    footerCtx.fillText(t("pdfFooter"), MARGIN, 20);
+    footerCtx.fillText(review ? t("guide.reference") : t("pdfFooter"), MARGIN, 20);
     footerCtx.textAlign = "right";
     footerCtx.fillText(t("pdfPage", { current: page, total: pageCount }), PAGE_W - MARGIN, 20);
     pdf.setPage(page);
     pdf.addImage(footer.toDataURL("image/jpeg", 0.9), "JPEG", 0, pageHeight * CONTENT_BOTTOM / PAGE_H,
       pageWidth, pageHeight * FOOTER_H / PAGE_H);
   }
-  pdf.save(t("pdfFile"));
+  pdf.save(t(warehouse ? "guide.warehouseFile" : "pdfFile"));
 }

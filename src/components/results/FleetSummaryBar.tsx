@@ -22,7 +22,7 @@ export function FleetSummaryBar({ result, unplacedCount, onShowUnplaced }: {
     <div className="fleet-summary-bar" aria-label={t("results.fleetOverview")}>
       <div className="fleet-summary-metrics">
         <strong>{t("results.fleetCount", { n: containers.length.toLocaleString(lang) })}</strong>
-        <span>{t("results.fleetLoaded", { n: totals.boxes.toLocaleString(lang) })}</span>
+        <span>{t("results.guide.planned", { n: totals.boxes.toLocaleString(lang) })}</span>
         <span>{t("results.fleetWeight", { n: displayKg(totals.weight) })}</span>
         <span>{t("results.fleetAverage", { n: containers.length ? percent(totals.rate / containers.length) : "—" })}</span>
         {fleetBenchmark?.hasExplicitCosts && fleetCost !== undefined && <span>

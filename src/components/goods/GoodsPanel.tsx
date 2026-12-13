@@ -41,7 +41,8 @@ function seedDefaultGood(): void {
   recomputeTheoryNow();
 }
 
-export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUnplaced }: {
+export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUnplaced, stale }: {
+  stale?: boolean;
   onCollapse: () => void;
   distribution: Map<number, SkuDistribution>;
   onShowContainer: (id: number, index: number) => void;
@@ -98,7 +99,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
 
   const activeGood = selectedGoodId === null ? undefined : goods.find((good) => good.id === selectedGoodId) ?? goods[0];
   const activeId = activeGood?.id;
-  const currentOnly = !isOverview && containerCount > 1 && filter === "current";
+  const currentOnly = !stale && !isOverview && containerCount > 1 && filter === "current";
   const visibleGoods = currentOnly ? goods.filter((good) => distribution.get(good.id)?.containers.has(activeContainer)) : goods;
 
   useEffect(() => {
@@ -136,7 +137,8 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
         </div>
 
         <GoodsToolbar />
-        {containerCount > 1 && !isOverview && <SegmentedControl value={filter} onValueChange={setFilter} listClassName="sku-filter"
+        {stale && <span className="source-stale" role="status">{t("setup.sourceStale")}</span>}
+        {!stale && containerCount > 1 && !isOverview && <SegmentedControl value={filter} onValueChange={setFilter} listClassName="sku-filter"
           ariaLabel={t("goods.filterContainer")} items={[{ value: "all", label: t("goods.filterAll") }, { value: "current", label: t("goods.filterCurrent") }]} />}
       </div>
 
@@ -144,7 +146,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
         <div id="goodsBody" className="sku-list">
           <div ref={rowsRef}>
             {visibleGoods.map((good) => {
-              const sku = distribution.get(good.id);
+              const sku = stale ? undefined : distribution.get(good.id);
               const countHere = sku?.containers.get(activeContainer);
               const positions = [...(sku?.containers ?? [])];
               const chipLabel = (index: number, count: number) => t("goods.containerChip", {
@@ -156,7 +158,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
                 : good.qty ? t("goods.boxCount", { n: good.qty.toLocaleString(lang) }) : t("common.auto");
               return (
                 <div className="sku-entry" data-good-row={good.id} data-selected={good.id === activeId}
-                  data-outside={!isOverview && containerCount > 1 && !countHere} key={good.id}>
+                  data-outside={!stale && !isOverview && containerCount > 1 && !countHere} key={good.id}>
                   <button type="button" className="sku-row" aria-pressed={good.id === activeId} onClick={() => setSelectedGoodId(good.id)}>
                     <span className="sku-color" style={{ backgroundColor: colorForGood(good.id) }} aria-hidden="true" />
                     <span className="sku-row-body">

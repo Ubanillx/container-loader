@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { FileText, FileSpreadsheet, Loader2, Play, Square } from "lucide-react";
+import { ChevronDown, FileText, FileSpreadsheet, Loader2, Play, Square } from "lucide-react";
+import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 
@@ -71,7 +72,7 @@ export function ActionBar() {
     }
   };
 
-  const handleExport = async (kind: "xls" | "pdf") => {
+  const handleExport = async (kind: "xls" | "pdf", edition: "full" | "warehouse" = "full") => {
     const current = useAppStore.getState();
     const { result, goods } = current;
     if (!result || current.exportingPdf || !selectExportEnabled(current)) return;
@@ -81,7 +82,7 @@ export function ActionBar() {
     if (kind === "pdf") useAppStore.setState({ exportingPdf: true });
     try {
       if (kind === "xls") exportExcel(lang, result, goods);
-      else await exportPdf(lang, result, goods, current.container.packOrder);
+      else await exportPdf(lang, result, goods, current.container.packOrder, edition);
     } catch {
       setCalcState(t("results.exportFailed", { format: kind === "xls" ? "Excel" : "PDF" }));
     } finally {
@@ -141,7 +142,8 @@ export function ActionBar() {
         <FileSpreadsheet strokeWidth={1.75} size={14} aria-hidden="true" />
         <span>Excel</span>
       </Button>
-      <Button
+      <Popover.Root>
+      <Popover.Trigger asChild><Button
         id="btnPdf"
         variant="ghost"
         type="button"
@@ -150,12 +152,21 @@ export function ActionBar() {
         aria-label={pdfLabel}
         aria-busy={exportingPdf || undefined}
         disabled={!exportEnabled || computing || exportingPdf}
-        onClick={() => handleExport("pdf")}
       >
         {exportingPdf ? <Loader2 className="calc-btn-spin" size={14} aria-hidden="true" />
           : <FileText strokeWidth={1.75} size={14} aria-hidden="true" />}
-        <span>PDF</span>
-      </Button>
+        <span>PDF</span><ChevronDown size={12} aria-hidden="true" />
+      </Button></Popover.Trigger>
+      <Popover.Portal><Popover.Content className="result-picker pdf-picker" align="end" sideOffset={6} aria-label={pdfLabel}>
+        {(["warehouse", "full"] as const).map((edition) => (
+          <Popover.Close key={edition} asChild>
+            <button className="result-picker-option" type="button" onClick={() => handleExport("pdf", edition)}>
+              <FileText size={15} aria-hidden="true" />{t(`results.guide.${edition}`)}
+            </button>
+          </Popover.Close>
+        ))}
+      </Popover.Content></Popover.Portal>
+      </Popover.Root>
       </div>
     </section>
   );

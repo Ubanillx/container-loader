@@ -3,6 +3,7 @@ import type { PackOrder } from "./types";
 export const MIN_SUPPORT_RATIO = 0.8;
 export const PALLET_OVERHANG_PER_SIDE = 20;
 export const PACKING_EPS = 0.01;
+export const AUTO_QUANTITY_NOTICE = "自动数量为当前启发式策略找到的单柜可行数量，不是全局最优证明；实际装柜仍需现场复核";
 export const MAX_PACKING_ITEMS = 12000;
 export const MAX_AUTO_QUANTITY = 12000;
 export const PACK_ORDERS: PackOrder[] = ["bottom", "inside", "door", "side"];

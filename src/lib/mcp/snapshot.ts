@@ -30,12 +30,12 @@ const orientationList = (v: unknown) => Array.isArray(v) && v.length > 0 && v.le
 const all = (value: Record<string, unknown>, keys: string[], check: (v: unknown) => boolean) => keys.every((key) => check(value[key]));
 
 export function isOrderComparisonRow(row: unknown): row is OrderComparisonRow {
-  return isRecord(row) && packOrder(row.order) && all(row, ["containers", "unplaced"], integer) && nonnegative(row.loadRate);
+  return isRecord(row) && packOrder(row.order) && all(row, ["containers", "unplaced"], integer) && nonnegative(row.loadRate) && optional(row.loadable, bool);
 }
 
 export function isPlanOption(plan: unknown): plan is PlanOption {
   return isRecord(plan) && text(plan.desc) && integer(plan.total) && nonnegative(plan.loadRate) &&
-    optional(plan.loadable, bool) && optional(plan.recommended, bool);
+    optional(plan.loadable, bool) && optional(plan.orderLoadable, bool) && optional(plan.recommended, bool) && optional(plan.liftCount, integer);
 }
 const dimensions = (v: unknown) => isRecord(v) && all(v, ["l", "w", "h", "maxLoad", "doorW", "doorH"], nonnegative);
 const fleetOption = (v: unknown) => isRecord(v) && text(v.type) && (v.maxCount === null || integer(v.maxCount)) &&

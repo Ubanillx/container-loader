@@ -2,7 +2,7 @@ import { orientationFromItem } from "./manual";
 import { orientationDims } from "./orientation";
 import type { ContainerResult, Goods, OrientationCode, PackedItem, PackingAxis, PackOrder } from "./types";
 import { toMm } from "./units";
-import { loaderSequence } from "./loadingGuideRoute";
+import { loaderSequence, type EntryPath } from "./loadingGuideRoute";
 import { isWedgeItem, type ItemGeometry } from "./wedge";
 
 type GuidePosition = ItemGeometry;
@@ -13,6 +13,10 @@ export interface GuideStep {
   layer: number;
   name: string;
   count: number;
+  cumulative: number;
+  total: number;
+  itemIndices: number[];
+  firstEntry?: EntryPath;
   zFrom: number;
   zTo: number;
   height: number;
@@ -133,7 +137,11 @@ export function buildLoadingGuide(container: ContainerResult, _order: PackOrder,
     }
   }
 
-  const sequence = loaderSequence(preferred, container.spec);
+  const paths = new Map<PackedItem, EntryPath>();
+  const sequence = loaderSequence(preferred, container.spec, paths);
+  const itemIndices = new Map(container.items.map((item, index) => [item, index]));
+  const total = container.items.reduce((sum, item) => sum + item.count, 0);
+  let cumulative = total;
   const runs: { region: Region; items: PackedItem[] }[] = [];
   for (const item of sequence ?? preferred) {
     const region = regionOf.get(item)!;
@@ -179,11 +187,14 @@ export function buildLoadingGuide(container: ContainerResult, _order: PackOrder,
     const lengthSpacing = gridSpacing(xPositions, first.L), widthSpacing = gridSpacing(yPositions, first.W);
     const bounds = { ...positions[0] };
     for (const position of positions) extendBounds(bounds, position);
+    const count = items.reduce((sum, item) => sum + item.count, 0);
     steps.push({
       index: index + 1,
       layer: layerNumbers.get(z)!,
       name: first.name,
-      count: items.reduce((sum, item) => sum + item.count, 0),
+      count, cumulative, total,
+      itemIndices: items.map((item) => itemIndices.get(item)!),
+      firstEntry: sequence ? paths.get(first) : undefined,
       zFrom: z, zTo: z + first.H, height: first.H,
       orientation: region.orientation,
       dims: [first.L, first.W],
@@ -203,9 +214,22 @@ export function buildLoadingGuide(container: ContainerResult, _order: PackOrder,
       rects: positions.map(({ x, y, L, W }) => ({ x, y, w: L, h: W })),
       positions,
     });
+    cumulative -= count;
     deepestOutstandingLayer = Math.min(deepestOutstandingLayer, z);
   }
   return steps.reverse();
+}
+
+export interface ContainerGuide {
+  container: ContainerResult;
+  index: number;
+  steps: GuideStep[];
+  blocked: boolean;
+}
+
+export function containerGuide(container: ContainerResult, index: number, goods?: readonly Goods[], order: PackOrder = "inside"): ContainerGuide {
+  const steps = buildLoadingGuide(container, order, goods);
+  return { container, index, steps, blocked: Boolean(steps[0]?.accessWarning) };
 }
 
 function extendBounds(bounds: GuidePosition, position: GuidePosition) {

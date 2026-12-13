@@ -6,6 +6,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { colorForGood, shadedColor } from "@/lib/colors";
+import type { GuideSession } from "@/components/results/useGuideSession";
 import { registerViewerCapture } from "@/lib/viewerCapture";
 import type { ContainerSpec, Lang, PackedItem, PackingResult } from "@/lib/packing/types";
 import type { SelectionRef } from "@/lib/store";
@@ -29,6 +30,7 @@ import { createWedgeGeometry, wedgeGeometryKey } from "./wedgeGeometry";
  */
 
 export interface ViewerBuildOptions {
+  guideFrame?: GuideSession["frame"];
   result: PackingResult;
   activeIndex: number;
   shade: boolean;
@@ -377,7 +379,7 @@ class ViewerScene implements ViewerSceneController {
   private tempGeometries: THREE.BufferGeometry[] = [];
   private tempMaterials: THREE.Material[] = [];
   private tempTextures: THREE.Texture[] = [];
-  private dimensionCallouts: { group: THREE.Group; label: THREE.Sprite; direction: THREE.Vector3 }[] = [];
+  private dimensionCallouts: { group: THREE.Group; label: THREE.Sprite; anchor: THREE.Vector3; direction: THREE.Vector3 }[] = [];
   private readonly viewDirection = new THREE.Vector3();
   private readonly geometryCache = new Map<string, THREE.BufferGeometry>();
   private readonly materialCache = new Map<string, THREE.Material>();
@@ -752,8 +754,20 @@ class ViewerScene implements ViewerSceneController {
     if (this.dimensionCallouts.length) {
       this.camera.getWorldDirection(this.viewDirection);
       const scale = 18 * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / Math.max(1, this.canvas.clientHeight);
-      for (const { group, label, direction } of this.dimensionCallouts) {
+      this.camera.updateMatrixWorld();
+      const placed: THREE.Vector3[] = [];
+      for (const { group, label, anchor, direction } of this.dimensionCallouts) {
         group.visible = Math.abs(this.viewDirection.dot(direction)) < 0.92;
+        if (!group.visible) continue;
+        const point = anchor.clone().project(this.camera);
+        const width = this.canvas.clientWidth, height = this.canvas.clientHeight;
+        for (const other of placed) {
+          if (Math.abs(point.x - other.x) * width < 148 && Math.abs(point.y - other.y) * height < 42) {
+            point.y = other.y + 44 / Math.max(1, height);
+          }
+        }
+        placed.push(point);
+        label.position.copy(point).unproject(this.camera);
         label.scale.set(4 * scale, scale, 1);
       }
     }
@@ -893,14 +907,14 @@ class ViewerScene implements ViewerSceneController {
       group.add(lines);
       const map = this.pushTempTexture(createDimensionTexture(value, this.dark, lang));
       const label = new THREE.Sprite(this.pushTempMaterial(new THREE.SpriteMaterial({
-        map, sizeAttenuation: false, depthWrite: false, transparent: true,
+        map, sizeAttenuation: false, depthWrite: false, depthTest: false, transparent: true,
       })));
       label.position.copy(a).lerp(b, 0.5);
       label.renderOrder = 2;
       label.raycast = () => {};
       group.add(label);
       this.content.add(group);
-      this.dimensionCallouts.push({ group, label, direction });
+      this.dimensionCallouts.push({ group, label, anchor: label.position.clone(), direction });
     };
     addAxis(new THREE.Vector3(0, -34, w), new THREE.Vector3(l, -34, w), new THREE.Vector3(0, 0, 1), l);
     addAxis(new THREE.Vector3(l, -34, 0), new THREE.Vector3(l, -34, w), new THREE.Vector3(1, 0, 0), w);
@@ -1335,10 +1349,14 @@ class ViewerScene implements ViewerSceneController {
     containerWire.position.set(spec.l / 2, spec.h / 2, spec.w / 2);
     containerWire.raycast = () => {};
     this.content.add(containerWire);
-    this.addDimensions(spec, options.lang);
+    if (!options.guideFrame) this.addDimensions(spec, options.lang);
 
     // 托盘 / 箱体 + 名称标签
-    const selectedIndex = options.selection?.containerIdx === options.activeIndex ? options.selection.itemIdx : -1;
+    const frame = options.guideFrame;
+    const paletteStyle = frame && getComputedStyle(this.canvas);
+    const currentColor = paletteStyle?.getPropertyValue("--accent").trim();
+    const previousColor = paletteStyle?.getPropertyValue("--muted").trim();
+    const selectedIndex = !frame && options.selection?.containerIdx === options.activeIndex ? options.selection.itemIdx : -1;
     const selectedItem = items[selectedIndex];
     const fadedMaterials = new Map<string, THREE.Material>();
     const materialAtOpacity = (material: THREE.Material, opacity: number) => {
@@ -1356,13 +1374,14 @@ class ViewerScene implements ViewerSceneController {
     const cargoEdgeMaterial = this.pushTempMaterial(
       new THREE.LineBasicMaterial({ color: palette.cargoEdge, transparent: true, opacity: 0.25, depthWrite: false })
     );
-    const blocked = createNameOcclusionIndex(items);
+    const blocked = createNameOcclusionIndex(frame ? items.filter((_, i) => frame.done.has(i) || frame.current.has(i)) : items);
     let labelBudget = NAME_LABEL_LIMIT;
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
+      if (frame && !frame.done.has(index) && !frame.current.has(index)) continue;
       const color = colorForGood(Number(item.refId ?? item.colorKey ?? 0));
-      const baseColor = options.shade ? shadedColor(color, item) : color;
-      const opacity = selectedItem
+      const baseColor = frame ? (frame.current.has(index) ? currentColor : previousColor) || color : options.shade ? shadedColor(color, item) : color;
+      const opacity = frame ? (frame.current.has(index) ? 1 : 0.38) : selectedItem
         ? index === selectedIndex ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22
         : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.36;
       const addCargoPart = (height: number, bottom: number, material: THREE.Material, part: string, radius?: number) => {
@@ -1385,7 +1404,7 @@ class ViewerScene implements ViewerSceneController {
         addCargoPart(palletHeight, item.z, this.boxMaterial(9133620, 0.75, 0.08), "pallet", 3);
         const goodsHeight = Number(item.goodsH) || 0;
         if (item.wedgePallet) this.addWedgePallet(item, index, options.activeIndex,
-          (wedgeFlip) => materialAtOpacity(this.boxMaterial(options.shade ? shadedColor(color, { ...item, wedgeFlip }) : color), opacity),
+          (wedgeFlip) => materialAtOpacity(this.boxMaterial(!frame && options.shade ? shadedColor(color, { ...item, wedgeFlip }) : baseColor), opacity),
           materialAtOpacity(cargoEdgeMaterial, opacity), smallScene && opacity === 1);
         else addCargoPart(goodsHeight, item.z + palletHeight, this.boxMaterial(baseColor), "goods");
       } else {
@@ -1393,6 +1412,30 @@ class ViewerScene implements ViewerSceneController {
       }
 
       if (opacity === 1) labelBudget -= this.addNameLabels(item, index, options.activeIndex, blocked, labelBudget, index === selectedIndex);
+    }
+
+    if (frame?.step.firstEntry && paletteStyle) {
+      const { front, doorY, doorZ } = frame.step.firstEntry;
+      const first = frame.step.positions[0];
+      const center = (x: number, y: number, z: number) => new THREE.Vector3(x + first.L / 2, z + first.H / 2, y + first.W / 2);
+      const points = [center(spec.l + spec.w * 0.24, doorY, doorZ), center(front, doorY, doorZ), center(front, doorY, first.z),
+        center(front, first.y, first.z), center(first.x, first.y, first.z)];
+      const color = paletteStyle.getPropertyValue("--warn").trim();
+      const path = new THREE.Line(this.pushTemp(new THREE.BufferGeometry().setFromPoints(points)),
+        this.pushTempMaterial(new THREE.LineDashedMaterial({ color, dashSize: spec.l / 60, gapSize: spec.l / 150, depthTest: false, transparent: true })));
+      path.computeLineDistances();
+      path.renderOrder = 5;
+      this.content.add(path);
+      const end = points.at(-1)!;
+      const previous = points.findLast((point) => !point.equals(end))!;
+      const direction = end.clone().sub(previous).normalize();
+      const size = Math.min(spec.h, spec.w) * 0.045;
+      const tip = new THREE.Mesh(this.pushTemp(new THREE.ConeGeometry(size, 2.6 * size, 12)),
+        this.pushTempMaterial(new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true })));
+      tip.position.copy(end);
+      tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+      tip.renderOrder = 6;
+      this.content.add(tip);
     }
 
     // 选中框
@@ -1434,7 +1477,7 @@ class ViewerScene implements ViewerSceneController {
     const { minDistance, maxDistance, enableDamping } = this.controls;
     try {
       this.scene.background = new THREE.Color(0xffffff);
-      this.build({ ...current, result, activeIndex: index, mode: "single", selection: null, highlightSku: null }, false);
+      this.build({ ...current, result, activeIndex: index, mode: "single", selection: null, highlightSku: null, guideFrame: undefined }, false);
       this.setViewPreset("iso");
       return this.renderer.domElement.toDataURL("image/png");
     } catch {
@@ -1504,6 +1547,7 @@ class ViewerScene implements ViewerSceneController {
 }
 
 export interface UseViewerSceneOptions {
+  guideFrame?: GuideSession["frame"];
   canvasRef: RefObject<HTMLCanvasElement | null>;
   result: PackingResult | null;
   activeContainer: number;
@@ -1522,6 +1566,7 @@ export interface UseViewerSceneResult {
 
 export function useViewerScene({
   canvasRef,
+  guideFrame,
   result,
   activeContainer,
   viewScope,
@@ -1592,8 +1637,8 @@ export function useViewerScene({
       controller.clear();
       return;
     }
-    controller.build({ result, activeIndex: activeContainer, mode: viewScope, shade, selection, highlightSku, lang }, darkRef.current);
-  }, [result, activeContainer, viewScope, shade, selection, highlightSku, lang, themeTick]);
+    controller.build({ result, activeIndex: activeContainer, mode: viewScope, shade, selection, highlightSku, lang, guideFrame }, darkRef.current);
+  }, [result, activeContainer, viewScope, shade, selection, highlightSku, lang, guideFrame, themeTick]);
 
   const requestResize = useCallback(() => {
     controllerRef.current?.resize();

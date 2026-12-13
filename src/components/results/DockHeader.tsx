@@ -9,7 +9,8 @@ import { useAppStore } from "@/lib/store";
 import { displayKg, percent } from "./resultMetrics";
 import { describeCg, type deriveResultMetrics } from "./resultMetrics";
 
-export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metrics, guideWarned = false, onToggle, onToggleMax }: {
+export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metrics, stale, guideWarned = false, onToggle, onToggleMax }: {
+  stale?: boolean;
   tab: DockTab;
   collapsed: boolean;
   maximized: boolean;
@@ -23,6 +24,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
 }) {
   const { t, lang } = useT();
   const result = useAppStore((s) => s.result);
+  const mobile = useAppStore((s) => s.isMobile);
   const activeContainer = useAppStore((s) => s.activeContainer);
   const isOverview = useAppStore((s) => s.viewScope === "all" && (s.result?.containers.length ?? 0) > 1);
   const detailCollapsed = useAppStore((s) => s.detailCollapsed);
@@ -52,18 +54,19 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
       {scope && <div className="dock-scope" title={scope}>{scope}</div>}
       <Tabs.List className="dock-tablist" aria-label={t("results.evidenceTitle")}>
         {(Object.keys(tabLabels) as DockTab[]).map((value) => {
-          const count = counts[value].toLocaleString(lang);
+          const count = stale ? "—" : counts[value].toLocaleString(lang);
           const [prefix, suffix] = t(tabLabels[value]).split("{n}");
           const warning = (value === "warnings" && counts.warnings > 0) || (value === "guide" && guideWarned);
           const unplaced = value === "unplaced" && counts.unplaced > 0;
           return <Tabs.Trigger className="dock-tab" key={value} value={value} aria-label={t(tabLabels[value], { n: count })}>
             {warning && <TriangleAlert size={13} aria-hidden="true" />}
-            {prefix.trimEnd()}{suffix !== undefined && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{count}</span>}{suffix}
+            {mobile && value !== "summary" ? t(`results.guide.tab.${value}`) : prefix.trimEnd()}
+            {suffix !== undefined && (!mobile || warning || unplaced) && <span className={`dock-badge${warning ? " dock-badge-warn" : unplaced ? " dock-badge-danger" : ""}`}>{count}</span>}{suffix}
           </Tabs.Trigger>;
         })}
       </Tabs.List>
       <div className="dock-summary-bar" hidden={!collapsed}>
-        {isOverview ? <>
+        {stale ? <span className="stat-warning">{t("setup.sourceStale")}</span> : <>{isOverview ? <>
           <span>{t("results.fleetAverageLoad")} {percent(averageLoad)}</span>
           <span>{t("results.fleetKnownWeight")} {displayKg(totalWeight)} / {displayKg(maxWeight)} kg</span>
         </> : <>
@@ -73,6 +76,7 @@ export function DockHeader({ tab, collapsed, maximized, canExpand, counts, metri
         <span className={counts.warnings ? "stat-warning" : undefined}>{counts.warnings > 0 && <TriangleAlert size={12} aria-hidden="true" />}{t("results.tabWarnings", { n: counts.warnings.toLocaleString(lang) })}</span>
         <span>{t("results.barRows", { n: counts.detail.toLocaleString(lang) })}</span>
         <span className={metrics.activeMissingCount ? "stat-warning" : undefined}>{t("results.barMissingWeight", { n: (isOverview ? metrics.missingCount : metrics.activeMissingCount).toLocaleString(lang) })}</span>
+        </>}
       </div>
       <div className="dock-tools" data-tab={tab}>
         <Button id="btnDetailToggle" type="button" size="xs" variant="ghost" aria-expanded={!detailCollapsed}

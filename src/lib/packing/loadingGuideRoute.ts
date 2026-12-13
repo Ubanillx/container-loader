@@ -4,6 +4,11 @@ import type { ContainerSpec, PackedItem, PackingAxis } from "./types";
 import { isWedgeItem, sweptPrismsOverlap } from "./wedge";
 
 const EPS = PACKING_EPS;
+export interface EntryPath {
+  front: number;
+  doorY: number;
+  doorZ: number;
+}
 const intersects = (a: HashBox, b: HashBox) =>
   Math.min(a.x + a.L, b.x + b.L) - Math.max(a.x, b.x) > EPS &&
   Math.min(a.y + a.W, b.y + b.W) - Math.max(a.y, b.y) > EPS &&
@@ -47,7 +52,7 @@ function insertionCandidates(item: PackedItem, spec: ContainerSpec, laneY: numbe
 
 /** Picks the lift front with the fewest blockers that can enter later. */
 function insertionBlockers(item: PackedItem, spec: ContainerSpec, doorY: number, doorZ: number, hash: SpatialHash,
-  next: PackedItem | undefined, supports: Set<PackedItem>): Set<PackedItem> | null {
+  next: PackedItem | undefined, supports: Set<PackedItem>, paths?: Map<PackedItem, EntryPath>): Set<PackedItem> | null {
   const query = (sweep: InsertionSweep) => {
     const moving = { ...item, ...sweep.start };
     const shaped = isWedgeItem(item);
@@ -56,6 +61,7 @@ function insertionBlockers(item: PackedItem, spec: ContainerSpec, doorY: number,
   };
   const aligned = Math.abs(doorY - item.y) <= EPS && Math.abs(doorZ - item.z) <= EPS;
   if (aligned) {
+    paths?.set(item, { front: spec.l - item.L, doorY, doorZ });
     const blockers = new Set(query({ volume: { ...item, L: (next?.x ?? spec.l) - item.x }, start: item,
       axis: "x", from: 0, to: (next?.x ?? spec.l) - item.x }));
     if (next) blockers.add(next);
@@ -66,7 +72,11 @@ function insertionBlockers(item: PackedItem, spec: ContainerSpec, doorY: number,
     // Follow its approach, then continue straight along the lane from its spot.
     const blockers = new Set(query({ volume: { ...item, L: next.x + next.L - item.x }, start: item,
       axis: "x", from: 0, to: next.x + next.L - item.x }));
-    if (![...blockers].some((other) => supports.has(other))) return blockers;
+    if (![...blockers].some((other) => supports.has(other))) {
+      const shared = paths?.get(next);
+      if (shared) paths?.set(item, shared);
+      return blockers;
+    }
   }
   let best: Set<PackedItem> | null = null;
   const laneY = Math.min(doorY, item.y), laneW = item.W + Math.abs(doorY - item.y);
@@ -85,14 +95,17 @@ function insertionBlockers(item: PackedItem, spec: ContainerSpec, doorY: number,
       }
       if (blockedByPrerequisite || (best && blocks.size >= best.size)) break;
     }
-    if (!blockedByPrerequisite && (!best || blocks.size < best.size)) best = blocks;
+    if (!blockedByPrerequisite && (!best || blocks.size < best.size)) {
+      best = blocks;
+      paths?.set(item, { front, doorY, doorZ });
+    }
     if (best?.size === 0) break;
   }
   return best;
 }
 
 /** Keep the preferred guide order unless a support or an insertion sweep forces an earlier step. */
-export function loaderSequence(items: PackedItem[], spec: ContainerSpec): PackedItem[] | null {
+export function loaderSequence(items: PackedItem[], spec: ContainerSpec, paths?: Map<PackedItem, EntryPath>): PackedItem[] | null {
   const hash = new SpatialHash(Math.max(250, spec.l / 48, spec.w / 12, spec.h / 12));
   const ranks = new Map(items.map((item, index) => [item, index]));
   const prerequisites = items.map(() => new Set<number>());
@@ -132,7 +145,7 @@ export function loaderSequence(items: PackedItem[], spec: ContainerSpec): Packed
     const supports = new Set(supportState.hasWedge ? packingSupport(supportState, item).supporters.map(({ box }) => box) :
       item.z > EPS ? hash.boxSupports(item) : []);
     for (const support of supports) prerequisites[index].add(ranks.get(support)!);
-    const blockers = insertionBlockers(item, spec, doorY, doorZ, hash, nextInRow.get(item), supports);
+    const blockers = insertionBlockers(item, spec, doorY, doorZ, hash, nextInRow.get(item), supports, paths);
     if (!blockers) return null;
     for (const other of blockers) {
       if (supports.has(other) || ++checks > 1_000_000) return null;

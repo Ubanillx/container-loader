@@ -57,7 +57,7 @@ export function Hud({ result, activeContainer, isOverview = false }: { result: P
             <div className="metric-fill" style={{ width: barPercent(isOverview ? averageLoad : metrics.activeSpaceRate) }} />
           </div>
         </div>
-        <div className="hud-metric"><span>{isOverview ? t("results.fleetLoadedLabel") : t("viewer.boxesPlaced")}</span>
+        <div className="hud-metric"><span>{t("results.guide.plannedLabel")}</span>
           <strong>{(isOverview ? metrics.loadedBoxes : metrics.activeLoadedBoxes).toLocaleString()}</strong></div>
       </div>
       <div className="hud-weight">

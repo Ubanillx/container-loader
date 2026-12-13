@@ -1,6 +1,6 @@
 import type { GuideLayer, GuideStep } from "@/lib/packing/loadingGuide";
 import type { GuideDiagram } from "@/lib/packing/loadingGuideDiagram";
-import type { Lang } from "@/lib/packing/types";
+import type { ContainerSpec, Lang } from "@/lib/packing/types";
 import { translate } from "./translate";
 
 function guideTranslator(lang: Lang) {
@@ -10,13 +10,25 @@ function guideTranslator(lang: Lang) {
 export function loadingGuideSummary(lang: Lang, layers: readonly GuideLayer[]) {
   const t = guideTranslator(lang);
   const n = layers.reduce((sum, layer) => sum + layer.count, 0);
-  return t(lang === "en" ? "summaryEnglish" : "summary", {
+  const blocked = layers.some((layer) => layer.steps.some((step) => step.accessWarning));
+  return t(blocked ? "reviewSummary" : lang === "en" ? "summaryEnglish" : "summary", {
     n,
     layers: layers.length,
     ...(lang === "en" && { boxes: t(n === 1 ? "oneBox" : "manyBoxes", { n }),
       levels: t(layers.length === 1 ? "oneLayer" : "manyLayers", { n: layers.length }) }),
     top: formatMm(lang, layers.reduce((height, { bounds }) => Math.max(height, bounds.z + bounds.H), 0)),
   });
+}
+
+export function loadingGuideClearance(lang: Lang, spec: ContainerSpec, steps: readonly GuideStep[]) {
+  const t = guideTranslator(lang);
+  const height = steps.reduce((max, step) => Math.max(max, step.zTo), 0);
+  const door = spec.doorH || spec.h;
+  if (steps[0]?.accessWarning) {
+    return height > door ? t("reviewHeight", { door: formatMm(lang, door), delta: formatMm(lang, height - door) }) : "";
+  }
+  return t("clearance", { door: formatMm(lang, door), roof: formatMm(lang, spec.h - height),
+    lifts: steps.reduce((n, step) => n + (step.liftInside ? step.positions.length : 0), 0) });
 }
 
 function formatMm(lang: Lang, value: number) {
@@ -51,7 +63,7 @@ export function loadingGuideImageLabel(lang: Lang, steps: readonly GuideStep[], 
   return [base, ...patterns].join(" ");
 }
 
-export function loadingGuideStepText(lang: Lang, step: GuideStep) {
+export function loadingGuideStepText(lang: Lang, step: GuideStep, spec?: ContainerSpec) {
   const t = guideTranslator(lang);
   const format = (n: number) => formatMm(lang, n);
   const { orientation } = step;
@@ -79,10 +91,16 @@ export function loadingGuideStepText(lang: Lang, step: GuideStep) {
       rowLines: t(step.rows === 1 ? "oneRow" : "manyRows", { n: step.rows }) }),
   });
   const pattern = loadingGuidePattern(lang, step);
+  const entry = step.firstEntry;
+  const inset = entry && spec ? spec.l - entry.front - step.dims[0] : 0;
+  const lift = entry && spec && step.liftInside ? t(inset > 0.01 ? "liftDistance" : "liftAtDoor", {
+    lift: format(step.zFrom - entry.doorZ), inset: format(inset),
+  }) : t("liftInside");
   return {
-    index: t("step", { n: step.index }),
+    index: step.accessWarning ? "" : t("step", { n: step.index }),
+    progress: step.accessWarning ? "" : t("progress", { n: step.cumulative, total: step.total, left: step.total - step.cumulative }),
     heading: t(lang === "en" && step.count === 1 ? "countOne" : "count", { n: step.count, name: step.name }),
-    layer: t("layer", { n: step.layer, from: format(step.zFrom), to: format(step.zTo), height: format(step.height) }),
+    layer: t("layer", { n: step.layer, from: format(step.zFrom), to: format(step.zTo) }),
     warning: step.accessWarning ? t("accessWarning") : undefined,
     instructions: step.accessWarning ? [] : [
       `${pose} ${t(pallets ? "palletFootprint" : "footprint", { l: format(step.dims[0]), w: format(step.dims[1]) })}`,
@@ -90,8 +108,8 @@ export function loadingGuideStepText(lang: Lang, step: GuideStep) {
       `${t(step.from)} ${position}`,
       ...(pattern ? [pattern] : []),
     ],
-    notes: [
-      step.clearDoor && t("clearDoor"), step.liftInside && t("liftInside"),
+    notes: step.accessWarning ? [] : [
+      step.clearDoor && t("clearDoor"), step.liftInside && lift,
       wedge?.pairSteps.length && t(wedge.flipped ? "wedgePairAfter" : "wedgePairBefore", { steps: wedge.pairSteps.join(", ") }),
       step.note && t(lang === "en" && step.count === 1 ? "endFillOne" : step.note, { n: step.count }),
       step.shaped && !wedge && t("shape"), step.zFrom > 0 && t("support")]

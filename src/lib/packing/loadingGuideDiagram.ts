@@ -6,12 +6,54 @@ export const GUIDE_DIAGRAM_WIDTH = 240;
 export const GUIDE_DIAGRAM_HEIGHT = 160;
 
 type Point = [x: number, y: number];
-type Stroke = "frame" | "door" | "done" | "active";
-type Fill = "done" | "light" | "medium" | "strong";
+type Stroke = "frame" | "door" | "done" | "active" | "clearance";
+type Fill = "done" | "light" | "medium" | "strong" | "clearance";
+export type GuideShape = { points: Point[]; stroke: Stroke; fill?: Fill; open?: boolean };
 export interface GuideDiagram {
-  shapes: { points: Point[]; stroke: Stroke; fill?: Fill; open?: boolean }[];
+  shapes: GuideShape[];
   labels: { at: Point; value: number }[];
   door: Point;
+}
+
+/** Viewed from the door, the left wall is y=0. In plan view the door is on
+ * the right, so that wall runs along the bottom of the drawing. */
+export function buildGuideViews(spec: ContainerSpec, steps: readonly GuideStep[], step: GuideStep): GuideShape[] {
+  const shapes: GuideShape[] = [];
+  const topScale = Math.min(152 / spec.l, 59 / spec.w);
+  const doorScale = Math.min(63 / spec.w, 59 / spec.h);
+  const left = 81 - topScale * spec.l / 2;
+  const doorLeft = 202 - doorScale * spec.w / 2;
+  const rectangle = (x: number, y: number, width: number, height: number, stroke: Stroke, fill?: Fill) => {
+    shapes.push({ points: [[x, y], [x + width, y], [x + width, y - height], [x, y - height]], stroke, fill });
+  };
+  const floor = 63;
+  const top = (item: GuideStep["bounds"], stroke: Stroke, fill?: Fill) =>
+    rectangle(left + item.x * topScale, floor - item.y * topScale, item.L * topScale, item.W * topScale, stroke, fill);
+  const front = (item: GuideStep["bounds"], stroke: Stroke, fill?: Fill) =>
+    rectangle(doorLeft + item.y * doorScale, floor - item.z * doorScale, item.W * doorScale, item.H * doorScale, stroke, fill);
+  rectangle(left, floor, spec.l * topScale, spec.w * topScale, "frame");
+  rectangle(doorLeft, floor, spec.w * doorScale, spec.h * doorScale, "frame");
+  for (const part of steps) {
+    if (part.index >= step.index) break;
+    for (const item of part.regular && !part.shaped ? [part.bounds] : part.positions) {
+      if (part.layer === step.layer) top(item, "done", "done");
+      front(item, "done", "done");
+    }
+  }
+  const entry = step.firstEntry;
+  if (entry && (step.clearDoor || step.liftInside)) {
+    top({ ...step.positions[0], x: entry.front, y: entry.doorY, L: spec.l - entry.front }, "clearance", "clearance");
+  }
+  for (const item of step.positions) {
+    top(item, "active", "medium");
+    front(item, "active", "medium");
+  }
+  const doorX = left + spec.l * topScale;
+  const y = floor - spec.w * topScale / 2;
+  shapes.push({ points: [[doorX + 6, y], [doorX - 6, y], [doorX - 2, y - 3], [doorX - 6, y], [doorX - 2, y + 3]], stroke: "active", open: true });
+  const header = floor - (spec.doorH || spec.h) * doorScale;
+  shapes.push({ points: [[doorLeft, header], [doorLeft + spec.w * doorScale, header]], stroke: "door", open: true });
+  return shapes;
 }
 
 export function buildGuideDiagram(spec: ContainerSpec, layers: readonly GuideLayer[], step?: GuideStep): GuideDiagram {

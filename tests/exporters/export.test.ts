@@ -61,6 +61,7 @@ describe("shared export model", () => {
     expect(blocked.result.containers[0].warnings).toEqual([]);
     const model = buildExportModel("en", blocked.result, blocked.goods);
     expect(model.containers[0]).toMatchObject({ status: "Review", needsReview: true });
+    expect(model.warnings.some(({ message }) => message.includes("Loading access warning"))).toBe(true);
     expect(model.totals.needsReview).toBe(true);
   });
 
@@ -301,14 +302,20 @@ describe("PDF drawing", () => {
       expect(pdf.save).toHaveBeenCalledWith("container_loading_guide.pdf");
 
       bodyPages.length = 0;
+      await exportPdf("en", exportResult, goods, "inside", "warehouse");
+      expect(bodyPages.flat()).toContain("Cargo checklist");
+      expect(bodyPages.flat()).not.toContain("Cargo Breakdown");
+      expect(pdf.save).toHaveBeenCalledWith("warehouse_loading_guide.pdf");
+      bodyPages.length = 0;
+      footers.length = 0;
       const lowDoor = containerSpec("40HQ", { l: 1200, w: 400, h: 800, doorW: 400, doorH: 400 });
       const fourBoxes = makeGood({ l: 600, w: 400, h: 400, qty: 4 });
       const blocked = runPackingJob(makeJob([fourBoxes], lowDoor, { order: "inside", lang: "en" }));
       await exportPdf("en", blocked.result, blocked.goods);
       const blockedReport = bodyPages.flat();
       expect(blockedReport.join(" ")).toContain("Loading access warning: No clear loading sequence could be verified");
-      // Steps are listed even for a warned plan; only their verified instructions are withheld.
-      expect(blockedReport.some((line) => line.includes("Step 1"))).toBe(true);
+      expect(blockedReport.some((line) => line.includes("Step 1"))).toBe(false);
+      expect(footers.filter((line) => line.includes("Hold loading"))).toHaveLength(bodyPages.length);
       expect(blockedReport.join(" ")).not.toContain("across the width.");
     } finally {
       registerViewerCapture(null);

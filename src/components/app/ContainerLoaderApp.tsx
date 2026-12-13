@@ -20,6 +20,8 @@ import { GoodsPanel } from "@/components/goods/GoodsPanel";
 import { ManualPanel } from "@/components/manual/ManualPanel";
 import { Viewer3D } from "@/components/viewer/Viewer3D";
 import { ResultsDock } from "@/components/results/ResultsDock";
+import { GuideStatus } from "@/components/results/LoadingGuide";
+import { useGuideSession } from "@/components/results/useGuideSession";
 import { ContainerSwitcher } from "@/components/results/ContainerSwitcher";
 import { FleetSummaryBar } from "@/components/results/FleetSummaryBar";
 import { deriveSkuDistribution } from "@/components/results/skuDistribution";
@@ -65,6 +67,7 @@ export function ContainerLoaderApp() {
   const [unplacedTarget, setUnplacedTarget] = useState<{ id: number | null } | null>(null);
   const [detailTarget, setDetailTarget] = useState<{ id: number } | null>(null);
   const distribution = useMemo(() => deriveSkuDistribution(result), [result]);
+  const guideControl = useGuideSession();
   const urlLang = parseLang(useSearchParams().get("lang"));
 
   useEffect(() => {
@@ -185,7 +188,7 @@ export function ContainerLoaderApp() {
               </div>
             ) : null}
             <Tabs.Content value="goods" forceMount className="rail-goods" role={mode === "auto" ? "presentation" : undefined}>
-              <GoodsPanel onCollapse={collapseLeft} distribution={distribution.skus} onShowContainer={showSkuInContainer} onShowUnplaced={showUnplaced} />
+            <GoodsPanel stale={guideControl.stale} onCollapse={collapseLeft} distribution={distribution.skus} onShowContainer={showSkuInContainer} onShowUnplaced={showUnplaced} />
             </Tabs.Content>
             {mode === "manual" ? <Tabs.Content value="manual" forceMount className="rail-manual"><ManualPanel /></Tabs.Content> : null}
           </Tabs.Root>
@@ -199,16 +202,23 @@ export function ContainerLoaderApp() {
         <div className="stage-column">
           {result && <div className="stage-result-bar">
             <FleetSummaryBar result={result} unplacedCount={distribution.unplacedCount} onShowUnplaced={() => showUnplaced()} />
-            <ContainerSwitcher containers={result.containers} />
+            <div className="stage-current">
+              <ContainerSwitcher containers={result.containers} />
+              <GuideStatus control={guideControl} open={() => {
+                useLayoutStore.setState({ dockTab: "guide", dockCollapsed: false });
+                setRevealDock(true);
+                if (isMobile) useAppStore.getState().setMobilePanel("result");
+              }} />
+            </div>
           </div>}
           <div id="midCol" role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-preview" : undefined}>
-            {result && result.containers.length > 0 ? <Viewer3D distribution={distribution.skus}
+            {result && result.containers.length > 0 ? <Viewer3D distribution={distribution.skus} guideFrame={guideControl.frame}
               onShowContainer={(id, index) => showSkuInContainer(id, index, true)} onShowUnplaced={showUnplaced} /> : <EmptyHint noPlacement={!!result} />}
           </div>
           {result ? <Splitter className="splitter-dock" orientation="horizontal" reverse targetRef={workspaceRef} cssVar="--dock-h"
             value={layout.dockHeight} {...layout.dock} collapsed={layout.dockCollapsed} collapseBelow={DOCK_SNAP} disabled={!layout.dock.fits}
             onCommit={layout.resizeDock} onCollapse={layout.toggleDock} ariaControls="evidenceDock" ariaLabel={t("layout.dockResize")} /> : null}
-          <ResultsDock collapsed={layout.dockCollapsed} maximized={layout.dockMax} canExpand={layout.dock.fits || revealDock} onToggle={layout.toggleDock}
+          <ResultsDock control={guideControl} collapsed={layout.dockCollapsed} maximized={layout.dockMax} canExpand={layout.dock.fits || revealDock} onToggle={layout.toggleDock}
             onToggleMax={layout.toggleDockMax} onSelectGood={selectGood} onEditGood={editGood} distribution={distribution} unplacedTarget={unplacedTarget} />
           <ComputingOverlay />
         </div>
@@ -217,7 +227,7 @@ export function ContainerLoaderApp() {
       <div className="mcp-toast-region" role="status" aria-live="polite">
         {mcpToast && <div className="mcp-toast"><CircleCheck size={16} aria-hidden="true" />{t("lab.mcpToast", { tool: t(`lab.tool.${mcpToast.sourceTool}`) })}</div>}
       </div>
-      {isMobile ? <MobileActionDock /> : null}
+      {isMobile ? <MobileActionDock control={guideControl} /> : null}
     </div>
   );
 }

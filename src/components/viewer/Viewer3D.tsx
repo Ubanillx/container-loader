@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Hand } from "lucide-react";
 import type { SkuDistribution } from "@/components/results/skuDistribution";
+import type { GuideSession } from "@/components/results/useGuideSession";
 import { Separator } from "@/components/ui/Separator";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
@@ -22,7 +23,8 @@ const LEGEND = [
   { key: "legendGrid", className: "legend-grid" },
 ];
 
-export function Viewer3D({ distribution, onShowContainer, onShowUnplaced }: {
+export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideFrame }: {
+  guideFrame?: GuideSession["frame"];
   distribution: Map<number, SkuDistribution>;
   onShowContainer: (id: number, index: number) => void;
   onShowUnplaced: (id: number) => void;
@@ -51,7 +53,7 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced }: {
   const sku = selectedGoodId === null ? undefined : distribution.get(selectedGoodId);
   const highlightSku = isOverview ? (sku?.containers.size ? selectedGoodId : null)
     : sku?.containers.has(activeContainer) ? selectedGoodId : null;
-  const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, viewScope: isOverview ? "all" : "single", shade, selection, highlightSku, lang });
+  const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, viewScope: isOverview ? "all" : "single", shade, selection, highlightSku, lang, guideFrame });
   usePicking({ canvasRef, controllerRef, activeContainer, setSelection, onPickContainer: setActiveContainer });
 
   useEffect(() => {
@@ -98,13 +100,18 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced }: {
       )}
       <div id="canvasWrap" className="canvas-wrap">
         <canvas id="canvas3d" ref={canvasRef} aria-label={t("viewer.title")} />
-        <Hud result={result} activeContainer={activeContainer} isOverview={isOverview} />
+        {guideFrame ? <div className="guide-hud" aria-live="polite">
+          <strong>{t("results.guide.step", { n: guideFrame.step.index })} · {guideFrame.step.name} × {guideFrame.step.count}</strong>
+          <span>{t("results.guide.path")}</span>
+        </div> : <Hud result={result} activeContainer={activeContainer} isOverview={isOverview} />}
+        {!guideFrame && <>
         <div className="viewer-legend" title={stripLeadingEmoji(t("viewer.hintDesktop"))}>
           {LEGEND.map(({ key, className }) => <span className="legend-chip" key={key}><span className={`dot ${className}`} />{t(`viewer.${key}`)}</span>)}
         </div>
         <div className="canvas-gesture-hint">
           <Hand size={12} strokeWidth={1.75} aria-hidden="true" /> {t("viewer.hintMobile")}
         </div>
+        </>}
         <div className="viewport-toolbar" role="group" aria-label={t("viewer.controls")}>
           {PRESETS.map((view) => (
             <Button key={view} size="xs" variant="ghost" aria-pressed={preset === view} onClick={() => {
@@ -112,13 +119,13 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced }: {
               setPreset(view);
             }}>{t(`viewer.preset.${view}`)}</Button>
           ))}
-          <Separator orientation="vertical" className="viewport-divider" />
+          {!guideFrame && <><Separator orientation="vertical" className="viewport-divider" />
           <label className="viewport-shade" title={t("viewer.legendShadeTitle")}>
-            <span>{t("viewer.legendShade")}</span>
+            <span>{t(isMobile ? "results.guide.shortShade" : "viewer.legendShade")}</span>
             <Switch ariaLabel={t("viewer.legendShade")} checked={shade} onCheckedChange={setShade} />
-          </label>
+          </label></>}
         </div>
-        <PickInfo result={result} activeContainer={activeContainer} selection={selection} isOverview={isOverview} />
+        {!guideFrame && <PickInfo result={result} activeContainer={activeContainer} selection={selection} isOverview={isOverview} />}
       </div>
     </section>
   );

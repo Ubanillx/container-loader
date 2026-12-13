@@ -1,7 +1,8 @@
 import { deriveResultMetrics } from "@/components/results/resultMetrics";
 import { translate } from "@/lib/i18n/translate";
 import { classifyUnplacedReason } from "@/lib/packing/unplacedReason";
-import { buildLoadingGuide } from "@/lib/packing/loadingGuide";
+import { containerGuide, type ContainerGuide } from "@/lib/packing/loadingGuide";
+import { AUTO_QUANTITY_NOTICE } from "@/lib/packing/constants";
 import { localizePackingWarning } from "@/lib/i18n/packingWarnings";
 import type { Goods, Lang, PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
 import { isWedgeShape, itemVolume, wedgeDimensions } from "@/lib/packing/wedge";
@@ -24,11 +25,12 @@ interface UnplacedGroup {
   reason: string;
 }
 
-export function buildExportModel(lang: Lang, result: PackingResult, goods?: Goods[]) {
+export function buildExportModel(lang: Lang, result: PackingResult, goods?: Goods[], guides?: ContainerGuide[]) {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
   const goodsById = new Map(goods?.map((good) => [good.id, good]));
   const localWarning = (message: string) => localizePackingWarning(lang, message);
-  const warnings = (result.warnings ?? []).map((message) => ({ scope: t("exportFleetScope"), message: localWarning(message) }));
+  const warnings = (result.warnings ?? []).filter((message) => message !== AUTO_QUANTITY_NOTICE)
+    .map((message) => ({ scope: t("exportFleetScope"), message: localWarning(message) }));
 
   const includeKg = (grams: number | undefined) => grams === undefined ? null : roundKg(grams);
   const containers = result.containers.map((container, index) => {
@@ -36,9 +38,8 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
     const spec = container.spec ?? result.spec;
     const balance = container.weightBalance;
     const containerWarnings = (container.warnings ?? []).map(localWarning);
-    // A layout whose entry path the guide cannot verify is not "normal": the guide
-    // withholds its walk-through and prints an access warning for this container.
-    const guideWarned = Boolean(buildLoadingGuide(container, "inside", goods ?? [])[0]?.accessWarning);
+    const guide = guides?.[index] ?? containerGuide(container, index, goods, result.wonOrder);
+    if (guide.blocked) containerWarnings.push(t("guide.accessWarning"));
     for (const message of containerWarnings) {
       warnings.push({ scope: t("containerNumber", { n: containerNo }), message });
     }
@@ -61,8 +62,8 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
       cgOffsetXmm: balance ? Math.round(balance.cg.x - spec.l / 2) : null,
       cgOffsetYmm: balance ? Math.round(balance.cg.y - spec.w / 2) : null,
       warnings: [...containerWarnings],
-      needsReview: containerWarnings.length > 0 || guideWarned,
-      status: t(containerWarnings.length || guideWarned ? "xlsStatusReview" : "xlsStatusNormal"),
+      needsReview: containerWarnings.length > 0,
+      status: t(containerWarnings.length ? "xlsStatusReview" : "xlsStatusNormal"),
     };
   });
 

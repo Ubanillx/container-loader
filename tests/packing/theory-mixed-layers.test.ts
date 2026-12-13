@@ -51,34 +51,90 @@ describe("混层理论容量与实装共用候选", () => {
     });
   }
 
-  it("空数量和 0 使用可执行的 138 箱方案，保留 146／138／132 菜单", () => {
+  it("空数量和 0 使用可执行的 144 箱方案，保留 146／144／138 菜单", () => {
     for (const qty of ["", 0] as const) {
       const { result, goods } = runPackingJob(makeJob([mixedGood(qty)], spec, { order: "inside" }));
-      expect(result.autoFilled?.qty).toBe(138);
+      expect(result.autoFilled?.qty).toBe(144);
       expect(result._planSel).toBe(1);
       expect(result._plans?.map(({ total, loadable, recommended }) => [total, loadable, recommended]))
-        .toEqual([[146, false, false], [138, true, true], [132, true, false]]);
+        .toEqual([[146, false, false], [144, true, true], [138, true, false]]);
       expect(result.containers).toHaveLength(1);
       const [container] = result.containers;
-      expect(container.items).toHaveLength(138);
+      expect(container.items).toHaveLength(144);
       expect(result.unplaced).toEqual([]);
-      expect(loaderSequence(container.items, container.spec)).toHaveLength(138);
+      expect(loaderSequence(container.items, container.spec)).toHaveLength(144);
       const steps = buildLoadingGuide(container, "inside", goods);
-      expect(steps).toHaveLength(6);
+      expect(steps).toHaveLength(12);
       expect(steps.some(({ accessWarning }) => accessWarning)).toBe(false);
     }
   });
 
-  it("单柜源柜队入口采用同一个 138 箱推荐方案", () => {
+  it("按实际工作台的六朝向生成门端留位，逐箱复核装入路径、支撑和承重", () => {
+    const good = mixedGood(0);
+    delete good.allowedOrientations;
+    const { result, goods } = runPackingJob({ ...makeJob([good], spec, { order: "inside" }), palletCartonRules: true });
+    const [container] = result.containers;
+    expect(result._plans?.map((plan) => plan.liftCount)).toEqual([undefined, 22, 0]);
+    expect(container.usedWeight).toBe(4968000);
+    const steps = buildLoadingGuide(container, "inside", goods);
+    const positions = steps.flatMap((step) => step.positions);
+    expect(positions).toHaveLength(144);
+    expect(positions.filter((p) => p.z === 2200 && p.L === 760 && p.W === 1440)).toHaveLength(1);
+    const prior: typeof container.items = [];
+    for (const position of positions) {
+      const { x, y, z, L, W, H } = position;
+      const doorZ = Math.min(z, spec.doorH - H);
+      const blocked = prior.some((b) => b.y < y + W && b.y + b.W > y && b.z < z + H &&
+        ((b.x + b.L > spec.l - L && b.z + b.H > doorZ) || (b.x + b.L > x && b.z + b.H > z)));
+      expect(blocked).toBe(false);
+      prior.push(container.items.find((b) => b.x === x && b.y === y && b.z === z)!);
+      expect(revalidateContainer({ items: prior }, spec, 0).ok).toBe(true);
+    }
+    expect(new Set(prior).size).toBe(container.items.length);
+  });
+
+  it("固定需求可选低举升方案，139–144 箱优先使用已验证的单柜布局", () => {
+    for (const qty of [138, 139, 140, 141, 142, 143, 144]) {
+      const { result } = runPackingJob({ ...makeJob([mixedGood(qty)], spec), palletCartonRules: true });
+      expect(result._planSel).toBe(qty === 138 ? 2 : 1);
+      expect(result.containers).toHaveLength(1);
+      expect(loaderSequence(result.containers[0].items, spec)).toHaveLength(qty);
+    }
+  });
+
+  it("固定 143 箱显式选择大容量卡，在相同装量下优先验证过入柜路径的顺序", () => {
+    const good = mixedGood(143);
+    delete good.allowedOrientations;
+    const job = makeJob([good], spec, { order: "door" });
+    const { result } = runPackingJob({ ...job, palletCartonRules: true, explicitPlanSelection: true });
+    expect(result._planSel).toBe(0);
+    expect(result._plans?.[0]).toMatchObject({ total: 146, loadable: false, orderLoadable: true });
+    expect(result.orderComparison?.find((row) => row.order === "door")?.loadable).toBe(false);
+    expect(result.orderComparison?.find((row) => row.order === result.wonOrder)?.loadable).toBe(true);
+    expect(loaderSequence(result.containers[0].items, spec)).toHaveLength(143);
+  });
+
+  it("柜门调整遵守缩放后的尺寸、批准朝向和实际门高", () => {
+    const scaled = { ...spec, l: spec.l / 2, w: spec.w / 2, h: spec.h / 2, doorH: spec.doorH / 2, doorW: spec.doorW / 2 };
+    const small = { ...mixedGood(0), l: 720, w: 380, h: 225 };
+    expect(runPackingJob(makeJob([small], scaled)).result.autoFilled?.qty).toBe(144);
+    expect(runPackingJob(makeJob([small], { ...scaled, doorH: scaled.h })).result.autoFilled?.qty).toBe(146);
+    const restricted = { ...small, allowedOrientations: ORIENTATION_CODES.filter((code) => code !== "WLH") };
+    const { result } = runPackingJob(makeJob([restricted], scaled));
+    expect(result.containers[0].items.some((b) => b.W === 720 && b.L === 380)).toBe(false);
+    expect(loaderSequence(result.containers[0].items, scaled)).toHaveLength(result.autoFilled!.qty);
+  });
+
+  it("单柜源柜队入口采用同一个 144 箱推荐方案", () => {
     const container = { ...defaultContainer, ctype: "custom" };
     const job = buildPackingJob({ container, goods: [mixedGood("")], planIdx: 0,
       fleet: [fleetOptionFromContainer(container)], fleetEnabled: true, fleetMaxTotal: 1 }, "zh-CN")!;
     const { result } = runPackingJob(job);
-    expect(result.autoFilled?.qty).toBe(138);
+    expect(result.autoFilled?.qty).toBe(144);
     expect(result._planSel).toBe(1);
-    expect(result._plans?.find(({ recommended }) => recommended)?.total).toBe(138);
+    expect(result._plans?.find(({ recommended }) => recommended)?.total).toBe(144);
     expect(result.containers).toHaveLength(1);
-    expect(loaderSequence(result.containers[0].items, result.containers[0].spec)).toHaveLength(138);
+    expect(loaderSequence(result.containers[0].items, result.containers[0].spec)).toHaveLength(144);
   });
 
   it("自动填数后显式选择方案 1 仍得到 146 箱，说明书只显示通道警告", () => {
@@ -105,7 +161,7 @@ describe("混层理论容量与实装共用候选", () => {
     const { result, goods } = runPackingJob(makeJob([mixedGood(146)], spec, { order: "inside" }));
     const [container] = result.containers;
     expect(result._planSel).toBe(0);
-    expect(result._plans?.find(({ recommended }) => recommended)?.total).toBe(138);
+    expect(result._plans?.find(({ recommended }) => recommended)?.total).toBe(144);
     expect(container.items).toHaveLength(146);
     expect(buildLoadingGuide(container, "inside", goods)[0]?.accessWarning).toBe(true);
   });
@@ -153,16 +209,27 @@ describe("混层理论容量与实装共用候选", () => {
     expect(() => withPackingBudget(-1, () => theoryCapacity(spec, 0, mixedGood()))).toThrow(/时间预算/);
   });
 
-  it("限重截短混层仍遵守承重，自动填数采用可确认入柜的 138 箱", () => {
+  it("限重截短混层仍遵守承重，自动填数采用可确认入柜的 144 箱", () => {
     const limited = { ...spec, maxLoad: 5002500 };
-    expect(theoryCapacity(limited, 0, mixedGood())?.total).toBe(138);
+    expect(theoryCapacity(limited, 0, mixedGood())?.total).toBe(144);
     for (const qty of [0, 145, 146] as const) {
       const explicit = qty === 146;
       const { result } = runPackingJob({ ...makeJob([mixedGood(qty)], limited), explicitPlanSelection: explicit });
-      expect(result.containers.map(({ items }) => items.length)).toEqual(qty === 146 ? [145, 1] : [qty || 138]);
-      if (qty === 0) expect(result.autoFilled?.qty).toBe(138);
+      expect(result.containers.map(({ items }) => items.length)).toEqual(qty === 146 ? [145, 1] : [qty || 144]);
+      if (qty === 0) expect(result.autoFilled?.qty).toBe(144);
       const first = result.containers[0];
-      expect(revalidateContainer(first, limited, 0)).toMatchObject({ ok: true, usedWeight: (qty ? 145 : 138) * 34500 });
+      expect(revalidateContainer(first, limited, 0)).toMatchObject({ ok: true, usedWeight: (qty ? 145 : 144) * 34500 });
+    }
+  });
+
+  it("限重恰好允许 139–144 箱时，门端调整后只裁剪多余箱数", () => {
+    for (let qty = 139; qty <= 144; qty++) {
+      const limited = { ...spec, maxLoad: qty * 34500 };
+      const { result } = runPackingJob({ ...makeJob([mixedGood(0)], limited), palletCartonRules: true });
+      expect(theoryCapacity(limited, 0, mixedGood())?.total).toBe(qty);
+      expect(result.autoFilled?.qty).toBe(qty);
+      expect(result.containers[0].usedWeight).toBe(limited.maxLoad);
+      expect(loaderSequence(result.containers[0].items, limited)).toHaveLength(qty);
     }
   });
 
@@ -223,13 +290,13 @@ describe("混层理论容量与实装共用候选", () => {
     expect(revalidateContainer(container, zone, 0).ok).toBe(true);
   });
 
-  it("分区开关开启时单 SKU 仍推荐 138 箱，固定 146 箱保留明细", () => {
+  it("分区开关开启时单 SKU 仍推荐 144 箱，固定 146 箱保留明细", () => {
     const zoned = { ...spec, zonePacking: true };
-    expect(theoryCapacity(zoned, 0, mixedGood())?.total).toBe(138);
+    expect(theoryCapacity(zoned, 0, mixedGood())?.total).toBe(144);
     for (const qty of [0, 146] as const) {
       const { result } = runPackingJob(makeJob([mixedGood(qty)], zoned));
-      if (qty === 0) expect(result.autoFilled?.qty).toBe(138);
-      expect(result.containers.map(({ items }) => items.length)).toEqual([qty || 138]);
+      if (qty === 0) expect(result.autoFilled?.qty).toBe(144);
+      expect(result.containers.map(({ items }) => items.length)).toEqual([qty || 144]);
     }
   });
 
@@ -259,9 +326,9 @@ describe("混层理论容量与实装共用候选", () => {
     }
   });
 
-  it("混层容量返回已确认入柜的 138 箱和真实逐层数量", () => {
-    expect(theoryCapacity(spec, 0, mixedGood())).toMatchObject({ total: 138, layers: 5,
-      layerCounts: [42, 24, 24, 24, 24], loadable: true });
+  it("混层容量返回已确认入柜的 144 箱和真实逐层数量", () => {
+    expect(theoryCapacity(spec, 0, mixedGood())).toMatchObject({ total: 144, layers: 3,
+      layerCounts: [80, 42, 22], loadable: true });
   });
 
   it("固定 127 和 132 箱时，切换方案 2 或 3 都可装完且菜单不跳回旧网格", () => {
@@ -270,7 +337,7 @@ describe("混层理论容量与实装共用候选", () => {
       for (const qty of [127, 132]) {
         const { result } = runPackingJob(makeJob([mixedGood(qty)], single, { planIndex }));
         expect(result._planSel).toBe(planIndex);
-        expect(result._plans?.map(({ total }) => total)).toEqual([146, 138, 132]);
+        expect(result._plans?.map(({ total }) => total)).toEqual([146, 144, 138]);
         expect(result.unplaced).toEqual([]);
         expect(result.containers[0].items).toHaveLength(qty);
       }
@@ -333,7 +400,7 @@ describe("混层理论容量与实装共用候选", () => {
       cdw: spec.doorW, cdh: spec.doorH, cm: 5002.5, cgap: 0, packOrder: "inside" as const, balanceLength: true };
     const state = { container, fleet: [fleetOptionFromContainer(container)], fleetEnabled: false, fleetMaxTotal: 1,
       goods: [mixedGood(146)], planIdx: 0, mode: "auto" as const, result: null, resultInputSignature: null };
-    // The default recommendation holds 138 boxes, so weight still has headroom.
+    // The default recommendation holds 144 boxes, so weight still has headroom.
     const { result } = runPackingJob(buildPackingJob(state, "zh-CN")!);
     expect(result.unplaced.length).toBeGreaterThan(0);
     expect(result.unplaced[0].reason).toBe("限定单柜：当前方案容量不足");
@@ -357,6 +424,6 @@ describe("混层理论容量与实装共用候选", () => {
     expect(reuse.containers[0].items).toHaveLength(146);
     // An explicit card click still honours that card.
     expect(run(2, 2)._planSel).toBe(2);
-    expect(run(2, 2).containers[0].items).toHaveLength(132);
+    expect(run(2, 2).containers[0].items).toHaveLength(138);
   });
 });

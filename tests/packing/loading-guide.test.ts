@@ -240,6 +240,11 @@ describe("loading guide", () => {
     const steps = buildLoadingGuide(result.containers[0], "inside", goods);
     expect(steps.every(({ accessWarning }) => accessWarning)).toBe(true);
     expect(steps.reduce((sum, step) => sum + step.count, 0)).toBe(146);
+    for (const step of steps) {
+      expect(loadingGuideStepText("zh-CN", step, spec)).toMatchObject({ index: "", progress: "", instructions: [], notes: [] });
+      expect(step.firstEntry).toBeUndefined();
+    }
+    expect(loadingGuideSummary("zh-CN", groupGuideLayers(steps))).toContain("计划 146 箱");
   });
 
   it("keeps the low-door warning for a sealed four-carton plan", () => {

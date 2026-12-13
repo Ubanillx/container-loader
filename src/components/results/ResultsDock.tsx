@@ -1,10 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
 import { Collapsible, Tabs } from "radix-ui";
 import { useT } from "@/lib/i18n/useT";
 import { type DockTab, useLayoutStore } from "@/lib/layoutStore";
-import { buildLoadingGuide } from "@/lib/packing/loadingGuide";
+import type { GuideSession } from "./useGuideSession";
 import { useAppStore } from "@/lib/store";
 import { DetailArea } from "./DetailArea";
 import { countDetailRows } from "./DetailTable";
@@ -17,7 +16,8 @@ import { UnplacedList } from "./UnplacedList";
 import type { deriveSkuDistribution } from "./skuDistribution";
 import { collectWarnings, WarningsBox } from "./WarningsBox";
 
-export function ResultsDock({ collapsed, maximized, canExpand, distribution, unplacedTarget, onToggle, onToggleMax, onSelectGood, onEditGood }: {
+export function ResultsDock({ collapsed, maximized, canExpand, control, distribution, unplacedTarget, onToggle, onToggleMax, onSelectGood, onEditGood }: {
+  control: GuideSession;
   collapsed: boolean;
   maximized: boolean;
   canExpand: boolean;
@@ -33,7 +33,6 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
   const isMobile = useAppStore((s) => s.isMobile);
   const result = useAppStore((s) => s.result);
   const goods = useAppStore((s) => s.goods);
-  const packOrder = useAppStore((s) => s.container.packOrder);
   const activeContainer = useAppStore((s) => s.activeContainer);
   const isOverview = useAppStore((s) => s.viewScope === "all" && (s.result?.containers.length ?? 0) > 1);
   const detailCollapsed = useAppStore((s) => s.detailCollapsed);
@@ -43,28 +42,29 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
     ? t("results.missingWeightStatus", { n: metrics.missingCount.toLocaleString(lang) }) : null;
   const weightNotice = weightIssue ? t("results.warningFleetScope", { warning: weightIssue }) : null;
   const active = result?.containers[activeContainer];
-  const guideOrder = result?.wonOrder ?? packOrder;
-  const guides = useMemo(() => {
-    const forContainer = (container: NonNullable<typeof active>, index: number) => ({
-      container, index, steps: buildLoadingGuide(container, guideOrder, goods),
-    });
-    return isOverview && result ? result.containers.map(forContainer) : active ? [forContainer(active, activeContainer)] : [];
-  }, [active, activeContainer, goods, guideOrder, isOverview, result]);
+  const { guides } = control;
+  const blocked = guides.filter((guide) => guide.blocked);
+  for (const guide of blocked) {
+    warnings.push(t("results.warningContainerScope", { n: guide.index + 1, warning: t("results.guide.accessWarning") }));
+  }
   const counts = {
     summary: 0,
-    guide: guides.reduce((sum, { steps }) => sum + steps.length, 0),
+    guide: guides.reduce((sum, guide) => sum + (guide.blocked ? 0 : guide.steps.length), 0),
     detail: isOverview ? (result?.containers.reduce((sum, container) => sum + countDetailRows(container, detailCollapsed || isMobile), 0) ?? 0)
       : countDetailRows(active, detailCollapsed || isMobile),
     unplaced: distribution.unplacedCount,
     warnings: warnings.length + Number(Boolean(weightNotice)),
-    strategy: result?.orderComparison?.length || result?._plans?.length || 0,
+    strategy: result?._plans?.length || result?.orderComparison?.length || 0,
   };
 
   return (
     <Collapsible.Root id="evidenceDock" open={!collapsed} onOpenChange={onToggle} hidden={!result && !isMobile}>
-      <Tabs.Root className="dock-tabs" value={tab} onValueChange={(next) => useLayoutStore.setState({ dockTab: next as DockTab })}>
+      <Tabs.Root className="dock-tabs" value={tab} onValueChange={(next) => {
+        control.close();
+        useLayoutStore.setState({ dockTab: next as DockTab });
+      }}>
         <DockHeader tab={tab} collapsed={collapsed} maximized={maximized} canExpand={canExpand} counts={counts} metrics={metrics}
-          guideWarned={guides.some(({ steps }) => steps[0]?.accessWarning)} onToggle={onToggle} onToggleMax={onToggleMax} />
+          stale={control.stale} guideWarned={blocked.length > 0} onToggle={onToggle} onToggleMax={onToggleMax} />
         <Collapsible.Content id="rightCol" className="evidence-content" data-overview={Boolean(active && tab === "detail")} forceMount hidden={collapsed && !isMobile}
           role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-result" : undefined}>
           {result && (tab !== "summary" || active) ? null : <p className="empty-result">{t("empty.title")}</p>}
@@ -74,22 +74,24 @@ export function ResultsDock({ collapsed, maximized, canExpand, distribution, unp
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-guide" value="guide"
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.guide.title") : undefined}>
-            <LoadingGuide guides={guides} lang={lang} />
+            <LoadingGuide control={control} />
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-detail" value="detail" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.detailTitle") : undefined}>
             <DetailArea onSelectGood={onSelectGood} />
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-unplaced" value="unplaced" forceMount>
-            <UnplacedList skus={distribution.skus} target={unplacedTarget} onEditGood={onEditGood} />
+            {control.stale ? <p className="guide-alert">{t("results.guide.stale")}</p>
+              : <UnplacedList skus={distribution.skus} target={unplacedTarget} onEditGood={onEditGood} />}
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-warnings" value="warnings" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.tabWarnings", { n: counts.warnings }) : undefined}>
-            <WarningsBox warnings={warnings} weightNotice={weightNotice} />
+            {control.stale ? <p className="guide-alert">{t("results.guide.stale")}</p>
+              : <WarningsBox warnings={warnings} weightNotice={weightNotice} />}
           </Tabs.Content>
           <Tabs.Content className="dock-pane dock-pane-strategy" value="strategy" forceMount
             role={isMobile ? "region" : undefined} aria-label={isMobile ? t("results.tabStrategy", { n: counts.strategy }) : undefined}>
-            <StrategyBox orderTieSummary={metrics.orderTieSummary} />
+            <StrategyBox orderTieSummary={metrics.orderTieSummary} stale={control.stale} />
           </Tabs.Content>
         </Collapsible.Content>
       </Tabs.Root>

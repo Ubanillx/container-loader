@@ -283,6 +283,7 @@ export interface UnplacedItem extends Partial<PackedItem> {
 
 export interface OrderComparisonRow {
   order: PackOrder;
+  loadable?: boolean;
   containers: number;
   unplaced: number;
   loadRate: number;
@@ -296,6 +297,10 @@ export interface PlanOption {
   loadRate: number;
   loadable?: boolean;
   recommended?: boolean;
+  /** Actual fixed demand can clear the door even if the full card cannot. */
+  orderLoadable?: boolean;
+  /** Cartons requiring an in-container lift at the advertised single-container capacity. */
+  liftCount?: number;
 }
 
 export interface PackingResult {

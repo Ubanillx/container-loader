@@ -1,4 +1,4 @@
-import { MAX_PACKING_ITEMS } from "./constants";
+import { MAX_PACKING_ITEMS, PACKING_EPS } from "./constants";
 import { loaderSequence } from "./loadingGuideRoute";
 import type { Dims } from "./orientation";
 import type { ContainerSpec, PackedItem } from "./types";
@@ -26,6 +26,7 @@ export interface LayerPlan {
   perLayer: number;
   layers: number;
   layerCounts: number[];
+  doorAdjusted?: boolean;
 }
 
 interface FloorPlan {
@@ -153,12 +154,55 @@ export function canLoadLayerPlan(plan: LayerPlan, spec: ContainerSpec, gap: numb
   return loadable;
 }
 
+function describeLayers(regions: LayerRegion[]): LayerPlan {
+  const counts = new Map<number, number>();
+  for (const region of regions) counts.set(region.oz, (counts.get(region.oz) ?? 0) + region.n);
+  const layerCounts = [...counts.values()];
+  return { regions, total: layerCounts.reduce((sum, n) => sum + n, 0), perLayer: layerCounts[0], layers: counts.size, layerCounts };
+}
+
+/** Free a lift lane at the threshold. Try turning the last column against either
+ * wall before dropping it. Always start with the untrimmed layer so a payload
+ * limit doesn't remove cartons from the far end as well. */
+function repairDoorEnd(regions: LayerRegion[], spec: ContainerSpec, gap: number, sample: PackedItem,
+  candidates: Dims[], minimum: number, limit: number): LayerPlan | undefined {
+  const top = regions.at(-1)!;
+  const end = (r: LayerRegion) => r.ox + r.nx * (r.uL + gap) - gap;
+  const last = regions.filter((r) => r.oz === top.oz).sort((a, b) => end(b) - end(a))[0];
+  const shortened = regions.filter((r) => r !== last);
+  if (last.nx > 1) shortened.push({ ...last, nx: last.nx - 1, n: last.n - last.ny });
+  const trials: LayerRegion[][] = [];
+  const x = end(last) - last.uL;
+  if (last.uW < last.uL && candidates.some(([l, w, h]) => l === last.uW && w === last.uL && h === last.uH)) {
+    const rows = Math.min(last.ny, Math.floor((spec.w - gap) / (last.uL + gap)));
+    const right = spec.w - rows * (last.uL + gap);
+    if (rows > 0) {
+      for (const oy of new Set([right, gap])) {
+        trials.push([...shortened, { ...last, ox: x, oy, nx: 1, ny: rows, n: rows, uL: last.uW, uW: last.uL }]);
+      }
+    }
+  }
+  trials.push(shortened);
+  for (const trial of trials) {
+    checkPackingTime();
+    const excess = trial.reduce((sum, region) => sum + region.n, 0) - limit;
+    const plan = describeLayers(trimRegions(trial, excess, gap));
+    if (plan.total <= minimum) continue;
+    const items = layerItems(plan.regions, gap, sample, candidates);
+    if (!revalidateContainer({ items }, spec, gap).ok) continue;
+    if (canLoadLayerPlan(plan, spec, gap, sample, candidates)) {
+      plan.doorAdjusted = true;
+      return plan;
+    }
+  }
+}
+
 /**
  * Bounded, deterministic mixed-height search shared by the capacity display and
  * the grid packer. Counts describe feasible candidates, with no optimality claim.
  * Complete layouts pass the same support/load/door validator used by the engine.
  */
-export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, gap: number, candidates: Dims[]): LayerPlan[] {
+export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, gap: number, candidates: Dims[], repair = true): LayerPlan[] {
   checkPackingTime();
   if (sample.isPallet || (sample.shape && sample.shape !== "box") || sample.stackable === false) return [];
   const loadLimit = unitWeightLimit(sample.weight, spec.maxLoad);
@@ -167,7 +211,7 @@ export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, g
   if (heights.length < 2) return [];
   const sideTop = new Set((sample.sideTopDims ?? []).map((pose) => pose.join("|")));
   const key = JSON.stringify([spec.l, spec.w, spec.h, usableHeight(spec), spec.doorW, spec.doorH, spec.maxLoad, gap,
-    !!spec.balanceLength, !!spec.zonePacking,
+    !!spec.balanceLength, !!spec.zonePacking, repair,
     !!spec.strictStackLayers, !!spec.sameSkuStackOnly, !!spec.noLooseOnPallet, candidates,
     sample.weight, sample.maxLayers || 0, sample.maxTopWeight || 0, [...sideTop]]);
   const cached = cache.get(key);
@@ -200,6 +244,7 @@ export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, g
   enumerate(0, [], 0, 0, 0);
   combinations.sort((a, b) => b.total - a.total || a.height - b.height);
   const plans: LayerPlan[] = [];
+  const original = new Map<LayerPlan, LayerRegion[]>();
   let trials = 0;
   for (const combination of combinations) {
     const used = combination.counts.flatMap((count, index) => count ? [index] : []);
@@ -207,7 +252,7 @@ export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, g
       checkPackingTime();
       if (++trials > MAX_TRIALS) break;
       if (order.slice(0, -1).some((index) => floors[index].top)) continue;
-      let regions: LayerRegion[] = [];
+      const regions: LayerRegion[] = [];
       let z = 0;
       for (const index of order) {
         for (let layer = 0; layer < combination.counts[index]; layer++) {
@@ -216,22 +261,34 @@ export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, g
           z += floors[index].height;
         }
       }
-      regions = trimRegions(regions, combination.total - loadLimit, gap);
-      const counts = new Map<number, number>();
-      for (const region of regions) {
-        counts.set(region.oz, (counts.get(region.oz) ?? 0) + region.n);
-      }
-      const items = layerItems(regions, gap, sample, candidates);
+      const plan = describeLayers(trimRegions(regions, combination.total - loadLimit, gap));
+      const items = layerItems(plan.regions, gap, sample, candidates);
       const validation = revalidateContainer({ items }, spec, gap);
       if (!validation.ok) continue;
-      const layerCounts = [...counts.values()];
-      plans.push({ regions, total: items.length, perLayer: layerCounts[0], layers: layerCounts.length, layerCounts });
+      plans.push(plan);
+      original.set(plan, regions);
       // One validated order suffices for this combination. Keep a few alternatives.
       break;
     }
     if (trials >= MAX_TRIALS || plans.length >= 3) break;
   }
   plans.sort((a, b) => b.total - a.total || a.regions.length - b.regions.length);
+  const largest = plans[0];
+  const top = largest?.regions.at(-1);
+  if (repair && top && top.oz + top.uH > (spec.doorH || spec.h) + PACKING_EPS &&
+    !canLoadLayerPlan(largest, spec, gap, sample, candidates)) {
+    const verified = plans.find((plan) => canLoadLayerPlan(plan, spec, gap, sample, candidates));
+    const adjusted = repairDoorEnd(original.get(largest)!, spec, gap, sample, candidates, verified?.total ?? 0, largest.total);
+    if (adjusted) {
+      // Keep the original capacity reference and the simpler verified alternative.
+      if (adjusted.total === largest.total) plans[0] = adjusted;
+      else {
+        const alternative = verified ?? plans[1];
+        plans.splice(1, plans.length - 1, adjusted);
+        if (alternative) plans.push(alternative);
+      }
+    }
+  }
   if (cache.size >= 128) cache.delete(cache.keys().next().value!);
   cache.set(key, plans);
   return plans;
