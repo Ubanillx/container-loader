@@ -1,0 +1,5 @@
+Name,Length,Width,Height,Weight,Qty,Priority,ThisWayUp,AllowRotate,IsPallet,PalletL,PalletW,PalletH,PalletTare,PalletMaxLoad,PerPallet
+Carton A,1100,750,640,32,64,1,Yes,Yes,No,,,,,,
+Carton B,800,550,480,16,96,2,Yes,Yes,No,,,,,,
+Carton C,600,450,400,8,120,3,Yes,Yes,No,,,,,,
+Carton D,500,400,300,10,160,2,Yes,Yes,Yes,1200,1000,150,20,500,20

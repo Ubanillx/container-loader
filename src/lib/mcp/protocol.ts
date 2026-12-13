@@ -1,5 +1,6 @@
 import "server-only";
 
+import packageInfo from "../../../package.json";
 import { isRecord } from "@/lib/server/workbenchRequest";
 import { MCP_GUIDE_URI, MCP_SERVER_INSTRUCTIONS, MCP_USAGE_GUIDE } from "./guide";
 import { callMcpTool, currentWorkspaceResource, mcpTools } from "./tools";
@@ -52,7 +53,7 @@ async function handleSingleMessage(message: unknown, boundClientId?: string) {
       if (typeof params.protocolVersion !== "string" || !isRecord(params.capabilities) || !isRecord(params.clientInfo)) return rpcError(id, -32602, "Invalid initialize params");
       const protocolVersion = protocolVersions.find((version) => version === params.protocolVersion) ?? protocolVersions[0];
       return result({ protocolVersion, capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: "container_loader", version: "1.0.0" }, instructions: MCP_SERVER_INSTRUCTIONS });
+        serverInfo: { name: "container_loader", version: packageInfo.version }, instructions: MCP_SERVER_INSTRUCTIONS });
     }
     case "ping": return result({});
     case "tools/list": return result({ tools: mcpTools });

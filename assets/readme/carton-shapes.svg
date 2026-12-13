@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="288" viewBox="0 0 1200 288" role="img" aria-labelledby="title desc" font-family="Segoe UI, Arial, sans-serif">
+  <title id="title">20GP · Four carton profiles</title>
+  <desc id="desc">A rectangular box, a triangular wedge, a trapezoid with a 220 mm low end, and an L-shaped box with a 450 by 300 mm cutout. Dimensions in millimetres, quantities in cartons.</desc>
+  <rect width="1200" height="288" fill="#f3f7fc"/>
+  <path d="M300 28V260M600 28V260M900 28V260" stroke="#d4dfef" stroke-width="2"/>
+  <g fill="#142e50" font-size="29" font-weight="600">
+    <text x="32" y="50">A × 24</text>
+    <text x="332" y="50">B × 28</text>
+    <text x="632" y="50">C × 32</text>
+    <text x="932" y="50">D × 18</text>
+  </g>
+  <g stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+    <g id="box" stroke="#2d6299">
+      <path d="M56 116H198V212H56Z" fill="#b3d4f6"/>
+      <path d="M56 116 102 87H244L198 116Z" fill="#e1effe"/>
+      <path d="M198 116 244 87V183L198 212Z" fill="#78abdf"/>
+    </g>
+    <g id="triangle" stroke="#a15a14">
+      <path d="M344 110V212H514Z" fill="#ffd6ab"/>
+      <path d="M344 110 386 83 556 185 514 212Z" fill="#fff1d9"/>
+    </g>
+    <g id="trapezoid" stroke="#13705f">
+      <path d="M646 111 808 172V212H646Z" fill="#a2e6d5"/>
+      <path d="M646 111 690 83 852 144 808 172Z" fill="#dbf8f1"/>
+      <path d="M808 172 852 144V184L808 212Z" fill="#5bc7af"/>
+      <path d="M860 144H880M860 184H880M870 144V184" fill="none" stroke-width="1.8"/>
+    </g>
+    <g id="l-shaped" stroke="#7142ab">
+      <path d="M948 110H1025V161H1102V212H948Z" fill="#d0b8f6"/>
+      <path d="M948 110 992 82H1069L1025 110ZM1025 161 1069 133H1146L1102 161Z" fill="#eee3ff"/>
+      <path d="M1025 110 1069 82V133L1025 161ZM1102 161 1146 133V184L1102 212Z" fill="#ae8cdf"/>
+      <path d="M1069 82H1146V133M1025 110H1102V161M1102 110 1146 82" stroke-dasharray="5 5" fill="none" stroke-width="1.8"/>
+    </g>
+  </g>
+  <g font-size="21" font-weight="600" text-anchor="end">
+    <text x="570" y="49" fill="#904b0d">H₂ = 0</text>
+    <text x="870" y="49" fill="#136556">H₂ = 220</text>
+    <text x="1170" y="46" fill="#663a97">L₂ × H₂</text>
+    <text x="1170" y="70" fill="#663a97">450 × 300</text>
+  </g>
+  <g fill="#324d6c" font-size="21" text-anchor="middle">
+    <text x="150" y="258">800 × 560 × 540 mm</text>
+    <text x="450" y="258">1,000 × 550 × 600 mm</text>
+    <text x="750" y="258">900 × 550 × 550 mm</text>
+    <text x="1050" y="258">900 × 550 × 600 mm</text>
+  </g>
+</svg>

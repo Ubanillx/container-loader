@@ -1,6 +1,7 @@
 {
   "name": "container-loader",
-  "version": "0.1.0",
+  "version": "0.0.1",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "build:worker": "node scripts/build-packing-worker.mjs",

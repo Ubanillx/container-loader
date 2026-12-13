@@ -1,0 +1,321 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="480" viewBox="0 0 1200 480" role="img" aria-labelledby="title desc" font-family="Segoe UI, Arial, sans-serif">
+  <title id="title">40HQ · 395 cartons</title>
+  <desc id="desc">Load by SKU. A 19, B 96, C 120, D 160 on eight pallets. Gross weight 4,864 kg. Volume utilization 74.1%.</desc>
+  <defs>
+    <radialGradient id="floor" cx="60%" cy="40%" r="70%"><stop stop-color="white"/><stop offset="1" stop-color="#eaf1fa"/></radialGradient>
+  </defs>
+  <rect width="1200" height="100%" fill="url(#floor)"/>
+  <g id="load-summary" fill="#f7fbff">
+    <rect width="340" height="480" fill="#10233d"/>
+    <text x="33" y="86" font-size="66" font-weight="700" letter-spacing="-2">40HQ</text>
+    <g stroke="#77baff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none" transform="translate(241 43)">
+      <path d="M0 10 43 0 64 10V41L21 52 0 41ZM0 10 21 21 64 10M21 21V52M10 16V46M28 26V43M35 24V41M42 22V39M49 20V37M56 18V35"/>
+    </g>
+    <text x="36" y="128" fill="#c5daef" font-size="19">12,060 × 2,340 × 2,690 mm</text>
+    <g fill="none" stroke="#92c9ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="translate(36 159) scale(1.16)"><path d="M2 6.5 12 1 22 6.5V17L12 23 2 17ZM2 6.5 12 12 22 6.5M12 12V23M7 4 17 9.2V14"/></g>
+    <g fill="none" stroke="#92c9ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="translate(153 159) scale(1.16)"><path d="M3 22H21L18 8H6ZM12 8a3 3 0 1 1 .01 0"/></g>
+    <text x="76" y="183" font-size="29" font-weight="600">395</text>
+    <text x="193" y="183" font-size="29" font-weight="600">4,864<tspan dx="5" font-size="21">kg</tspan></text>
+    <rect x="36" y="216" width="182" height="10" rx="5" fill="#324764"/>
+    <rect x="36" y="216" width="135" height="10" rx="5" fill="#449cff"/>
+    <text x="304" y="229" text-anchor="end" fill="#8ac7ff" font-size="23" font-weight="600">74.1%</text>
+    <path d="M36 252H304" stroke="#36516f"/>
+    <g id="carton-a" transform="translate(36 284)">
+      <text y="9" font-size="24" font-weight="600">A</text>
+      <rect x="36" y="-6" width="172" height="13" rx="4" fill="#2a405d"/>
+      <rect x="36" y="-6" width="20.4" height="13" rx="4" fill="#78b3f2"/>
+      <text x="268" y="9" text-anchor="end" font-size="24" font-weight="600">19</text>
+    </g>
+    <g id="carton-b" transform="translate(36 331)">
+      <text y="9" font-size="24" font-weight="600">B</text>
+      <rect x="36" y="-6" width="172" height="13" rx="4" fill="#2a405d"/>
+      <rect x="36" y="-6" width="103.2" height="13" rx="4" fill="#edb375"/>
+      <text x="268" y="9" text-anchor="end" font-size="24" font-weight="600">96</text>
+    </g>
+    <g id="carton-c" transform="translate(36 378)">
+      <text y="9" font-size="24" font-weight="600">C</text>
+      <rect x="36" y="-6" width="172" height="13" rx="4" fill="#2a405d"/>
+      <rect x="36" y="-6" width="129.0" height="13" rx="4" fill="#51d3b3"/>
+      <text x="268" y="9" text-anchor="end" font-size="24" font-weight="600">120</text>
+    </g>
+    <g id="carton-d" transform="translate(36 425)">
+      <text y="9" font-size="24" font-weight="600">D</text>
+      <rect x="36" y="-6" width="172" height="13" rx="4" fill="#2a405d"/>
+      <rect x="36" y="-6" width="172.0" height="13" rx="4" fill="#b392f3"/>
+      <text x="268" y="9" text-anchor="end" font-size="24" font-weight="600">160</text>
+    </g>
+  </g>
+  <defs>
+    <g id="box-A" fill="#4a7eb5" stroke="#142944" stroke-opacity=".62" stroke-width=".85" stroke-linejoin="round">
+      <path d="M0,-29.44L37.88,-19.69 -9.43,8.91 -47.3,-0.84Z M-47.3,-0.84L-47.3,28.6 -9.43,38.35 -9.43,8.91Z M-9.43,38.35L37.88,9.75 37.88,-19.69 -9.43,8.91Z"/>
+      <path fill="white" fill-opacity=".27" stroke="none" d="M0,-29.44L37.88,-19.69 -9.43,8.91 -47.3,-0.84Z"/>
+      <path fill="#081935" fill-opacity=".26" stroke="none" d="M-9.43,38.35L37.88,9.75 37.88,-19.69 -9.43,8.91Z"/>
+    </g>
+    <g id="box-B" fill="#c8915b" stroke="#142944" stroke-opacity=".62" stroke-width=".85" stroke-linejoin="round">
+      <path d="M0,-22.08L40.4,-11.68 16.75,2.62 -23.65,-7.78Z M-23.65,-7.78L-23.65,14.3 16.75,24.7 16.75,2.62Z M16.75,24.7L40.4,10.4 40.4,-11.68 16.75,2.62Z"/>
+      <path fill="white" fill-opacity=".27" stroke="none" d="M0,-22.08L40.4,-11.68 16.75,2.62 -23.65,-7.78Z"/>
+      <path fill="#081935" fill-opacity=".26" stroke="none" d="M16.75,24.7L40.4,10.4 40.4,-11.68 16.75,2.62Z"/>
+    </g>
+    <g id="box-C" fill="#42bda0" stroke="#142944" stroke-opacity=".62" stroke-width=".85" stroke-linejoin="round">
+      <path d="M0,-18.4L30.3,-10.6 10.95,1.1 -19.35,-6.7Z M-19.35,-6.7L-19.35,11.7 10.95,19.5 10.95,1.1Z M10.95,19.5L30.3,7.8 30.3,-10.6 10.95,1.1Z"/>
+      <path fill="white" fill-opacity=".27" stroke="none" d="M0,-18.4L30.3,-10.6 10.95,1.1 -19.35,-6.7Z"/>
+      <path fill="#081935" fill-opacity=".26" stroke="none" d="M10.95,19.5L30.3,7.8 30.3,-10.6 10.95,1.1Z"/>
+    </g>
+    <g id="box-D" fill="#8b5fc4" stroke="#142944" stroke-opacity=".62" stroke-width=".85" stroke-linejoin="round">
+      <path d="M0,-62.1L60.6,-46.5 17.6,-20.5 -43,-36.1Z M-43,-36.1L-43,26 17.6,41.6 17.6,-20.5Z M17.6,41.6L60.6,15.6 60.6,-46.5 17.6,-20.5Z"/>
+      <path fill="white" fill-opacity=".27" stroke="none" d="M0,-62.1L60.6,-46.5 17.6,-20.5 -43,-36.1Z"/>
+      <path fill="#081935" fill-opacity=".26" stroke="none" d="M17.6,41.6L60.6,15.6 60.6,-46.5 17.6,-20.5Z"/>
+    </g>
+  </defs>
+  <g id="container" stroke="#344965" stroke-width="2" fill="none">
+    <path d="M501,163L1110.03,319.78 1009.41,380.62 400.38,223.84Z" fill="#dee7f1"/>
+    <path d="M501,163L501,39.26"/>
+    <g id="placements">
+      <use xlink:href="#box-A" x="511.61" y="165.73"/>
+      <use xlink:href="#box-A" x="464.31" y="194.33"/>
+      <use xlink:href="#box-A" x="549.48" y="175.48"/>
+      <use xlink:href="#box-A" x="502.18" y="204.08"/>
+      <use xlink:href="#box-A" x="587.36" y="185.23"/>
+      <use xlink:href="#box-A" x="540.06" y="213.83"/>
+      <use xlink:href="#box-D" x="625.23" y="194.98"/>
+      <use xlink:href="#box-D" x="582.23" y="220.98"/>
+      <use xlink:href="#box-D" x="685.83" y="210.58"/>
+      <use xlink:href="#box-D" x="642.83" y="236.58"/>
+      <use xlink:href="#box-D" x="746.43" y="226.18"/>
+      <use xlink:href="#box-D" x="703.43" y="252.18"/>
+      <use xlink:href="#box-D" x="807.03" y="241.78"/>
+      <use xlink:href="#box-D" x="764.03" y="267.78"/>
+      <use xlink:href="#box-B" x="867.63" y="257.38"/>
+      <use xlink:href="#box-B" x="843.98" y="271.68"/>
+      <use xlink:href="#box-B" x="820.33" y="285.98"/>
+      <use xlink:href="#box-B" x="796.68" y="300.28"/>
+      <use xlink:href="#box-B" x="908.03" y="267.78"/>
+      <use xlink:href="#box-B" x="884.38" y="282.08"/>
+      <use xlink:href="#box-B" x="860.73" y="296.38"/>
+      <use xlink:href="#box-B" x="837.08" y="310.68"/>
+      <use xlink:href="#box-B" x="948.43" y="278.18"/>
+      <use xlink:href="#box-B" x="924.78" y="292.48"/>
+      <use xlink:href="#box-B" x="901.13" y="306.78"/>
+      <use xlink:href="#box-B" x="877.48" y="321.08"/>
+      <use xlink:href="#box-C" x="988.83" y="288.58"/>
+      <use xlink:href="#box-C" x="969.48" y="300.28"/>
+      <use xlink:href="#box-C" x="950.13" y="311.98"/>
+      <use xlink:href="#box-C" x="930.78" y="323.68"/>
+      <use xlink:href="#box-C" x="911.43" y="335.38"/>
+      <use xlink:href="#box-C" x="1019.13" y="296.38"/>
+      <use xlink:href="#box-C" x="999.78" y="308.08"/>
+      <use xlink:href="#box-C" x="980.43" y="319.78"/>
+      <use xlink:href="#box-C" x="961.08" y="331.48"/>
+      <use xlink:href="#box-C" x="941.73" y="343.18"/>
+      <use xlink:href="#box-C" x="1049.43" y="304.18"/>
+      <use xlink:href="#box-C" x="1030.08" y="315.88"/>
+      <use xlink:href="#box-C" x="1010.73" y="327.58"/>
+      <use xlink:href="#box-C" x="991.38" y="339.28"/>
+      <use xlink:href="#box-C" x="972.03" y="350.98"/>
+      <use xlink:href="#box-C" x="1079.73" y="311.98"/>
+      <use xlink:href="#box-C" x="1060.38" y="323.68"/>
+      <use xlink:href="#box-C" x="1041.03" y="335.38"/>
+      <use xlink:href="#box-C" x="1021.68" y="347.08"/>
+      <use xlink:href="#box-C" x="1002.33" y="358.78"/>
+      <use xlink:href="#box-C" x="988.83" y="270.18"/>
+      <use xlink:href="#box-C" x="969.48" y="281.88"/>
+      <use xlink:href="#box-C" x="950.13" y="293.58"/>
+      <use xlink:href="#box-C" x="930.78" y="305.28"/>
+      <use xlink:href="#box-C" x="911.43" y="316.98"/>
+      <use xlink:href="#box-C" x="1019.13" y="277.98"/>
+      <use xlink:href="#box-C" x="999.78" y="289.68"/>
+      <use xlink:href="#box-C" x="980.43" y="301.38"/>
+      <use xlink:href="#box-C" x="961.08" y="313.08"/>
+      <use xlink:href="#box-C" x="941.73" y="324.78"/>
+      <use xlink:href="#box-C" x="1049.43" y="285.78"/>
+      <use xlink:href="#box-C" x="1030.08" y="297.48"/>
+      <use xlink:href="#box-C" x="1010.73" y="309.18"/>
+      <use xlink:href="#box-C" x="991.38" y="320.88"/>
+      <use xlink:href="#box-C" x="972.03" y="332.58"/>
+      <use xlink:href="#box-C" x="1079.73" y="293.58"/>
+      <use xlink:href="#box-C" x="1060.38" y="305.28"/>
+      <use xlink:href="#box-C" x="1041.03" y="316.98"/>
+      <use xlink:href="#box-C" x="1021.68" y="328.68"/>
+      <use xlink:href="#box-C" x="1002.33" y="340.38"/>
+      <use xlink:href="#box-B" x="867.63" y="235.3"/>
+      <use xlink:href="#box-B" x="843.98" y="249.6"/>
+      <use xlink:href="#box-B" x="820.33" y="263.9"/>
+      <use xlink:href="#box-B" x="796.68" y="278.2"/>
+      <use xlink:href="#box-B" x="908.03" y="245.7"/>
+      <use xlink:href="#box-B" x="884.38" y="260"/>
+      <use xlink:href="#box-B" x="860.73" y="274.3"/>
+      <use xlink:href="#box-B" x="837.08" y="288.6"/>
+      <use xlink:href="#box-B" x="948.43" y="256.1"/>
+      <use xlink:href="#box-B" x="924.78" y="270.4"/>
+      <use xlink:href="#box-B" x="901.13" y="284.7"/>
+      <use xlink:href="#box-B" x="877.48" y="299"/>
+      <use xlink:href="#box-A" x="511.61" y="136.29"/>
+      <use xlink:href="#box-A" x="464.31" y="164.89"/>
+      <use xlink:href="#box-A" x="549.48" y="146.04"/>
+      <use xlink:href="#box-A" x="502.18" y="174.64"/>
+      <use xlink:href="#box-A" x="587.36" y="155.79"/>
+      <use xlink:href="#box-C" x="540.06" y="184.39"/>
+      <use xlink:href="#box-C" x="520.71" y="196.09"/>
+      <use xlink:href="#box-C" x="988.83" y="251.78"/>
+      <use xlink:href="#box-C" x="969.48" y="263.48"/>
+      <use xlink:href="#box-C" x="950.13" y="275.18"/>
+      <use xlink:href="#box-C" x="930.78" y="286.88"/>
+      <use xlink:href="#box-C" x="911.43" y="298.58"/>
+      <use xlink:href="#box-C" x="1019.13" y="259.58"/>
+      <use xlink:href="#box-C" x="999.78" y="271.28"/>
+      <use xlink:href="#box-C" x="980.43" y="282.98"/>
+      <use xlink:href="#box-C" x="961.08" y="294.68"/>
+      <use xlink:href="#box-C" x="941.73" y="306.38"/>
+      <use xlink:href="#box-C" x="1049.43" y="267.38"/>
+      <use xlink:href="#box-C" x="1030.08" y="279.08"/>
+      <use xlink:href="#box-C" x="1010.73" y="290.78"/>
+      <use xlink:href="#box-C" x="991.38" y="302.48"/>
+      <use xlink:href="#box-C" x="972.03" y="314.18"/>
+      <use xlink:href="#box-C" x="1079.73" y="275.18"/>
+      <use xlink:href="#box-C" x="1060.38" y="286.88"/>
+      <use xlink:href="#box-C" x="1041.03" y="298.58"/>
+      <use xlink:href="#box-C" x="1021.68" y="310.28"/>
+      <use xlink:href="#box-C" x="1002.33" y="321.98"/>
+      <use xlink:href="#box-B" x="867.63" y="213.22"/>
+      <use xlink:href="#box-B" x="843.98" y="227.52"/>
+      <use xlink:href="#box-B" x="820.33" y="241.82"/>
+      <use xlink:href="#box-B" x="796.68" y="256.12"/>
+      <use xlink:href="#box-B" x="908.03" y="223.62"/>
+      <use xlink:href="#box-B" x="884.38" y="237.92"/>
+      <use xlink:href="#box-B" x="860.73" y="252.22"/>
+      <use xlink:href="#box-B" x="837.08" y="266.52"/>
+      <use xlink:href="#box-B" x="948.43" y="234.02"/>
+      <use xlink:href="#box-B" x="924.78" y="248.32"/>
+      <use xlink:href="#box-B" x="901.13" y="262.62"/>
+      <use xlink:href="#box-B" x="877.48" y="276.92"/>
+      <use xlink:href="#box-C" x="540.06" y="165.99"/>
+      <use xlink:href="#box-C" x="520.71" y="177.69"/>
+      <use xlink:href="#box-C" x="988.83" y="233.38"/>
+      <use xlink:href="#box-C" x="969.48" y="245.08"/>
+      <use xlink:href="#box-C" x="950.13" y="256.78"/>
+      <use xlink:href="#box-C" x="930.78" y="268.48"/>
+      <use xlink:href="#box-C" x="911.43" y="280.18"/>
+      <use xlink:href="#box-C" x="1019.13" y="241.18"/>
+      <use xlink:href="#box-C" x="999.78" y="252.88"/>
+      <use xlink:href="#box-C" x="980.43" y="264.58"/>
+      <use xlink:href="#box-C" x="961.08" y="276.28"/>
+      <use xlink:href="#box-C" x="941.73" y="287.98"/>
+      <use xlink:href="#box-C" x="1049.43" y="248.98"/>
+      <use xlink:href="#box-C" x="1030.08" y="260.68"/>
+      <use xlink:href="#box-C" x="1010.73" y="272.38"/>
+      <use xlink:href="#box-C" x="991.38" y="284.08"/>
+      <use xlink:href="#box-C" x="972.03" y="295.78"/>
+      <use xlink:href="#box-C" x="1079.73" y="256.78"/>
+      <use xlink:href="#box-C" x="1060.38" y="268.48"/>
+      <use xlink:href="#box-C" x="1041.03" y="280.18"/>
+      <use xlink:href="#box-C" x="1021.68" y="291.88"/>
+      <use xlink:href="#box-C" x="1002.33" y="303.58"/>
+      <use xlink:href="#box-A" x="511.61" y="106.85"/>
+      <use xlink:href="#box-A" x="464.31" y="135.45"/>
+      <use xlink:href="#box-A" x="549.48" y="116.6"/>
+      <use xlink:href="#box-A" x="502.18" y="145.2"/>
+      <use xlink:href="#box-C" x="587.36" y="126.35"/>
+      <use xlink:href="#box-C" x="568" y="138.05"/>
+      <use xlink:href="#box-B" x="625.23" y="132.88"/>
+      <use xlink:href="#box-B" x="601.58" y="147.18"/>
+      <use xlink:href="#box-B" x="577.93" y="161.48"/>
+      <use xlink:href="#box-B" x="665.63" y="143.28"/>
+      <use xlink:href="#box-B" x="641.98" y="157.58"/>
+      <use xlink:href="#box-B" x="618.33" y="171.88"/>
+      <use xlink:href="#box-B" x="706.03" y="153.68"/>
+      <use xlink:href="#box-B" x="682.38" y="167.98"/>
+      <use xlink:href="#box-B" x="658.73" y="182.28"/>
+      <use xlink:href="#box-B" x="746.43" y="164.08"/>
+      <use xlink:href="#box-B" x="722.78" y="178.38"/>
+      <use xlink:href="#box-B" x="699.13" y="192.68"/>
+      <use xlink:href="#box-B" x="786.83" y="174.48"/>
+      <use xlink:href="#box-B" x="763.18" y="188.78"/>
+      <use xlink:href="#box-B" x="739.53" y="203.08"/>
+      <use xlink:href="#box-B" x="827.23" y="184.88"/>
+      <use xlink:href="#box-B" x="803.58" y="199.18"/>
+      <use xlink:href="#box-B" x="779.93" y="213.48"/>
+      <use xlink:href="#box-C" x="540.06" y="147.59"/>
+      <use xlink:href="#box-C" x="520.71" y="159.29"/>
+      <use xlink:href="#box-B" x="867.63" y="191.14"/>
+      <use xlink:href="#box-B" x="843.98" y="205.44"/>
+      <use xlink:href="#box-B" x="820.33" y="219.74"/>
+      <use xlink:href="#box-B" x="796.68" y="234.04"/>
+      <use xlink:href="#box-B" x="908.03" y="201.54"/>
+      <use xlink:href="#box-B" x="884.38" y="215.84"/>
+      <use xlink:href="#box-B" x="860.73" y="230.14"/>
+      <use xlink:href="#box-B" x="837.08" y="244.44"/>
+      <use xlink:href="#box-B" x="948.43" y="211.94"/>
+      <use xlink:href="#box-B" x="924.78" y="226.24"/>
+      <use xlink:href="#box-B" x="901.13" y="240.54"/>
+      <use xlink:href="#box-B" x="877.48" y="254.84"/>
+      <use xlink:href="#box-C" x="988.83" y="214.98"/>
+      <use xlink:href="#box-C" x="969.48" y="226.68"/>
+      <use xlink:href="#box-C" x="950.13" y="238.38"/>
+      <use xlink:href="#box-C" x="930.78" y="250.08"/>
+      <use xlink:href="#box-C" x="911.43" y="261.78"/>
+      <use xlink:href="#box-C" x="1019.13" y="222.78"/>
+      <use xlink:href="#box-C" x="999.78" y="234.48"/>
+      <use xlink:href="#box-C" x="980.43" y="246.18"/>
+      <use xlink:href="#box-C" x="961.08" y="257.88"/>
+      <use xlink:href="#box-C" x="941.73" y="269.58"/>
+      <use xlink:href="#box-C" x="1049.43" y="230.58"/>
+      <use xlink:href="#box-C" x="1030.08" y="242.28"/>
+      <use xlink:href="#box-C" x="1010.73" y="253.98"/>
+      <use xlink:href="#box-C" x="991.38" y="265.68"/>
+      <use xlink:href="#box-C" x="972.03" y="277.38"/>
+      <use xlink:href="#box-C" x="1079.73" y="238.38"/>
+      <use xlink:href="#box-C" x="1060.38" y="250.08"/>
+      <use xlink:href="#box-C" x="1041.03" y="261.78"/>
+      <use xlink:href="#box-C" x="1021.68" y="273.48"/>
+      <use xlink:href="#box-C" x="1002.33" y="285.18"/>
+      <use xlink:href="#box-C" x="587.36" y="107.95"/>
+      <use xlink:href="#box-C" x="568" y="119.65"/>
+      <use xlink:href="#box-B" x="625.23" y="110.8"/>
+      <use xlink:href="#box-B" x="601.58" y="125.1"/>
+      <use xlink:href="#box-B" x="577.93" y="139.4"/>
+      <use xlink:href="#box-B" x="665.63" y="121.2"/>
+      <use xlink:href="#box-B" x="641.98" y="135.5"/>
+      <use xlink:href="#box-B" x="618.33" y="149.8"/>
+      <use xlink:href="#box-B" x="706.03" y="131.6"/>
+      <use xlink:href="#box-B" x="682.38" y="145.9"/>
+      <use xlink:href="#box-B" x="658.73" y="160.2"/>
+      <use xlink:href="#box-B" x="746.43" y="142"/>
+      <use xlink:href="#box-B" x="722.78" y="156.3"/>
+      <use xlink:href="#box-B" x="699.13" y="170.6"/>
+      <use xlink:href="#box-B" x="786.83" y="152.4"/>
+      <use xlink:href="#box-B" x="763.18" y="166.7"/>
+      <use xlink:href="#box-B" x="739.53" y="181"/>
+      <use xlink:href="#box-B" x="827.23" y="162.8"/>
+      <use xlink:href="#box-B" x="803.58" y="177.1"/>
+      <use xlink:href="#box-B" x="779.93" y="191.4"/>
+      <use xlink:href="#box-C" x="540.06" y="129.19"/>
+      <use xlink:href="#box-C" x="520.71" y="140.89"/>
+      <use xlink:href="#box-A" x="511.61" y="77.41"/>
+      <use xlink:href="#box-A" x="464.31" y="106.01"/>
+      <use xlink:href="#box-A" x="549.48" y="87.16"/>
+      <use xlink:href="#box-A" x="502.18" y="115.76"/>
+      <use xlink:href="#box-B" x="867.63" y="169.06"/>
+      <use xlink:href="#box-B" x="843.98" y="183.36"/>
+      <use xlink:href="#box-B" x="820.33" y="197.66"/>
+      <use xlink:href="#box-B" x="796.68" y="211.96"/>
+      <use xlink:href="#box-B" x="908.03" y="179.46"/>
+      <use xlink:href="#box-B" x="884.38" y="193.76"/>
+      <use xlink:href="#box-B" x="860.73" y="208.06"/>
+      <use xlink:href="#box-B" x="837.08" y="222.36"/>
+      <use xlink:href="#box-B" x="948.43" y="189.86"/>
+      <use xlink:href="#box-B" x="924.78" y="204.16"/>
+      <use xlink:href="#box-B" x="901.13" y="218.46"/>
+      <use xlink:href="#box-B" x="877.48" y="232.76"/>
+      <use xlink:href="#box-C" x="1049.43" y="212.18"/>
+      <use xlink:href="#box-C" x="1030.08" y="223.88"/>
+      <use xlink:href="#box-C" x="1010.73" y="235.58"/>
+      <use xlink:href="#box-C" x="1079.73" y="219.98"/>
+      <use xlink:href="#box-C" x="1060.38" y="231.68"/>
+      <use xlink:href="#box-C" x="1041.03" y="243.38"/>
+      <use xlink:href="#box-C" x="1021.68" y="255.08"/>
+      <use xlink:href="#box-C" x="1002.33" y="266.78"/>
+    </g>
+    <path d="M501,39.26L1110.03,196.04 1009.41,256.88 400.38,100.1ZM400.38,223.84L400.38,100.1M1009.41,380.62L1009.41,256.88M1110.03,319.78L1110.03,196.04"/>
+    <path d="M1110.03,319.78L1009.41,380.62" stroke="#d2455b" stroke-width="3"/>
+  </g>
+</svg>

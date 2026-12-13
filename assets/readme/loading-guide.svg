@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="432" viewBox="0 0 1200 432" role="img" aria-labelledby="title desc" font-family="Segoe UI, Arial, sans-serif">
+  <title id="title">40HQ · Step 4 of 12</title>
+  <desc id="desc">Add 7 cartons to reach 101 of 144. The orange area shows entry clearance.</desc>
+  <defs>
+    <radialGradient id="floor" cx="60%" cy="40%" r="70%"><stop stop-color="white"/><stop offset="1" stop-color="#eaf1fa"/></radialGradient>
+  </defs>
+  <rect width="1200" height="100%" fill="url(#floor)"/>
+  <g id="step-summary" fill="#10233d">
+    <rect width="400" height="432" fill="#fff"/>
+    <path d="M399 0V432" stroke="#dce6f3"/>
+    <text x="31" y="60" font-weight="700" font-size="34">40HQ</text>
+    <g transform="translate(245 32)" stroke="#0958d9" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M0 8 4 12 11 4M0 20 4 24 11 16M16 8H30M16 20H30"/></g>
+    <text x="368" text-anchor="end" y="56" font-size="25" fill="#0958d9" font-weight="600">04 / 12</text>
+    <path d="M32 82H368" stroke="#d4deeb"/>
+    <g fill="none" stroke="#1677ff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="translate(32 124) scale(1.65)"><path d="M2 6.5 12 1 22 6.5V17L12 23 2 17ZM2 6.5 12 12 22 6.5M12 12V23M7 4 17 9.2V14"/></g>
+    <text x="85" y="161" font-size="60" letter-spacing="-1" font-weight="700">101<tspan dx="8" font-size="32" font-weight="400" fill="#455b78">/ 144</tspan></text>
+    <text x="368" y="158" text-anchor="end" font-size="34" font-weight="600" fill="#0958d9">+7</text>
+    <rect x="32" y="200" width="24" height="9" rx="2" fill="#1677ff"/>
+    <rect x="60" y="200" width="24" height="9" rx="2" fill="#1677ff"/>
+    <rect x="88" y="200" width="24" height="9" rx="2" fill="#1677ff"/>
+    <rect x="116" y="200" width="24" height="9" rx="2" fill="#1677ff"/>
+    <rect x="144" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="172" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="200" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="228" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="256" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="284" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="312" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <rect x="340" y="200" width="24" height="9" rx="2" fill="#dce7f6"/>
+    <g id="top-and-door" transform="translate(25 249) scale(1.46)">
+      <polygon points="5,63 157,63 157,33.50 5,33.50" fill="none" stroke="#6c85a4" stroke-width="0.85"></polygon>
+      <polygon points="176.33,63 227.66,63 227.66,4 176.33,4" fill="none" stroke="#6c85a4" stroke-width="0.85"></polygon>
+      <polygon points="176.33,63 226.34,63 226.34,31.41 176.33,31.41" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="176.33,63 225.68,63 225.68,31.41 176.33,31.41" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="176.33,31.41 196.07,31.41 196.07,14.74 176.33,14.74" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="138.85,63 157,63 157,53.42 138.85,53.42" fill="#ffddab" stroke="#d46b08" stroke-width="0.85"></polygon>
+      <polygon points="5.25,63 23.40,63 23.40,53.42 5.25,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="23.40,63 41.55,63 41.55,53.42 23.40,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="41.55,63 59.69,63 59.69,53.42 41.55,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="59.69,63 77.84,63 77.84,53.42 59.69,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="77.84,63 95.99,63 95.99,53.42 77.84,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="95.99,63 114.14,63 114.14,53.42 95.99,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="114.14,63 132.29,63 132.29,53.42 114.14,53.42" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="176.33,14.74 193.00,14.74 193.00,4.87 176.33,4.87" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polyline points="163,48.25 151,48.25 155,45.25 151,48.25 155,51.25" fill="none" stroke="#0668ed" stroke-width="0.65"></polyline>
+      <polyline points="176.33,6.30 227.66,6.30" fill="none" stroke="#6c85a4" stroke-width="0.85" stroke-dasharray="2 2"></polyline>
+    </g>
+    <text x="31" y="397" font-size="21" fill="#486080">12,060 × 2,340 × 2,690 mm</text>
+  </g>
+  <g id="step-4" transform="translate(382 -110) scale(3.4)">
+      <polygon points="15,100.88 202.45,129 225,113.72 37.54,85.60" fill="none" stroke="#6c85a4" stroke-width="0.85"></polygon>
+      <polygon points="15.31,100.92 202.45,129 202.45,110.64 15.31,82.57" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="202.45,129 224.42,114.11 224.42,95.76 202.45,110.64" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="15.31,82.57 202.45,110.64 224.42,95.76 37.28,67.69" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="15.31,82.57 171.98,106.07 171.98,96.39 15.31,72.88" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="171.98,106.07 180.65,100.20 180.65,90.51 171.98,96.39" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="15.31,72.88 171.98,96.39 180.65,90.51 23.98,67.01" fill="#e0e8f2" stroke="#c0cddd" stroke-width="0.85"></polygon>
+      <polygon points="15.31,72.88 37.69,76.24 37.69,70.51 15.31,67.15" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="37.69,76.24 45.01,71.28 45.01,65.54 37.69,70.51" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="15.31,67.15 37.69,70.51 45.01,65.54 22.63,62.19" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="37.69,76.24 60.07,79.60 60.07,73.86 37.69,70.51" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="60.07,79.60 67.39,74.64 67.39,68.90 60.07,73.86" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="37.69,70.51 60.07,73.86 67.39,68.90 45.01,65.54" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="60.07,79.60 82.45,82.96 82.45,77.22 60.07,73.86" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="82.45,82.96 89.78,77.99 89.78,72.26 82.45,77.22" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="60.07,73.86 82.45,77.22 89.78,72.26 67.39,68.90" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="82.45,82.96 104.83,86.31 104.83,80.58 82.45,77.22" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="104.83,86.31 112.16,81.35 112.16,75.62 104.83,80.58" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="82.45,77.22 104.83,80.58 112.16,75.62 89.78,72.26" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="104.83,86.31 127.22,89.67 127.22,83.94 104.83,80.58" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="127.22,89.67 134.54,84.71 134.54,78.97 127.22,83.94" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="104.83,80.58 127.22,83.94 134.54,78.97 112.16,75.62" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="127.22,89.67 149.60,93.03 149.60,87.29 127.22,83.94" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="149.60,93.03 156.92,88.07 156.92,82.33 149.60,87.29" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="127.22,83.94 149.60,87.29 156.92,82.33 134.54,78.97" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="149.60,93.03 171.98,96.39 171.98,90.65 149.60,87.29" fill="#8dc3ff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="171.98,96.39 179.30,91.42 179.30,85.69 171.98,90.65" fill="#0668ed" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polygon points="149.60,87.29 171.98,90.65 179.30,85.69 156.92,82.33" fill="#baddff" stroke="#0668ed" stroke-width="0.65"></polygon>
+      <polyline points="202.45,129 225,113.72" fill="none" stroke="#6c85a4" stroke-width="0.85" stroke-dasharray="2 2"></polyline>
+  </g>
+</svg>

@@ -1,0 +1,5 @@
+Name,Shape,Length,Width,Height,L2,H2,Weight,Qty,ThisWayUp,AllowRotate,AllowWedgePair
+Box A,box,800,560,540,,,12,24,Yes,Yes,No
+Wedge B,triangle,1000,550,600,,0,10,28,Yes,Yes,Yes
+Taper C,trapezoid,900,550,550,,220,12,32,Yes,Yes,Yes
+L-box D,l_shaped,900,550,600,450,300,14,18,Yes,Yes,Yes

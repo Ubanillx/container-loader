@@ -3,6 +3,7 @@ import "server-only";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createInterface, type Interface } from "node:readline";
+import packageInfo from "../../../package.json";
 import { isRecord } from "@/lib/server/workbenchRequest";
 import type { InitializeResponse, RpcId, RpcNotification, RpcServerRequest } from "./types";
 
@@ -121,7 +122,7 @@ export class CodexClient extends EventEmitter<{
 
   initialize(): Promise<InitializeResponse> {
     return this.handshake ??= this.request<InitializeResponse>("initialize", {
-      clientInfo: { name: "container_loader", title: "Container Loader", version: "1.0.0" },
+      clientInfo: { name: "container_loader", title: "Container Loader", version: packageInfo.version },
       capabilities: { experimentalApi: true },
     }).then((data) => {
       this.version = data.userAgent?.match(/\bcodex(?:[-_][\w-]+)?[ /](\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?)/i)?.[1] ??
