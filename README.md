@@ -1,23 +1,26 @@
 # Container Loader
 
-**English** · [简体中文](./README.zh-CN.md) · [Watch demo (53s MP4)](./assets/readme/demo-en.mp4?raw=true) · [Quick start](#quick-start) · [AI analysis](#compare-costs-and-explain-unplaced-cargo) · [Parameters](#calculations-and-inputs) · [MIT](./LICENSE)
+**English** · [简体中文](./README.zh-CN.md) · [Get started](#get-started) · [Compare costs](#compare-container-costs) · [AI assistant](#ask-the-packing-assistant) · [Loading guide](#follow-the-loading-guide) · [MIT](./LICENSE)
 
-Plan a shipment in 3D, compare container costs and give the warehouse a step-by-step loading guide. Container Loader handles loose cartons, pallets and irregular shapes in the same order.
+Container Loader is an open-source web app for planning container loads. Import a packing list to see how many containers you need, where each carton or pallet goes in 3D and how much the containers will cost at your rates. If you’re planning an order, start with a carton size to estimate how many will fit in one container.
+
+[**Watch the narrated demo**](./assets/readme/demo-en.mp4?raw=true) · 1 min 52 sec · English audio and captions
 
 <a href="./assets/readme/demo-en.mp4?raw=true">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="./assets/readme/mixed-load.svg">
-    <img src="./assets/readme/mixed-load.gif" width="100%" alt="Rotate the 40HQ load to inspect 395 cartons across four SKUs, including eight pallets. Open the English demo video.">
+    <img src="./assets/readme/mixed-load.gif" width="100%" alt="Rotating view of the larger container in a two-container shipment. Colors identify the four carton sizes. Open the English video.">
   </picture>
 </a>
 
-**Can all 440 cartons ship for less than two 40HQs?** The 40HQ above takes 395 cartons and a 20GP takes the remaining 45. That saves **500** at the sample rates. The total load weighs **6,304 kg**, including the weight of eight pallets.
+The demo follows a shipment of loose cartons and pallets. It shows how to check what’s left over and decide whether a smaller second container will do. A separate example shows how the height of the doors affects the order in which the crew can load the cartons.
 
-## Quick start
+## Get started
 
-**Windows x64** — Download the portable ZIP, extract it and run `Start.cmd`. Open [the English workbench](http://127.0.0.1:3000/?lang=en) and keep the terminal open while you work. The ZIP includes Node.js and the sample files. [Download the latest release](https://github.com/Ubanillx/container-loader/releases/latest)
+**Windows x64** Download the portable ZIP, extract it and double-click `Start.cmd`. Keep the terminal open and visit the English workbench. The package includes Node.js and the sample spreadsheets in `assets/readme`. [Download the latest release](https://github.com/Ubanillx/container-loader/releases/latest) · [Open in English](http://127.0.0.1:3000/?lang=en)
 
-**From source** — Use Node.js 24 and npm. Packing, 3D inspection and exports run with the built-in engine. The Codex assistant is optional.
+<details>
+<summary>Run from source with Node.js 24 and npm</summary>
 
 ```sh
 git clone https://github.com/Ubanillx/container-loader.git
@@ -26,96 +29,114 @@ npm ci
 npm run dev
 ```
 
-Open the workbench in [English](http://localhost:3000/?lang=en), [简体中文](http://localhost:3000/?lang=zh-CN) or [日本語](http://localhost:3000/?lang=ja). The default language is Simplified Chinese.
+The workbench defaults to Simplified Chinese. Choose a language when you open it. [English](http://localhost:3000/?lang=en) · [简体中文](http://localhost:3000/?lang=zh-CN) · [日本語](http://localhost:3000/?lang=ja)
 
-1. Download the [mixed cargo CSV](./assets/readme/mixed-cargo.csv?raw=true). In **Cargo list → Import**, select the file. Import replaces the current list. Save any plan you want to revisit in **History** first.
-2. Open **Container sources** and set the shipment limit to **2**. Enable **40HQ** and **20GP**. Set stock to **2** and **1** respectively. Expand each row and enter costs of **1,400** and **900** in the same currency.
-3. Choose **Auto Load → Calculate**. Open **Overview** to compare both containers. Select a container or a cargo row to locate each SKU in 3D.
+</details>
 
-## Compare costs and explain unplaced cargo
+### Plan your first load
 
-The sample has 64 cartons of A, 96 of B and 120 of C shipped loose. The 160 cartons of D travel on eight pallets of 20. Each pallet measures 1,200 × 1,000 × 150 mm, weighs 20 kg empty and carries up to 500 kg.
+1. **Enter the cargo.** In **Cargo list**, add a row for each item or choose **Import** for an XLSX, XLS or CSV file. Enter the outside dimensions, weight per carton and carton count. Use **Template** for a blank workbook. Import replaces the list, so save any plan you need under **History → Save snapshot** first.
+2. **Set handling rules.** For cartons that must stay upright, restrict their orientation. For palletized cargo, enter the total carton count, cartons per pallet and pallet dimensions. Include the empty pallet weight so the payload calculation accounts for it.
+3. **Choose containers.** In **Container sources**, select the available types, enter the number of each and set the shipment limit. Check the inside dimensions, door opening and payload. To compare costs, enter a rate per container in the same currency for every type.
+4. **Calculate and inspect.** Select **Auto Load → Calculate**. Check **Unplaced** for any items left out. Open **Overview** to compare containers, then select one and click a cargo row to locate that item in 3D. Recalculate after editing the inputs.
 
-| Fleet | Unplaced | Fill | Cost |
+## Compare container costs
+
+The sample shipment has 440 cartons. A, B and C ship loose, with 64, 96 and 120 cartons respectively. For D, enter **160 cartons** and **20 per pallet**. Each pallet measures 1,200 × 1,000 × 150 mm, weighs 20 kg empty and can carry 500 kg. The shipment weighs 6,304 kg including all eight pallets. [Download the mixed cargo CSV](./assets/readme/mixed-cargo.csv?raw=true)
+
+Enable only the 40-foot high cube (40HQ), enter a rate of 1,400 and set stock to two. Limit the first run to one container. It takes 341 cartons. **Unplaced** lists 24 cartons of B and 75 of C. Select **Edit SKU** to check the handling rules for either item. Then raise the limit to two and recalculate.
+
+| Containers available | Cartons left out | Average fill | Cost at sample rates |
 | --- | ---: | ---: | ---: |
-| 1 × 40HQ | 99 | 88.0% | 1,400 |
-| 2 × 40HQ | 0 | 52.7% | 2,800 |
-| **40HQ + 20GP** | **0** | **72.8%** | **2,300** |
+| One 40HQ | 99 | 88.0% | 1,400 |
+| Two 40HQs | 0 | 52.7% | 2,800 |
+| **One 40HQ and one 20GP** | **0** | **72.8%** | **2,300** |
 
-Fill is the average of the individual container fill rates. A single 40HQ holds 341 of the 440 cartons in this run. Set the limit to one 40HQ and open **Unplaced** to see the shortfall split into 24 cartons of B and 75 of C. Select **Edit SKU** to inspect the constraints on either row.
+For the last run, also enable one 20-foot general purpose container (20GP) at 900. Keep the overall limit at two. The planner redistributes the whole shipment, putting **395 cartons in the 40HQ and 45 in the 20GP**. Using the smaller second container saves **500** at these rates. Average fill gives each container equal weight.
 
-With Codex connected, open **Packing assistant** and ask it to run the same comparison.
+### Ask the packing assistant
 
-> Compare one 40HQ, two 40HQs and a 40HQ plus a 20GP at the current rates. Which option ships all 440 cartons for the lowest cost? Show unplaced counts and savings. Keep the current plan.
+With Codex connected, open **Packing assistant** and ask a question about the current list. The assistant uses the same calculations as the workbench. It can compare alternatives, explain why cargo was left out or help you investigate uneven weight distribution.
 
-![The packing assistant reads four SKUs, runs three scenarios and reports a saving of 500 for the mixed fleet.](./assets/readme/assistant-en.webp)
+> Compare one 40HQ, two 40HQs and a 40HQ with a 20GP. Use my rates. Which option carries the whole shipment at the lowest cost? Show the cost and any cartons left out for each option. Keep my current plan.
 
-The assistant can also preview a packing list, explain a weight imbalance or try a different loading order while respecting stock limits. It calls the same packing engine as the workbench. Some assistant responses and detailed diagnostics use Chinese.
+![The assistant checks the cargo list, calculates three options and compares their costs. Some detailed results appear in Chinese.](./assets/readme/assistant-en.webp)
 
-## Check the door before choosing a layout
+You can also attach a packing list and ask for a preview before importing it. Some assistant responses and diagnostics appear in Chinese. Packing, 3D inspection and exports work independently of Codex. [Assistant setup and file formats](#codex-and-mcp)
 
-Import the [auto-fill CSV](./assets/readme/auto-fill.csv?raw=true) and enable only the standard **40HQ**. The sample carton measures **1,440 × 760 × 450 mm** and weighs **34.5 kg**. Leave the quantity blank, allow all six orientations and set both the cargo gap and overhead clearance to zero. Calculate and open **Plans & order**.
+## Estimate carton capacity
 
-| Cartons | Fill | What the loading crew needs to know |
+For a new order with one carton size, leave the quantity blank or enter `0`. The planner tries different layouts and checks how the cartons can pass through the doors. You can use this setting for one item at a time.
+
+Try a standard **40HQ** with cartons measuring **1,440 × 760 × 450 mm** and weighing **34.5 kg** each. Enable all six orientations, set the carton gap and overhead clearance to zero, then calculate and open **Plans & order**. [Download the capacity example](./assets/readme/auto-fill.csv?raw=true)
+
+| Cartons | Space used | Loading conditions |
 | ---: | ---: | --- |
-| 146 | 94.7% | Capacity reference. The engine could not verify an entry sequence. Review the layout before loading. |
-| **144** | **93.4%** | **Recommended.** The door end stays clear for 22 cartons that need lifting inside. |
-| 138 | 89.5% | The verified sequence requires no lifting after entry. |
+| 146 | 94.7% | The layout fits inside. The planner could not confirm a loading sequence, so review the entry path before using it. |
+| **144** | **93.4%** | **Recommended for these settings.** The sequence leaves room to raise 22 cartons after they pass through the doors. |
+| 138 | 89.5% | Choose this verified sequence if the crew cannot lift cartons inside the container. |
 
-The 144-carton layout reaches **2,650 mm**, 65 mm above the door opening and 40 mm below the roof. The order matters. In step 4, seven cartons go on the upper level while the floor near the door is still clear. The engine checks the entry path and support at each placement. Confirm actual clearances and lifting space on site.
+In the 144-carton plan, the stack reaches 2,650 mm. That’s 65 mm above the door opening, with 40 mm to spare under the roof. The crew needs room to lift the upper cartons inside. Check the actual door height and lifting space before loading.
+
+## Follow the loading guide
+
+Open **Loading guide → Step through**. Blue marks the cartons to load now, gray shows those already in place and the orange line traces the path of the first carton in the group. In step 4 of this 12-step plan, the crew places seven cartons on top while there’s still room to work near the doors.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="./assets/readme/loading-guide.svg">
-  <img src="./assets/readme/loading-guide.gif" width="100%" alt="Twelve loading steps for 144 cartons. Blue shows the active group, grey shows earlier groups, and the orange line traces the first carton’s path.">
+  <img src="./assets/readme/loading-guide.gif" width="100%" alt="The 144-carton load builds up in 12 steps, with space left near the door until the upper cartons are in place.">
 </picture>
 
-Open **Loading guide → Step through** to inspect all 12 steps. Blue marks the current group, grey marks previous loads and the orange line traces the first unit’s entry path. On a phone, **Warehouse mode** switches between instructions and 3D. Checkmarks last for the current walkthrough.
+On a phone, **Warehouse mode** lets the crew switch between the instructions and 3D view. Checkmarks last for the current walkthrough. To print the checklist, layer plans and door views, export the **Warehouse copy**. [View the five-page PDF](./assets/readme/warehouse-en.pdf)
 
-The **Warehouse copy** includes a picking checklist, layer plans and door views. The **Technical report** adds placement coordinates. Excel includes load details and warnings. Layouts with an unverified sequence show a review warning and omit the step list. [Open the five-page warehouse PDF](./assets/readme/warehouse-en.pdf)
+The **Technical report** adds coordinates for each unit. Excel includes loading details and warnings. If the planner cannot verify the loading sequence, the guide flags the layout for review and omits the steps.
 
-## Calculations and inputs
+## Cargo and container settings
 
-The four-shape example fits **102 cartons weighing 1,204 kg** in one 20GP. The engine uses the sloped face or cutout when computing volume and testing whether two cartons can nest. [Try the four-shape CSV](./assets/readme/carton-shapes.csv?raw=true)
+The editor displays dimensions in mm or cm. The sample files and MCP packing tools use mm and kg.
 
-![The example has 24 boxes, 28 wedges, 32 trapezoids with a 220 mm low end and 18 L-shaped cartons with a 450 × 300 mm cutout.](./assets/readme/carton-shapes.svg)
-
-| Task | Inputs and results |
+| What you need to control | Settings to check |
 | --- | --- |
-| Estimate capacity | Enter length, width, height, unit weight and quantity. Leave one SKU’s quantity blank or set it to `0` for auto-fill. Compare single-SKU capacity with the calculated load. |
-| Pack shaped cargo | Use boxes, right triangles, trapezoids and L-shaped cartons. Set the low end height `H2` or the cutout `L2 × H2`. Allow complementary pairs where handling rules permit. |
-| Control orientation and stacking | Choose from six orientations. Set upright, rotation, side and end restrictions, top-layer-only side placement, maximum layers, no stacking and allowable weight above each carton. |
-| Build pallets | Set base dimensions, height, tare, load limit, cartons per layer, layers, cartons per pallet and fork entry direction. Quantity counts cartons. Preview the pattern and partial last layer. |
-| Allocate containers | Choose 20GP, 40GP, 40HQ, 45HQ or custom dimensions. Set door width and height, payload, stock, price and total container limit. Compare the resulting split and cost. |
-| Arrange mixed loads | Set carton and wall gaps, overhead clearance, unload priority, groups, loading order, zone overlap, lengthwise balance and same-SKU stacking. Restrict loose cargo above pallets. |
-| Inspect and adjust | Switch between isometric, side, door and top views. Check center-of-gravity offsets, weight by half and remaining payload. In **Manual Place**, enter loose-carton coordinates and orientation to check bounds, overlap, door fit and support. |
+| Carton orientation and stacking | Choose among six orientations. Allow rotation, side or end placement, or restrict side placement to the top layer. Limit layers and weight on top, or prohibit stacking. |
+| Pallets | Set length, width, height, empty weight, load limit, fork entry direction, cartons per layer, layers and cartons per pallet. Preview the last layer if it’s only partly full. |
+| Container size and availability | Choose 20GP, 40GP, 40HQ, 45HQ or custom dimensions. Adjust door width and height, payload, stock, unit cost and the total container limit. |
+| Access and unloading | Reserve space between cartons, at the walls and overhead. Set unloading priority, groups, loading order, zone overlap and lengthwise weight balance. Control stacking of identical items and loose cartons above pallets. |
+| Weight distribution | Check the center of gravity, front-to-back and side-to-side weight distribution and remaining payload. |
+| Manual adjustments | Switch between isometric, side, top and door views. In **Manual Place**, enter coordinates and orientation for loose cartons. Validate the layout before export to check boundaries, overlap, door fit and support. |
 
-The editor displays mm or cm. The sample files and MCP tools use mm and kg. Use **Template** for an Excel workbook or import XLSX, XLS or CSV. After an input change, recalculate or validate the manual layout before exporting.
+### Irregular cartons
+
+For a triangular carton, the low end is zero. For a trapezoid, enter the low end height `H2`. For an L-shaped carton, enter the cutout length and height `L2 × H2`. If handling rules allow it, the planner can try fitting two complementary shapes together.
+
+![Profiles of a rectangular carton, a wedge, a trapezoid and an L-shaped carton with the dimensions needed for each.](./assets/readme/carton-shapes.svg)
+
+The four-shape sample fits 102 cartons weighing 1,204 kg in one 20GP. [Download the carton shapes CSV](./assets/readme/carton-shapes.csv?raw=true)
 
 ## Codex and MCP
 
 <details>
 <summary>Connect the optional assistant and import documents</summary>
 
-Configure Codex CLI under the account running the app. The project pins `@openai/codex` to `0.174.0`. Check `codex --version` and [assistant status](http://localhost:3000/api/codex/status). Set `CODEX_BIN` in `.env.local` for a custom executable. The local Codex configuration supplies the model and image capabilities.
+Configure Codex CLI under the account that runs the app. The project pins `@openai/codex` to `0.174.0`. Check `codex --version` and the status endpoint. Set `CODEX_BIN` in `.env.local` to use a custom executable. Model and image support depend on your Codex configuration. [Check assistant status](http://localhost:3000/api/codex/status)
 
-Attach up to two documents and four images per message, up to 25 MiB each. The server stores the originals. Supported inputs include spreadsheets, PDF, DOCX, TXT, CSV, TSV, JSON, Markdown and PNG/JPEG/WebP images. For a scanned PDF, a vision-capable model can inspect the first four page images.
+Each message can include up to two documents and four images, each up to 25 MiB. The server stores the originals. Supported formats include spreadsheets, PDF, DOCX, TXT, CSV, TSV, JSON, Markdown and PNG, JPEG or WebP images. A vision-capable model can read the first four pages of a scanned PDF.
 
-State whether to preview, append or replace the cargo list. Sending only an attachment defaults to an import that can replace the list. The built-in multi-container example replaces both cargo and container sources.
+Specify whether to preview the rows, append them or replace the list. Sending an attachment alone can replace the current list. The built-in multi-container example replaces both the cargo list and the container settings.
 
 </details>
 
 <details>
-<summary>Run the three cost scenarios from an MCP client</summary>
+<summary>Compare shipments from a Model Context Protocol (MCP) client</summary>
 
-Connect over HTTP at `http://127.0.0.1:3000/api/mcp`. For stdio, run the bridge from the repository root while the app is running.
+Connect over HTTP at `http://127.0.0.1:3000/api/mcp`. For stdio, start the bridge from the repository root while the app is running.
 
 ```sh
 node scripts/mcp-server.mjs
 ```
 
-Set `CONTAINER_LOADER_MCP_URL` on the client to override the endpoint. `get_workspace_state` returns the `clientId` for targeting a specific workbench. Omitting it selects the most recently active connected workbench.
+Set `CONTAINER_LOADER_MCP_URL` on the client to override the endpoint. Use `get_workspace_state` to find the `clientId` of a specific workbench. Omitting it selects the most recently active connected workbench.
 
-With the mixed cargo CSV loaded, call `batch_pack_scenarios` with these arguments. The tool ranks by unplaced cartons first, then by quoted cost. `applyBest: false` keeps the comparison separate from the active plan.
+After importing the mixed cargo CSV, call `batch_pack_scenarios` with the arguments below. The tool ranks plans by the fewest cartons left out, then by cost when all rates are available. With `applyBest: false`, you can compare plans while keeping the one on screen.
 
 ```json
 {
@@ -136,9 +157,9 @@ With the mixed cargo CSV loaded, call `batch_pack_scenarios` with these argument
 }
 ```
 
-The sample returns `bestScenarioId` of `mixed`. Supply `goods` and `fleet` for every scenario to compare up to 32 independent cases without an open workbench.
+The sample returns `mixed` as `bestScenarioId`. To compare up to 32 scenarios without an open workbench, supply `goods` and `fleet` for every scenario.
 
-For document imports, pass `fileId`, text `content` or `spreadsheetBase64` to `import_cargo_document`. Preview with `dryRun: true` and append with `mode: "append"`. `defaultUnit` accepts `mm`, `cm` or `m`. Read `container-loader://guide/usage` for tool arguments and examples. [MCP guide source](./src/lib/mcp/guide.ts)
+To import a document, pass `fileId`, text `content` or `spreadsheetBase64` to `import_cargo_document`. Preview with `dryRun: true` and append with `mode: "append"`. `defaultUnit` accepts `mm`, `cm` or `m`. The resource `container-loader://guide/usage` lists the arguments and examples. [MCP guide source](./src/lib/mcp/guide.ts)
 
 </details>
 
