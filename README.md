@@ -15,6 +15,13 @@ Container Loader is an open-source web app for planning container loads. Import 
 
 The demo follows a shipment of loose cartons and pallets. It shows how to check what’s left over and decide whether a smaller second container will do. A separate example shows how the height of the doors affects the order in which the crew can load the cartons.
 
+**Quick tour (20 s):**
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="./assets/readme/quick-tour-en-poster.png">
+  <img src="./assets/readme/quick-tour-en.gif" width="800" alt="Five-step quick tour GIF: add cargo, configure containers, calculate, read the loading guide, and let the AI assistant analyze a document.">
+</picture>
+
 ## Get started
 
 **Windows x64** Download the portable ZIP, extract it and double-click `Start.cmd`. Keep the terminal open and visit the English workbench. The package includes Node.js and the sample spreadsheets in `assets/readme`. [Download the latest release](https://github.com/Ubanillx/container-loader/releases/latest) · [Open in English](http://127.0.0.1:3000/?lang=en)

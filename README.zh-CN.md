@@ -15,6 +15,13 @@ Container Loader 是一款在浏览器里使用的开源装柜工具。导入货
 
 视频先用一批散箱和托盘货演示怎样查找没装下的货物，判断第二个柜能否换小。随后换成同一种规格的纸箱，看看柜门高度为什么会影响装货顺序。
 
+20 秒看懂从手工到 AI 助手的五个步骤：
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="./assets/readme/quick-tour-zh-poster.png">
+  <img src="./assets/readme/quick-tour-zh.gif" width="800" alt="五步上手动图：录入货物、配置柜源、开始计算、看懂结果与装货说明、AI 助手分析单据">
+</picture>
+
 ## 快速开始
 
 **Windows x64 便携版** 下载 ZIP 压缩包，完整解压后双击 `Start.cmd`，打开中文工作台。使用期间请保持终端窗口打开。便携版内置 Node.js，示例表格在 `assets/readme` 目录里。[下载最新版本](https://github.com/Ubanillx/container-loader/releases/latest) · [打开中文工作台](http://127.0.0.1:3000/?lang=zh-CN)
