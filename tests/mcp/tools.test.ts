@@ -226,7 +226,7 @@ describe("Container Loader Streamable HTTP MCP", () => {
       expect(reply).toMatchObject({ jsonrpc: "2.0", id: 42, result: { protocolVersion, capabilities: { tools: {}, resources: {} } } });
       const { instructions } = reply.result;
       expect(instructions).toMatch(/\S/);
-      for (const term of ["triangle", "trapezoid", "l_shaped", "h2", "l2", "allowWedgePair", usageGuideUri]) {
+      for (const term of ["triangle", "trapezoid", "l_shaped", "h2", "l2", "allowWedgePair", "batch_add_slip_sheets", "angleDeg", usageGuideUri]) {
         expect(instructions).toContain(term);
       }
       expect(instructions).toContain("严禁将三角箱、梯形箱或 L 型箱拆成多个方箱/阶梯方箱近似");
@@ -237,7 +237,7 @@ describe("Container Loader Streamable HTTP MCP", () => {
     expect(result.tools.map(({ name }: { name: string }) => name)).toEqual([
       "get_workspace_state", "set_goods", "update_good", "remove_good", "configure_fleet", "run_packing", "select_container",
       "focus_sku", "open_panel", "list_history", "save_history", "restore_history", "import_cargo_document", "read_uploaded_file",
-      "set_workspace_settings", "get_theory_capacity", "get_container_items", "edit_packed_item", "set_manual_plan", "validate_manual_plan",
+      "set_workspace_settings", "get_theory_capacity", "get_container_items", "edit_packed_item", "edit_slip_sheet", "batch_add_slip_sheets", "set_manual_plan", "validate_manual_plan",
       "update_history", "delete_history", "export_packing_plan", "run_batch_operations", "batch_pack_scenarios",
     ]);
     expect(result.tools).toContainEqual(expect.objectContaining({ name: "import_cargo_document",
@@ -279,7 +279,8 @@ describe("Container Loader Streamable HTTP MCP", () => {
     const { text } = reply.result.contents[0];
     for (const term of ["box", "triangle", "trapezoid", "l_shaped", "阶梯1/3", "阶梯2/3", "get_workspace_state", "0 <= h2 < h", "l*w*(h+h2)/2",
       "expectedRevision", "placementId", "dryRun", "箱体交替明暗配色（按层/行区分相邻箱体）", "previewItemCount",
-      "import_cargo_document", "set_goods", "configure_fleet", "run_packing", "get_container_items", "edit_packed_item",
+      "import_cargo_document", "set_goods", "configure_fleet", "run_packing", "get_container_items", "edit_packed_item", "edit_slip_sheet", "overhangMm",
+      "batch_add_slip_sheets", "cartonsPerLayer", "layersPerSheet", "angleDeg", "plannedSheetCount", "unassignedCartonNumbers",
       "set_manual_plan", "validate_manual_plan", "get_theory_capacity", "save_history", "export_packing_plan",
       "run_batch_operations", "batch_pack_scenarios", "JSON-RPC"]) {
       expect(text).toContain(term);

@@ -9,12 +9,15 @@ import { compressImageToDataUrl, isCodexImage, renderScannedPdf } from "@/lib/ai
 import { CodexHttpError, deleteCodexFile, deleteCodexThreads, fetchCodexStatus, fetchCodexThreads, interruptCodexTurn, openCodexThread, resetCodexThread, streamCodexChat, uploadCodexFile, type CodexStatus, type CodexThreadSummary, type CodexToolStep } from "@/lib/ai/client";
 import { MAX_DOCUMENTS, MAX_IMAGES, MAX_SCAN_PAGES, MAX_UPLOAD_BYTES, MAX_VISION_BYTES, uploadedFileMimeType } from "@/lib/ai/file-types";
 import { modelReasoning } from "@/lib/ai/reasoning";
+import { dimToDisplay } from "@/lib/format";
 import { dict as labLabels } from "@/lib/i18n/modules/lab";
 import { useT } from "@/lib/i18n/useT";
 import { clamp } from "@/lib/layoutStore";
 import { acceptWorkspaceEvent } from "@/lib/mcp/useMcpWorkbenchSync";
 import { buildWorkspaceSnapshot, getClientId } from "@/lib/persistence";
 import { useAppStore } from "@/lib/store";
+import { validBatchCounts } from "@/lib/packing/slipSheetBatch";
+import { cartonNumbers, DEFAULT_SHEET_ANGLE_DEG, validSheetFlaps } from "@/lib/packing/slipSheets";
 import { CodexAttachmentPreview, CodexComposer, type AttachmentPreview, type ChatAttachment } from "./CodexComposer";
 import { CodexConnection } from "./CodexConnection";
 import { CodexIcon } from "./CodexIcon";
@@ -51,17 +54,36 @@ function forgetPreference(key: string) {
   try { localStorage.removeItem(key); } catch { /* The current session remains usable. */ }
 }
 
-const quickActions = ["calculate", "explain", "optimize", "demo"] as const;
+const quickActions = ["calculate", "explain", "optimize", "slipSheet", "demo"] as const;
 const quickPrompts = {
   calculate: "读取当前货物和可用柜源。根据体积、限重和柜门条件配柜，保留可用库存和总开柜上限，调用 run_packing 生成 3D 装柜方案。比较各柜装载率和未装载情况。",
   explain: "读取当前工作台的实际装柜结果。按货柜解读装载率、重量、SKU 分布、告警和未装载原因。保留当前货物和配置。",
   optimize: "读取当前装柜方案，分析未装货的结构化原因。在保留货物数据和库存上限的前提下，调整可行的配柜及装柜选项，并调用 run_packing 重新计算。对比原有与新方案，说明仍未装载的货物。",
   demo: codexDemoPrompt,
+  slipSheet: "只读查询当前工作台，说明手动选箱和整柜批量添加纸滑托的用法。有有效装柜结果时，按消息里的整柜草稿或默认每层 3 箱、叠 2 层，用 batch_add_slip_sheets 的 dryRun:true 预览本柜，说明可新增张数、覆盖箱数和未成组箱号。给出可直接用的整柜指令和按界面箱号选箱的示例，说明如何设置翻边长度、方向、与箱壁夹角和移除纸滑托。",
 };
 
 export function AiLabPanel() {
   const { t, lang } = useT();
   const isMobile = useAppStore((s) => s.isMobile);
+  const selection = useAppStore((state) => {
+    const draft = state.slipSheetDraft;
+    if (!draft || draft.container !== state.result?.containers[state.activeContainer]) return "";
+    const batch = draft.mode === "batch" ? draft.batch : undefined;
+    if (!batch && !draft.itemIndices.length) return "";
+    const flaps = batch ?? draft;
+    if ((batch && !validBatchCounts(batch)) || !validSheetFlaps(flaps)) return t("lab.sheetDraftInvalid");
+    const container = state.activeContainer + 1;
+    const cartons = batch ? t("lab.sheetBatchSelection", { container, perLayer: batch.cartonsPerLayer, layers: batch.layersPerSheet })
+      : t("lab.sheetSelection", { container, numbers: cartonNumbers(draft.itemIndices) });
+    return [
+      cartons,
+      batch ? t("sheet.perSheet", { n: batch.cartonsPerLayer * batch.layersPerSheet }) : draft.id ? t("sheet.number", { id: draft.id }) : t("sheet.new"),
+      t("sheet.overhang") + " " + dimToDisplay(flaps.overhangMm, state.unit) + " " + state.unit,
+      t("sheet.angle") + " " + (flaps.angleDeg ?? DEFAULT_SHEET_ANGLE_DEG) + "°",
+      ...flaps.sides.map((side) => t(`sheet.side.${side}`)),
+    ].filter(Boolean).join(" · ");
+  });
   const [open, setOpen] = useState(false);
   const [view, setView] = useState("chat");
   const [status, setStatus] = useState<CodexStatus | null>(null);
@@ -229,8 +251,20 @@ export function AiLabPanel() {
     setTurns((current) => current.map((turn) => turn.id === id ? update(turn) : turn));
   }
 
-  async function send(message: string, display = message, attached: ChatAttachment[] = []) {
+  async function send(message: string, quickActionLabel?: string) {
     if (stream.current || resettingRef.current || readingRef.current || !message.trim()) return;
+    const text = message.trim();
+    const withSelection = selection ? text + "\n\n[" + selection + "]" : text;
+    if (withSelection.length > 30_000) {
+      setError(t("lab.sheetMessageTooLong"));
+      return;
+    }
+    const attached = quickActionLabel ? [] : attachments;
+    if (!quickActionLabel) {
+      setPrompt("");
+      setAttachments([]);
+      setAttachmentError("");
+    }
     setError("");
     const controller = new AbortController();
     stream.current = controller;
@@ -244,14 +278,14 @@ export function AiLabPanel() {
       kind: file.kind,
       dataUrl: file.kind === "image" ? file.dataUrl : undefined,
     }));
-    setTurns((current) => [...current, { id, prompt: display.trim(), startedAt, attachments: previews, items: [] }]);
+    setTurns((current) => [...current, { id, prompt: quickActionLabel ?? withSelection, startedAt, attachments: previews, items: [] }]);
     setBusy(true);
     ids.current.turnId = undefined;
     try {
       const images = attached.flatMap((file) => file.scanPages ?? []);
       const imagePreviews = Object.fromEntries(attached.flatMap((file) =>
         file.kind === "image" && file.bytes > MAX_VISION_BYTES && file.dataUrl ? [[file.fileId, file.dataUrl]] : []));
-      await streamCodexChat({ clientId: getClientId(), threadId: ids.current.threadId, prompt: message.trim(),
+      await streamCodexChat({ clientId: getClientId(), threadId: ids.current.threadId, prompt: withSelection,
         model: selectedModel || undefined, effort, workspace: buildWorkspaceSnapshot(),
         ...(attached.length ? { fileIds: attached.map((file) => file.fileId) } : {}),
         ...(Object.keys(imagePreviews).length ? { imagePreviews } : {}),
@@ -374,11 +408,7 @@ export function AiLabPanel() {
       setAttachmentError(t("lab.attachment.visionRequired"));
       return;
     }
-    const message = prompt.trim() || t("lab.attachment.defaultPrompt");
-    setPrompt("");
-    setAttachments([]);
-    setAttachmentError("");
-    void send(message, message, attachments);
+    void send(prompt.trim() || t("lab.attachment.defaultPrompt"));
   }
 
   async function stop() {
@@ -578,7 +608,11 @@ export function AiLabPanel() {
                   setShowScrollButton(false);
                 }}><ChevronDown size={16} aria-hidden="true" /></Button>}
             </div>
-            <CodexComposer textarea={textarea} prompt={prompt} setPrompt={setPrompt} attachments={attachments} pending={pendingAttachments}
+            {selection && <div className="codex-sheet-selection" title={selection}>{selection}</div>}
+            <CodexComposer textarea={textarea} prompt={prompt} setPrompt={(value) => {
+              if (error === t("lab.sheetMessageTooLong")) setError("");
+              setPrompt(value);
+            }} attachments={attachments} pending={pendingAttachments}
               addFiles={(files) => void addFiles(files)} removeFile={(index) => void removeFile(index)}
               reading={readingAttachment} error={attachmentError || error || status?.error || (statusFailed ? t("lab.statusFailed") : "")}
               busy={busy} stopping={stopping} resetting={resetting} model={selectedModel} models={options} setModel={(value) => {

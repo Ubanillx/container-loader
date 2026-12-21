@@ -238,9 +238,23 @@ export interface WeightBalance {
   cg: { x: number; y: number; z: number };
 }
 
+export type SlipSheetSide = "door" | "yMax" | "inner" | "yMin";
+
+/** One sheet under a set of loose cartons in this container. All lengths are mm. */
+export interface SlipSheet {
+  id: number;
+  itemIndices: number[];
+  /** Flap length measured on the unfolded rectangular blank. */
+  overhangMm: number;
+  /** Outward angle from the vertical carton face. Older sheets use the default. */
+  angleDeg?: number;
+  sides: SlipSheetSide[];
+}
+
 export interface ContainerResult {
   index: number;
   items: PackedItem[];
+  slipSheets?: SlipSheet[];
   /** 克 */
   usedWeight: number;
   /** mm³ */
@@ -372,6 +386,8 @@ export type WorkerOutMessage =
 export interface ManualBox {
   key: number;
   goodId: number;
+  /** Follows this row through edits, even while its coordinates are incomplete. */
+  slipSheet?: Omit<SlipSheet, "itemIndices">;
   x: string;
   y: string;
   z: string;

@@ -6,6 +6,7 @@ import { AUTO_QUANTITY_NOTICE } from "@/lib/packing/constants";
 import { localizePackingWarning } from "@/lib/i18n/packingWarnings";
 import type { Goods, Lang, PackingResult, UnplacedReasonCode } from "@/lib/packing/types";
 import { isWedgeShape, itemVolume, wedgeDimensions } from "@/lib/packing/wedge";
+import { cartonNumbers, sheetMembership, slipSheetLayout } from "@/lib/packing/slipSheets";
 
 const kgFormatter = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 
@@ -67,17 +68,31 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
     };
   });
 
+  const slipSheets = result.containers.flatMap((container, index) => (container.slipSheets ?? []).map((sheet) => {
+    const layout = slipSheetLayout(container, sheet);
+    const { group, blank } = layout;
+    return {
+      containerNo: index + 1, ...sheet, ...layout,
+      cartonNumbers: cartonNumbers(sheet.itemIndices),
+      groupDims: [group.L, group.W, group.H].join("×"), blankDims: [blank.L, blank.W].join("×"),
+      edges: sheet.sides.map((side) => translate(lang, `sheet.side.${side}`)).join(" · "),
+    };
+  }));
+
   const details = result.containers.flatMap((container, index) => {
     const { containerNo, type } = containers[index];
-    return container.items.map((item) => {
+    const owners = sheetMembership(container.slipSheets);
+    return container.items.map((item, itemIndex) => {
+      const sheet = owners.get(itemIndex);
       const good = goodsById.get(item.refId);
       const shape = item.shape ?? item.wedgePallet?.shape;
       const original = isWedgeShape(shape) ? wedgeDimensions(item) : undefined;
       const wedge = original ? { dimensions: original, volumeM3: itemVolume(item) / 1e9,
         label: translate(lang, `goods.shape.${shape}`), flipped: item.wedgeFlip ? translate(lang, "goods.wedgeFlip") : null } : undefined;
       const originalSpec = wedge && t("exportOriginalCarton", { dims: wedge.dimensions.join("×") });
+      const form = sheet ? translate(lang, "sheet.number", { id: sheet.id }) : t(item.isPallet ? "colPallet" : "exportLoose");
       const loadForm = wedge ? [wedge.label, originalSpec, wedge.flipped,
-        item.isPallet && t("colPallet")].filter(Boolean).join(" · ") : t(item.isPallet ? "colPallet" : "exportLoose");
+        (item.isPallet || sheet) && form].filter(Boolean).join(" · ") : form;
       const boxWeightKg = good && good.weight > 0
         ? good.weight
         : !item.isPallet && item.count > 0 ? roundKg(item.weight / item.count) : null;
@@ -101,6 +116,8 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
         allowRotate: item.allowRotate !== false,
         sideTop: Boolean(item.sideTop),
         loadForm,
+        ...(slipSheets.length ? { itemIndex } : {}),
+        ...(sheet ? { slipSheetId: sheet.id } : {}),
         ...(wedge ? { wedge } : {}),
       };
     });
@@ -147,6 +164,7 @@ export function buildExportModel(lang: Lang, result: PackingResult, goods?: Good
   return {
     containers,
     details,
+    slipSheets,
     unplaced,
     warnings,
     weightNotice,

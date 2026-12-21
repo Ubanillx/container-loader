@@ -24,16 +24,27 @@ export const MCP_NATIVE_SHAPE_INSTRUCTIONS = [
   wedgePairRule,
 ].join("\n");
 
+export const MCP_SLIP_SHEET_INSTRUCTIONS = [
+  "为指定箱子共用一张纸滑托用 edit_slip_sheet。先读 get_container_items，按实际位置和层确认同柜散箱。界面箱号 cartonNumber 从 1 开始，itemIndex 从 0 开始。",
+  "用户提到选中箱子或当前规则时，采用本条消息附带的纸滑托草稿中的柜号、箱号或分组规则、翻边长度、方向与夹角。用户明确指定的设置优先。草稿本身只提供参数，仅在用户要求执行时写入。",
+  "纸滑托为零厚度矩形，底面位于箱组底部。默认柜门侧和右侧各留 180 mm 翻边，向上折至与竖直箱壁成 10°。overhangMm 是展开长度，按草稿单位换算成毫米（18 cm = 180 mm）。angleDeg 为与箱壁夹角，0° 贴箱，90° 平铺。",
+  "界面从柜门往里看，柜门侧为 door，柜内侧为 inner，右侧为 yMax，左侧为 yMin。用户问操作时，说明可在货物面板的「纸滑托」里直接点「整柜添加」或「手动选箱」，展开「翻边设置」可修改长度、角度和位置。",
+  "单张新增传 containerNumber、expectedRevision（取 resultRevision）、action=create 和一张托的完整 itemIndices。修改或移除用 update 或 remove 加 sheetId。每次编辑后重读结果再操作。",
+  "整柜批量添加用 batch_add_slip_sheets。按用户指定的柜号或当前柜（activeContainer + 1）传 containerNumber。默认 cartonsPerLayer=3、layersPerSheet=2，每 6 箱共用一张。按实际相邻箱位和对齐层分组，保持当前摆放，保留已有纸滑托，跳过整托和未成组散箱。",
+  "先 dryRun:true 预览。用户要求添加且有可用组时，在同一轮按相同参数传 dryRun:false、expectedRevision=预览的 resultRevision 一次提交。仅咨询或预览时只读。版本变化后重新预览，按实际返回报告张数、覆盖箱数和余箱号。",
+].join("\n");
+
 export const MCP_SERVER_INSTRUCTIONS = [
   "Container Loader 装柜工作台。所有工具输入的尺寸、坐标和间隙用 mm，重量用 kg。有效方案的 loadRate 为 0..1，无效手动预览可能超过 1。显示单位不改变 API 单位。内置 Codex 每次调用须带线程分配的 clientId。外部客户端省略 clientId 时使用最近活跃工作台。",
   nativeShapeRule,
   ...Object.entries(shapeExamples).map(([shape, example]) => `${shapeGeometry[shape as keyof typeof shapeGeometry]} ${JSON.stringify(example)}`),
   wedgePairRule,
   orientationRule,
+  MCP_SLIP_SHEET_INSTRUCTIONS,
   "先用 get_workspace_state 核对货物、柜源、库存及现有结果。用 import_cargo_document（先 dryRun: true 核对解析结果）或 set_goods 写入货物，按用户要求选择 append 或 replace。用 configure_fleet 设置柜源、库存及高级规则，只提交所需变更。",
   "自动装柜用 run_packing（单 SKU 规则网格可选 planIndex 0–2），核对未装货物和警告。单件编辑前，用 get_container_items 分页读取目标柜号、itemIndex、resultRevision 和 placementId，再一起传给 edit_packed_item（resultRevision 对应 expectedRevision）。指定坐标、姿态或反扣状态时用 set_manual_plan 和 validate_manual_plan。确认结果有效后用 export_packing_plan 导出。",
   "批量改 SKU、配置柜源、计算并保存等连续操作用 run_batch_operations，默认原子提交。比较柜型、装载规则或独立订单用 batch_pack_scenarios 并行计算，每个方案都提供 goods 和 fleet 时可无工作台运行。HTTP 和 stdio 支持最多 32 项 JSON-RPC 批量请求。",
-  `填写异形尺寸、选姿态、设托盘或柜源规则、手动摆放、微调或导出前，用 resources/read 读取 ${MCP_GUIDE_URI}。tools/list 提供各工具参数与限制。`,
+  `填写异形尺寸、选姿态、设托盘、纸滑托或柜源规则、手动摆放、微调或导出前，用 resources/read 读取 ${MCP_GUIDE_URI}。tools/list 提供各工具参数与限制。`,
 ].join("\n");
 
 export const MCP_USAGE_GUIDE = `# Container Loader MCP 使用指南
@@ -160,6 +171,23 @@ MCP 和浏览器遵守 \`allowRotate: false\` 的箱底朝向限制。\`doNotSta
 \`get_container_items\` 默认读活动柜，\`index\` / \`containerNumber\` 只能选一个。可用 \`goodId\` 或唯一 \`name\` 过滤，返回的 \`refId\` 即 SKU 的 \`goodId\`。\`offset\` 按筛选后的列表从 0 开始，\`limit\` 为 1–500，默认 100。按 \`nextOffset\` 分页。\`itemIndex\` 是在柜内全部装载单元中的索引，托盘的 \`count\` 可大于 1。用 \`includeCartons: true\` 查看异形托盘内的 \`wedgePallet.cartons\`。
 
 \`edit_packed_item\` 应同时提交目标柜号、\`itemIndex\`、\`action\`、\`expectedRevision\` 和 \`placementId\`。后两项分别取自 \`get_container_items\` 的 \`resultRevision\` 与单元的 \`placementId\`。版本或单元不匹配、或完成编辑后，重新读取再编辑。\`rotate\` 水平旋转 90°，受水平旋转和进叉方向限制，已配对异形箱可一起旋转。\`delete\` 将装载单元移至未装清单，L 型配对件会一起移除。操作会重校验整柜并同步手动摆放行。移动位置用手动摆放。
+
+## 纸滑托（Slip sheet）
+
+${MCP_SLIP_SHEET_INSTRUCTIONS}
+
+1. 在已计算的自动方案或已校验的手动方案上操作。先用 \`get_container_items\` 按柜读取，必要时分页。按每只箱的 x、y、z、L、W、H 和 refId 确认位置。可跨层、跨 SKU 共用一张。同一箱仅归一张，跳过整托货物和其他纸滑托的成员。箱组由实际成员决定，不能只按 SKU 或数组顺序猜测。
+2. 例如第 1 柜的界面箱号 1–6 对应 3 列 × 2 层，每箱 1380 × 670 × 650 mm。核实后调用 \`edit_slip_sheet\`，参数为 \`{"containerNumber":1,"action":"create","expectedRevision":123,"itemIndices":[0,1,2,3,4,5]}\`。实际调用时替换版本和索引，可按顺序同时提交 \`placementIds\`。每次写入后重新读取版本再编辑下一张。
+3. 默认 \`overhangMm: 180\`（18 cm），\`sides: ["door","yMax"]\`。可选 door（柜门 X+）、inner（柜内 X−）、yMax（Y+ 侧）、yMin（Y− 侧）。纸滑托取整组箱底外接矩形，在每个所选方向留出等长的矩形翻边。默认 \`angleDeg: 10\`，每条翻边沿箱底边向上折，竖直高度约 177.3 mm，水平投影约 31.3 mm。厚度和自重按零计算，箱数、装载率及支撑关系均按原摆放计算。
+4. 核对返回的 \`sheet\` 或重读本柜 \`slipSheets\` 和各箱 \`slipSheetId\`。\`group\` 是箱组底角及长宽高（例中 L1380 × W2010 × H1300 mm），\`blank\` 给出矩形纸滑托展开后的底角 x、y、z 和长宽 L、W（例中 1560 × 2190 mm）。\`riseMm\` 和 \`projectionMm\` 分别是翻边上升高度及水平投影。\`update\` 示例 \`{"containerNumber":1,"action":"update","sheetId":1,"expectedRevision":124,"overhangMm":200,"angleDeg":5}\`。修改成员要传完整索引数组。\`remove\` 示例 \`{"containerNumber":1,"action":"remove","sheetId":1,"expectedRevision":125}\`，保留全部货物。保存方案可用 \`save_history\`。重新装柜生成新结果后按新位置选箱。
+
+### 整柜批量添加
+
+用户可说「第 1 柜每层 3 箱、叠 2 层，6 箱共用一张，给整柜添加纸滑托」。使用当前有效装柜结果，无需列出所有箱号或重新装柜。
+
+1. 先调用 \`batch_add_slip_sheets\`，传 \`{"containerNumber":1,"cartonsPerLayer":3,"layersPerSheet":2,"dryRun":true}\`。默认预览。可同时指定 \`overhangMm\`、\`angleDeg\`、\`sides\`。
+2. 检查 \`plannedSheetCount\`、\`coveredCartonCount\`、\`existingSheetCount\`、\`skippedUnitCount\` 和 \`unassignedCartonNumbers\`。分组优先沿柜宽，按柜内间隙寻找相邻的完整矩形，再检查各层上下对齐。\`sheets\` 给出每张的编号、成员箱号、尺寸和翻边。既有分组和余箱原位保留。
+3. 用户要求添加时沿用相同参数，例如 \`{"containerNumber":1,"cartonsPerLayer":3,"layersPerSheet":2,"dryRun":false,"expectedRevision":123}\`，把 123 换成预览返回的 \`resultRevision\`。检查 \`applied\`、\`addedSheetCount\` 和 \`slipSheetCount\`，必要时调用 \`get_container_items\` 核对。零个完整组时跳过写入。用户要求多柜时逐柜预览并写入，每次都使用最新版本。
 
 ## 手动柜型和摆放
 

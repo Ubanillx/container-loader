@@ -10,9 +10,13 @@ import { gramsToKg, kgToGrams, num } from "@/lib/format";
 import { createGoods, normalizeHandlingMarks, validateGoodsListForCompute } from "@/lib/goods";
 import { translate } from "@/lib/i18n/translate";
 import { runPackingInPool } from "@/lib/server/packingPool";
+import { MAX_PACKING_ITEMS } from "@/lib/packing/constants";
 import { applyResultEditToManual, manualPlanSignature, orientationFromItem, validateManualContainerSpec } from "@/lib/packing/manual";
 import { palletPlanText, wedgePalletPlan } from "@/lib/packing/pallet";
 import { isPackingResultExportable } from "@/lib/packing/resultSignature";
+import { DEFAULT_SHEET_BATCH, planSlipSheetBatch } from "@/lib/packing/slipSheetBatch";
+import { DEFAULT_OVERHANG_MM, DEFAULT_SHEET_ANGLE_DEG, SLIP_SHEET_SIDES, cartonNumbers, editSlipSheet, sheetMembership,
+  slipSheetLayout, slipSheetWorkspacePatch, type SlipSheetEdit } from "@/lib/packing/slipSheets";
 import { theoryCapacity } from "@/lib/packing/theory";
 import { deriveSkuDistribution } from "@/components/results/skuDistribution";
 import { deleteItem, rotateItem } from "@/lib/resultEdit";
@@ -80,6 +84,11 @@ const indexFields = {
 const goodSelector = {
   goodId: describe(integer(1), "目标 SKU 的正整数 ID，优先使用。与 name 只能选一个。"),
   name: describe(str(160), "目标货物名称，最多 160 字符。与 goodId 只能选一个，名称重复时优先使用 ID。"),
+};
+const slipSheetFields = {
+  overhangMm: describe({ ...integer(1, 1_000_000), default: DEFAULT_OVERHANG_MM }, "每个方向的翻边展开长度，正整数毫米。新增默认 180，更新省略时沿用。"),
+  angleDeg: describe({ ...number(0, 90), default: DEFAULT_SHEET_ANGLE_DEG }, "翻边与竖直箱壁的夹角，单位度。默认向上折至 10°，0° 贴合箱壁，90° 水平展开。"),
+  sides: describe(array(choice(...SLIP_SHEET_SIDES), 1, 4), "从柜门往里看，door 柜门侧 X+，inner 柜内侧 X−，yMax 右侧 Y+，yMin 左侧 Y−。新增默认 door 和 yMax。"),
 };
 const workspaceSettings = {
   unit: describe(choice("mm", "cm"), "界面显示单位，默认 mm。改为 cm 时 MCP 尺寸和坐标仍用 mm。"),
@@ -194,7 +203,7 @@ const workspaceTools = [
     dimensions: describe(object(dimensions, ["l", "w", "h"]), "覆盖尺寸，至少提供内长、内宽、内高。门宽高默认取内尺寸，载重默认继承柜源或工作台。"),
     cgap: fleetSettings.cgap, topGap: fleetSettings.topGap, strictStackLayers: fleetSettings.strictStackLayers,
     uniformOrientation: fleetSettings.uniformOrientation }), ...exclusive("goodId", "name") }, true),
-  tool("get_container_items", "分页读取装载单元，省略柜号时读活动柜，可按 SKU 过滤。refId 是 SKU 的 goodId。坐标和尺寸用 mm，重量用 kg。", { ...object({ clientId, ...indexFields,
+  tool("get_container_items", "分页读取装载单元及本柜纸滑托 slipSheets，省略柜号时读活动柜，可按 SKU 过滤。refId 是 SKU 的 goodId。坐标和尺寸用 mm，重量用 kg。", { ...object({ clientId, ...indexFields,
     ...goodSelector,
     includeCartons: describe(boolean, "true 返回异形整托内部的 wedgePallet.cartons 装载明细，默认 false。"),
     offset: describe(integer(0), "筛选后列表的分页起点，从 0 开始，默认 0。后续页使用 nextOffset。"),
@@ -204,6 +213,31 @@ const workspaceTools = [
     expectedRevision: describe(integer(1), "强烈建议传入 get_container_items 返回的 resultRevision。版本变化后会拒绝编辑，须重新读取。"),
     placementId: describe(str(160), "强烈建议传入目标单元的 placementId。单元变化后会拒绝编辑，须重新读取。"),
     action: describe(choice("rotate", "delete"), "rotate 水平旋转 90°，可能同时旋转配对件。delete 将目标移至未装清单，L 型配对件可能同时移除。") }, ["itemIndex", "action"]), ...exclusive("index", "containerNumber") }, false, true),
+  tool("edit_slip_sheet", "为同柜指定散箱新增、修改或移除一张矩形纸滑托。先用 get_container_items 读取柜号、resultRevision 和箱号。纸滑托厚度为零，默认两边各长 180 mm，向上折至与箱壁成 10°。整柜按规则添加用 batch_add_slip_sheets。", {
+    ...object({ clientId, ...indexFields,
+      action: describe(choice("create", "update", "remove"), "create 新增一张，update 修改成员、翻边长度、夹角或方向，remove 只移除纸滑托。"),
+      expectedRevision: describe(integer(1), "必填，使用 get_container_items 的 resultRevision。结果变化后须重读。"),
+      sheetId: describe(integer(1), "update 或 remove 所需的本柜纸滑托编号，取自 slipSheets[].id。"),
+      itemIndices: describe(array(integer(0), 1, 12000), "共用一张托的完整 itemIndex 数组，从 0 开始，同柜散箱，每箱限一张。create 必填，update 传入时替换成员。"),
+      placementIds: describe(array(str(128), 1, 12000), "可选，按 itemIndices 的相同顺序提交对应的 placementId 以核对每只箱。"),
+      ...slipSheetFields,
+    }, ["action", "expectedRevision"]),
+    allOf: [oneSelector("index", "containerNumber"), { anyOf: [without("placementIds"), requires("itemIndices")] }],
+    oneOf: [
+      { allOf: [namedChoice("action", "create"), requires("itemIndices"), without("sheetId")] },
+      { allOf: [namedChoice("action", "update"), requires("sheetId"), anyField("itemIndices", ...Object.keys(slipSheetFields))] },
+      { allOf: [namedChoice("action", "remove"), requires("sheetId"), without("itemIndices", "placementIds", ...Object.keys(slipSheetFields))] },
+    ],
+  }, false, true),
+  tool("batch_add_slip_sheets", "按实际箱位为指定整柜批量添加纸滑托。默认每层 3 箱、叠 2 层，每 6 箱共用一张。保留已有纸滑托，跳过整托及未成组的散箱。默认只读预览，写入时传 dryRun:false 和预览的 resultRevision 作为 expectedRevision。", {
+    ...object({ clientId, ...indexFields, ...slipSheetFields,
+      cartonsPerLayer: describe({ ...integer(1, MAX_PACKING_ITEMS), default: DEFAULT_SHEET_BATCH.cartonsPerLayer }, "一张纸滑托每层相邻的箱数，优先沿柜宽组成矩形。"),
+      layersPerSheet: describe({ ...integer(1, MAX_PACKING_ITEMS), default: DEFAULT_SHEET_BATCH.layersPerSheet }, "一张纸滑托的连续对齐层数，每张最多 12000 箱。"),
+      dryRun: describe({ ...boolean, default: true }, "默认 true，仅预览全柜分组。false 一次性添加所有完整箱组的纸滑托。"),
+      expectedRevision: describe(integer(1), "写入必填，使用相同柜号预览返回的 resultRevision，版本变化后重新预览。"),
+    }),
+    allOf: [oneSelector("index", "containerNumber"), { anyOf: [requires("expectedRevision"), { type: "object", properties: { dryRun: { const: true } } }] }],
+  }),
   tool("set_manual_plan", "配置手动柜型并设置、追加、修改、删除、清空、按数量生成或从自动结果导入摆放行。坐标用 mm。", { ...object({ clientId,
     action: describe(choice("set", "append", "update", "remove", "clear", "generate_by_qty", "import_from_auto"),
       "set/append 用 rows 替换/追加，update 用定位参数和 row 修改，remove 用定位参数删除，clear 清空，generate_by_qty 按正件数追加空坐标行，import_from_auto 从最近自动结果导入一柜。省略 action 时须提供 container。"),
@@ -303,6 +337,7 @@ function summarizeResult(result: PackingResult | null) {
       dimensionsMm: [container.spec.l, container.spec.w, container.spec.h], loadRate: container.loadRate,
       usedWeightKg: container.usedWeight / 1000, maxLoadKg: container.spec.maxLoad / 1000,
       itemCount: container.items.length, boxCount: container.items.reduce((sum, item) => sum + item.count, 0),
+      slipSheetCount: container.slipSheets?.length ?? 0,
       usedVolCbm: Number((container.usedVol / 1e9).toFixed(4)),
       interiorVolCbm: Number(((container.interiorVol ?? container.spec.l * container.spec.w * container.spec.h) / 1e9).toFixed(4)),
       ...(container.weightBalance ? { weightBalance: {
@@ -542,6 +577,8 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
     case "get_theory_capacity": return budget(() => getTheoryCapacity(snapshot, args));
     case "get_container_items": {
       const { index, container } = resultContainer(snapshot, args);
+      const membership = sheetMembership(container.slipSheets);
+      const slipSheets = (container.slipSheets ?? []).map((sheet) => ({ ...sheet, ...slipSheetLayout(container, sheet) }));
       const filterId = args.name === undefined ? args.goodId : findGood(snapshot, undefined, args.name).id;
       const goodsById = new Map(snapshot.goods.map((entry) => [entry.id, entry]));
       const filtered = container.items.map((item, itemIndex) => ({ item, itemIndex })).filter(({ item }) =>
@@ -555,11 +592,56 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
         return { itemIndex, placementId: placementId(index, item), refId, name, x, y, z, L, W, H, count, weightKg: gramsToKg(weight), isPallet, shape, l1, l2, h1, h2,
           wedgeFlip, wedgeSlopeReversed, wedgeHeightReversed, pairId, orient: item.orient ?? (isWedgeItem(item) ? wedgeOrientationCode(item) :
             sourceGood && !isPallet ? orientationFromItem(sourceGood, item) : undefined),
+          cartonNumber: itemIndex + 1, slipSheetId: membership.get(itemIndex)?.id,
           loadAboveKg: loadAbove === undefined ? undefined : gramsToKg(loadAbove), stackDepth, sideTop, palletL, palletW, palletH,
           ...(args.includeCartons === true && item.wedgePallet ? { wedgePallet: { cartons: item.wedgePallet.cartons } } : {}) };
       });
       return { containerIndex: index, containerNumber: index + 1, resultRevision: snapshot.updatedAt, type: container.spec.name, totalItems: container.items.length,
-        filteredItems: filtered.length, offset, nextOffset, hasMore: nextOffset < filtered.length, items };
+        filteredItems: filtered.length, offset, nextOffset, hasMore: nextOffset < filtered.length, items, slipSheets };
+    }
+    case "batch_add_slip_sheets":
+    case "edit_slip_sheet": {
+      const stale = "装载结果版本或单元已变化，请重新读取 get_container_items 后再编辑";
+      const dryRun = isPreview(name, args);
+      if ((!dryRun || args.expectedRevision !== undefined) && args.expectedRevision !== snapshot.updatedAt) throw new Error(stale);
+      const { index, result, container } = resultContainer(snapshot, args);
+      if (result.manual) budget(() => requireCurrentManualResult(snapshot));
+      else if (!isPackingResultExportable(snapshot)) throw new Error("请先重新计算当前装柜方案，再添加纸滑托");
+      const saveSheets = (updated: PackingResult) => save(
+        { ...snapshot, activeContainer: index, ...slipSheetWorkspacePatch(updated, snapshot.manual) },
+        name === "batch_add_slip_sheets" ? "整柜批量添加纸滑托" : "编辑纸滑托",
+        [{ type: "show_result" }, { type: "select_container", index, viewScope: "single" }]);
+      if (name === "batch_add_slip_sheets") {
+        const { cartonsPerLayer, layersPerSheet, overhangMm, sides, angleDeg } = { ...DEFAULT_SHEET_BATCH, ...args };
+        const rule = { cartonsPerLayer, layersPerSheet, overhangMm, sides, angleDeg };
+        const plan = planSlipSheetBatch(result, index, rule);
+        const saved = !dryRun && plan.sheets.length ? saveSheets(plan.result) : undefined;
+        const existingSheetCount = container.slipSheets?.length ?? 0;
+        const addedSheetCount = saved ? plan.sheets.length : 0;
+        return {
+          containerIndex: index, containerNumber: index + 1, resultRevision: saved?.updatedAt ?? snapshot.updatedAt,
+          dryRun, applied: !!saved, ...rule, cartonsPerSheet: cartonsPerLayer * layersPerSheet,
+          plannedSheetCount: plan.sheets.length, addedSheetCount, existingSheetCount, slipSheetCount: existingSheetCount + addedSheetCount,
+          coveredCartonCount: plan.coveredCartonCount, existingCartonCount: plan.existingCartonCount, skippedUnitCount: plan.skippedUnitCount,
+          unassignedCartonCount: plan.unassignedIndices.length, unassignedCartonNumbers: cartonNumbers(plan.unassignedIndices),
+          sheets: plan.sheets.map((sheet) => ({ ...sheet, cartonNumbers: cartonNumbers(sheet.itemIndices), ...slipSheetLayout(container, sheet) })),
+        };
+      }
+      const edit = args as SlipSheetEdit;
+      const placementIds = args.placementIds as string[] | undefined;
+      if (placementIds && edit.action !== "remove") {
+        const indices = edit.itemIndices ?? [];
+        if (placementIds.length !== indices.length || indices.some((itemIndex, i) => {
+          const item = container.items[itemIndex];
+          return !item || placementId(index, item) !== placementIds[i];
+        })) throw new Error(stale);
+      }
+      const changed = editSlipSheet(result, index, edit);
+      const saved = saveSheets(changed.result);
+      const { sheet, sheetId } = changed;
+      return { action: edit.action, containerIndex: index, containerNumber: index + 1, resultRevision: saved.updatedAt,
+        sheetId, sheet: sheet && { ...sheet, ...slipSheetLayout(container, sheet) },
+        slipSheetCount: changed.result.containers[index].slipSheets?.length ?? 0 };
     }
     case "edit_packed_item": {
       const stale = "装载结果版本或单元已变化，请重新读取 get_container_items 后再编辑";
@@ -778,6 +860,10 @@ function exportReceipt(result: object) {
   return { filename, mimeType, sizeBytes, base64InStructuredContent: true };
 }
 
+function isPreview(name: string, args?: Record<string, unknown>) {
+  return (name === "import_cargo_document" && args?.dryRun === true) || (name === "batch_add_slip_sheets" && args?.dryRun !== false);
+}
+
 export async function callMcpTool(name: string, args: unknown, boundClientId?: string) {
   try {
     const definition = mcpTools.find((entry) => entry.name === name);
@@ -813,11 +899,11 @@ export async function callMcpTool(name: string, args: unknown, boundClientId?: s
     const batch = name === "run_batch_operations" ? input as BatchOperations : undefined;
     const readOnlyBatch = batch?.steps.every(({ tool, arguments: args }) => {
       const step = batchTools.find(({ name }) => name === tool);
-      return Boolean(step && (step.annotations.readOnlyHint || (tool === "import_cargo_document" && args?.dryRun === true)) &&
+      return Boolean(step && (step.annotations.readOnlyHint || isPreview(tool, args)) &&
         !validate(step.inputSchema, args ?? {}));
     });
     const run = () => batch ? runBatchOperations(id, batch) : executeTool(name, input, id);
-    const result = await (definition.annotations.readOnlyHint || readOnlyBatch || (name === "import_cargo_document" && input.dryRun === true)
+    const result = await (definition.annotations.readOnlyHint || readOnlyBatch || isPreview(name, input)
       ? run() : serializeWorkspaceMutation(id, run));
     let receipt = result;
     if (name === "export_packing_plan") receipt = exportReceipt(result);

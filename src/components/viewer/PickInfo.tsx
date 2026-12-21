@@ -1,13 +1,15 @@
 "use client";
 
-import { ArrowUpRight, RotateCw, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Layers2, RotateCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 import { PalletPlanSvg } from "@/components/ui/PalletPlanSvg";
+import { dimToDisplay } from "@/lib/format";
 import { palletLayoutForGood, palletPlanText } from "@/lib/packing/pallet";
 import { applyResultEditToManual } from "@/lib/packing/manual";
 import { syncManualValidationSnapshot } from "@/lib/manual";
 import { itemVolume, wedgeDimsText } from "@/lib/packing/wedge";
+import { canUseSlipSheet, DEFAULT_SHEET_ANGLE_DEG } from "@/lib/packing/slipSheets";
 import { ResultEditError, deleteItem, rotateItem } from "@/lib/resultEdit";
 import { useAppStore } from "@/lib/store";
 import { useT } from "@/lib/i18n/useT";
@@ -32,8 +34,10 @@ export function PickInfo({
   const setSelection = useAppStore((s) => s.setSelection);
   const setResult = useAppStore((s) => s.setResult);
   const goods = useAppStore((s) => s.goods);
+  const unit = useAppStore((s) => s.unit);
   const computing = useAppStore((s) => s.computing);
   const setActiveContainer = useAppStore((s) => s.setActiveContainer);
+  const openSlipSheet = useAppStore((s) => s.openSlipSheet);
 
   if (!selection || (!isOverview && selection.containerIdx !== activeContainer)) return null;
   const container = result.containers[selection.containerIdx];
@@ -41,6 +45,7 @@ export function PickInfo({
   if (!container || !item) return null;
 
   const good = goods.find((g) => g.id === item.refId) ?? null;
+  const sheet = container.slipSheets?.find((entry) => entry.itemIndices.includes(selection.itemIdx));
   const shape = item.shape ?? item.wedgePallet?.shape;
   const layout =
     item.isPallet && good && good.palletL && good.palletW && good.l && good.w
@@ -121,7 +126,7 @@ export function PickInfo({
   return (
     <div id="pickInfo" className="info-pop">
       {isOverview && <div className="pick-scope">{t("results.pickScope", { n: selection.containerIdx + 1, type: container.spec.name || t("viewer.hudCustom") })}</div>}
-      <b>{item.name}</b>
+      <b>#{selection.itemIdx + 1} · {item.name}</b>
       <br />
       {t("viewer.pickDims", {
         dims: shape ? wedgeDimsText(item) : [item.L, item.W, item.H].map((n) => n.toLocaleString()).join(" × "),
@@ -135,7 +140,12 @@ export function PickInfo({
       <br />
       {t("viewer.pickCount", { n: item.count.toLocaleString(), group: item.group || "—" })}
       {palletBlock}
+      {sheet && <div className="pick-sheet">{t("sheet.summary", { id: sheet.id, n: sheet.itemIndices.length })} · {dimToDisplay(sheet.overhangMm, unit)} {unit} · {sheet.angleDeg ?? DEFAULT_SHEET_ANGLE_DEG}°</div>}
       <div className="pop-btns mt-2">
+        {canUseSlipSheet(item) && <Button id="popSlipSheet" size="xs" variant="ghost" disabled={computing}
+          onClick={() => openSlipSheet(selection.containerIdx, selection.itemIdx)}>
+          <Layers2 size={12} aria-hidden="true" />{t(sheet ? "sheet.edit" : "sheet.title")}
+        </Button>}
         {isOverview && <Button size="xs" variant="ghost" onClick={() => setActiveContainer(selection.containerIdx)}>
           <ArrowUpRight size={12} aria-hidden="true" />{t("results.fleetViewContainer")}
         </Button>}

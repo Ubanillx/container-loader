@@ -70,6 +70,14 @@ export function describeToolOutcome(tool: string, result: unknown): CodexToolSte
     case "set_workspace_settings": return { key: "workspaceSettings" };
     case "get_theory_capacity": return countOutcome("theoryCapacity", Array.isArray(result.capacities) ? result.capacities.length : undefined);
     case "get_container_items": return countOutcome("containerItems", Array.isArray(result.items) ? result.items.length : undefined);
+    case "edit_slip_sheet": return result.action === "remove" ? { key: "slipSheetRemoved" }
+      : isRecord(result.sheet) && Array.isArray(result.sheet.itemIndices) ? countOutcome("slipSheetSaved", result.sheet.itemIndices.length) : undefined;
+    case "batch_add_slip_sheets": {
+      const count = result.dryRun ? result.plannedSheetCount : result.addedSheetCount;
+      const { coveredCartonCount: boxes, unassignedCartonCount: remaining } = result;
+      if (typeof count !== "number" || typeof boxes !== "number" || typeof remaining !== "number") return;
+      return { key: result.dryRun ? "slipSheetsPreviewed" : "slipSheetsAdded", values: { count, boxes, remaining } };
+    }
     case "edit_packed_item": return result.action === "rotate" ? { key: "packedItemRotated" } : result.action === "delete" ? { key: "packedItemDeleted" } : undefined;
     case "set_manual_plan":
     case "validate_manual_plan":

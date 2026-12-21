@@ -52,7 +52,7 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
   edition: "full" | "warehouse" = "full"): Promise<void> {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, `results.${key}`, vars);
   const guides = result.containers.map((c, index) => containerGuide(c, index, goods, result.wonOrder ?? order));
-  const { containers, details, totals, unplaced, warnings, weightNotice } = buildExportModel(lang, result, goods, guides);
+  const { containers, details, slipSheets, totals, unplaced, warnings, weightNotice } = buildExportModel(lang, result, goods, guides);
   const blocked = guides.filter((guide) => guide.blocked);
   const review = blocked.length > 0;
   const warehouse = edition === "warehouse";
@@ -344,13 +344,20 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
     drawTable([["pdfContainerNo", 90], ["colName", 225], ["pdfPlacedDims", 245], ["exportLoadForm", 184], ["colGroup", 160],
       ["exportBoxQuantity", 140, true]], [...cargo.values()], { title: "guide.cargoList" });
   }
+  if (slipSheets.length) {
+    drawTable([["pdfContainerNo", 64], ["sheetId", 84], ["sheetCartonNo", 120], ["exportBoxQuantity", 88], ["sheetGroup", 192],
+      ["sheetBlank", 146], ["sheetExtension", 98], ["sheetAngle", 108], ["sheetSides", 144]],
+      slipSheets.map((sheet) => [sheet.containerNo, sheet.id, sheet.cartonNumbers, sheet.itemIndices.length, sheet.groupDims,
+        sheet.blankDims, sheet.overhangMm, sheet.angleDeg, sheet.edges.replaceAll(" · ", "\n")]), { title: "sheetList" });
+  }
   drawLoadingGuide();
   if (!warehouse && details.length) {
     drawTable([
       ["pdfContainerNo", 68, true], ["colName", 172], ["pdfPlacedDims", 214], ["exportBoxQuantity", 108, true],
       ["exportRowWeight", 136, true], ["pdfCoordinates", 164], ["exportLoadForm", 122], ["colGroup", 120],
     ], details.map((row) => [
-      row.containerNo, row.name, `${row.L}×${row.W}×${row.H}`, row.boxCount, kg(row.rowWeightKg),
+      row.containerNo, row.itemIndex === undefined ? row.name : `#${row.itemIndex + 1} · ${row.name}`,
+      `${row.L}×${row.W}×${row.H}`, row.boxCount, kg(row.rowWeightKg),
       `${row.x}, ${row.y}, ${row.z}`, row.loadForm, row.group || MISSING,
     ]), { title: "detailTitle", legend: "pdfCoordinatesLegend" });
   }

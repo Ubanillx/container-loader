@@ -36,6 +36,17 @@ describe("Codex tool row summaries", () => {
     expect(describeToolOutcome("unknown", parseToolResult("not JSON"))).toBeUndefined();
   });
 
+  it.each([true, false])("reports preview and applied batch counts in every language (dry run: %s)", (dryRun) => {
+    const tool = "batch_add_slip_sheets";
+    const outcome = describeToolOutcome(tool, { dryRun, plannedSheetCount: 3, addedSheetCount: dryRun ? 0 : 3,
+      coveredCartonCount: 18, unassignedCartonCount: 2 });
+    expect(outcome).toEqual({ key: dryRun ? "slipSheetsPreviewed" : "slipSheetsAdded", values: { count: 3, boxes: 18, remaining: 2 } });
+    for (const lang of ["zh-CN", "en", "ja"] as const) {
+      expect(translate(lang, `lab.tool.${tool}`)).not.toMatch(/^lab\./);
+      expect(translate(lang, `lab.outcome.${outcome!.key}`, outcome!.values)).toMatch(/3.+18.+2/);
+    }
+  });
+
   it.each([
     ["select_container", { viewScope: "all" }, "containerOverview"],
     ["set_workspace_settings", { shade: true }, "workspaceSettings"],
@@ -43,6 +54,8 @@ describe("Codex tool row summaries", () => {
     ["get_container_items", { items: [{}, {}] }, "containerItems", 2],
     ["edit_packed_item", { action: "rotate" }, "packedItemRotated"],
     ["edit_packed_item", { action: "delete" }, "packedItemDeleted"],
+    ["edit_slip_sheet", { action: "create", sheet: { itemIndices: [0, 1, 2] } }, "slipSheetSaved", 3],
+    ["edit_slip_sheet", { action: "remove", sheet: null }, "slipSheetRemoved"],
     ["set_manual_plan", { manualCount: 3 }, "manualPlan", 3],
     ["set_manual_plan", { manualCount: 3, valid: false, errorCount: 2 }, "manualErrors", 2],
     ["validate_manual_plan", { valid: true, errorCount: 0, okCount: 2 }, "manualPassed", 2],

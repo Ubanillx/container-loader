@@ -36,7 +36,7 @@ function buildSheet(headers: string[], rows: Cell[][], options: { filter?: boole
 export function buildExcelWorkbook(lang: Lang, result: PackingResult, goods?: Goods[]): XLSX.WorkBook {
   const t = (key: string) => translate(lang, `results.${key}`);
   const yesNo = (value: boolean) => translate(lang, value ? "common.yes" : "common.no");
-  const { containers, details, unplaced, warnings, totals, weightNotice } = buildExportModel(lang, result, goods);
+  const { containers, details, slipSheets, unplaced, warnings, totals, weightNotice } = buildExportModel(lang, result, goods);
   const workbook = XLSX.utils.book_new();
   const append = (name: string, headers: string[], rows: Cell[][], options?: Parameters<typeof buildSheet>[2]) => {
     XLSX.utils.book_append_sheet(workbook, buildSheet(headers.map(t), rows, options), t(name));
@@ -67,12 +67,20 @@ export function buildExcelWorkbook(lang: Lang, result: PackingResult, goods?: Go
     "exportBoxQuantity", "xlsColWeight", "exportRowWeight", "exportX", "exportY", "exportZ",
     "exportLoadForm", "colGroup", "xlsColStackable", "xlsColRotatable", "xlsColSideTop",
     ...(hasWedges ? ["xlsSumVolume"] : []),
+    ...(slipSheets.length ? ["sheetCartonNo"] : []),
   ], details.map((row) => [
     row.containerNo, row.containerType, row.name, row.L, row.W, row.H, row.boxCount, row.boxWeightKg ?? "-",
     row.rowWeightKg, row.x, row.y, row.z, row.loadForm,
     row.group, yesNo(row.stackable), yesNo(row.allowRotate), yesNo(row.sideTop),
     ...(hasWedges ? [row.wedge?.volumeM3 ?? (row.L * row.W * row.H) / 1e9] : []),
+    ...(slipSheets.length ? [row.itemIndex === undefined ? "-" : row.itemIndex + 1] : []),
   ]), { filter: true });
+
+  if (slipSheets.length) {
+    append("sheetList", ["xlsColContainer", "sheetId", "exportBoxQuantity", "sheetGroup", "sheetBlank", "sheetExtension", "sheetSides", "sheetCartonNo", "sheetAngle"],
+      slipSheets.map((sheet) => [sheet.containerNo, sheet.id, sheet.itemIndices.length, sheet.groupDims, sheet.blankDims, sheet.overhangMm, sheet.edges, sheet.cartonNumbers, sheet.angleDeg]),
+      { filter: true });
+  }
 
   if (unplaced.length) {
     append("xlsSheetUnplaced", ["colName", "exportReasonCategory", "exportPieceQuantity", "xlsUnplacedWeight", "xlsUnplacedReason"],

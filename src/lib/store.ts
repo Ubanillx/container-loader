@@ -5,7 +5,9 @@ import { defaultContainer } from "./packing/job";
 import { containerSourceSignature, fleetOptionFromContainer, getFleetDimensions, primaryContainerFields, requiresFleetPacking, switchPackingMode } from "./fleetConfig";
 import { num } from "./format";
 import { autoResultInputSignature, isPackingResultExportable } from "./packing/resultSignature";
-import type { Goods, Lang, ManualBox, PackOrder, PackingProgress, PackingResult, Unit } from "./packing/types";
+import { DEFAULT_SHEET_BATCH, planSlipSheetBatch, validBatchCounts, type SlipSheetBatchRule } from "./packing/slipSheetBatch";
+import { canUseSlipSheet, DEFAULT_SHEET_FLAPS, editSlipSheet, slipSheetWorkspacePatch, validSheetFlaps } from "./packing/slipSheets";
+import type { ContainerResult, Goods, Lang, ManualBox, PackOrder, PackingProgress, PackingResult, SlipSheet, Unit } from "./packing/types";
 import type { ManualValidation } from "./packing/manual";
 
 export interface ContainerFormState {
@@ -64,6 +66,14 @@ export interface SkuFocusRequest {
 
 export type MobilePanel = "setup" | "preview" | "result";
 
+/** The original container reference prevents a stale draft from editing a new arrangement. */
+export interface SlipSheetDraft extends SlipSheet {
+  container: ContainerResult;
+  mode: "manual" | "batch";
+  batch: SlipSheetBatchRule;
+  previewIndex?: number;
+}
+
 interface AppState {
   lang: Lang;
   unit: Unit;
@@ -98,6 +108,9 @@ interface AppState {
   mobilePanel: MobilePanel;
   isMobile: boolean;
   selection: SelectionRef | null;
+  slipSheetDraft: SlipSheetDraft | null;
+  openSlipSheet: (containerIdx: number, target?: number | SlipSheetDraft["mode"], sheetId?: number) => void;
+  saveSlipSheet: (draft: SlipSheetDraft, remove?: boolean) => void;
   selectedGoodId: number | null;
   focus: FocusRequest | null;
   skuFocus: SkuFocusRequest | null;
@@ -172,6 +185,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   mobilePanel: "setup",
   isMobile: false,
   selection: null,
+  slipSheetDraft: null,
   selectedGoodId: null,
   focus: null,
   skuFocus: null,
@@ -224,6 +238,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setManualErrorKeys: (keys) => set({ manualErrorKeys: keys }),
   setResult: (result) => set((s) => ({
     result,
+    slipSheetDraft: null,
     ...(!result ? { resultInputSignature: null } : {}),
     manualValidation: null,
     ...(!result || result.containers.length <= 1 ? { viewScope: "single" as const } : {}),
@@ -239,13 +254,14 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setCalcState: (text) => set({ calcState: text }),
   setProgress: (progress) => set({ progress }),
   setActiveContainer: (idx) => set((s) => (idx === s.activeContainer && s.viewScope === "single") || !s.result?.containers[idx] ? s : {
-    activeContainer: idx, viewScope: "single", selection: null, focus: null, skuFocus: null,
+    activeContainer: idx, viewScope: "single", selection: null, focus: null, skuFocus: null, slipSheetDraft: null,
   }),
   setViewScope: (scope) => set((s) => {
     const nextScope = scope === "all" && (s.result?.containers.length ?? 0) <= 1 ? "single" : scope;
     if (nextScope === s.viewScope) return s;
     return {
       viewScope: nextScope,
+      slipSheetDraft: null,
       selection: nextScope === "single" && s.selection?.containerIdx !== s.activeContainer ? null : s.selection,
       focus: null,
       skuFocus: null,
@@ -256,7 +272,46 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   setHudCollapsed: (collapsed) => set({ hudCollapsed: collapsed }),
   setMobilePanel: (panel) => set({ mobilePanel: panel }),
   setIsMobile: (mobile) => set({ isMobile: mobile }),
-  setSelection: (sel) => set({ selection: sel }),
+  setSelection: (sel) => set({ selection: sel, slipSheetDraft: null }),
+  openSlipSheet: (containerIdx, target, sheetId) => set((state) => {
+    const container = state.result?.containers[containerIdx];
+    const itemIdx = typeof target === "number" ? target : undefined;
+    if (!container || state.computing || (itemIdx !== undefined && !canUseSlipSheet(container.items[itemIdx]))) return state;
+    const existing = container.slipSheets?.find((sheet) => sheetId !== undefined ? sheet.id === sheetId
+      : itemIdx !== undefined && sheet.itemIndices.includes(itemIdx));
+    if (sheetId !== undefined && !existing) return state;
+    const previous = state.slipSheetDraft?.container === container ? state.slipSheetDraft : undefined;
+    const mode = target === "batch" ? "batch" : "manual";
+    // The sidebar and the editor tabs switch the same draft. Picking a carton or a saved sheet starts a new selection.
+    const sheet = typeof target === "string" && previous ? previous : existing ?? {
+      id: 0, itemIndices: itemIdx === undefined ? [] : [itemIdx], ...DEFAULT_SHEET_FLAPS,
+    };
+    return {
+      activeContainer: containerIdx, viewScope: "single", selection: null, focus: null, skuFocus: null,
+      mobilePanel: "preview",
+      slipSheetDraft: {
+        ...sheet, container, mode, batch: previous?.batch ?? DEFAULT_SHEET_BATCH,
+        previewIndex: mode === "batch" ? previous?.previewIndex : undefined,
+      },
+    };
+  }),
+  saveSlipSheet: (draft, remove) => set((state) => {
+    const { result, activeContainer } = state;
+    if (!result || draft !== state.slipSheetDraft || draft.container !== result.containers[activeContainer] ||
+        state.viewScope !== "single" || !selectExportEnabled(state)) return state;
+    if (draft.mode === "batch") {
+      if (remove || !validBatchCounts(draft.batch) || !validSheetFlaps(draft.batch)) return state;
+      const plan = planSlipSheetBatch(result, activeContainer, draft.batch);
+      if (!plan.sheets.length) return state;
+      return { ...slipSheetWorkspacePatch(plan.result, state.manual), slipSheetDraft: null };
+    }
+    const { id, itemIndices, sides, overhangMm, angleDeg } = draft;
+    if (!remove && (!itemIndices.length || !validSheetFlaps(draft))) return state;
+    const settings = { itemIndices, sides, overhangMm, angleDeg };
+    const change = editSlipSheet(result, activeContainer, remove ? { action: "remove", sheetId: id }
+      : id ? { action: "update", sheetId: id, ...settings } : { action: "create", ...settings });
+    return { ...slipSheetWorkspacePatch(change.result, state.manual), slipSheetDraft: null };
+  }),
   setSelectedGoodId: (id) => set((s) => {
     const picked = s.selection && s.result?.containers[s.selection.containerIdx]?.items[s.selection.itemIdx];
     return {
@@ -268,7 +323,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
   requestFocus: (sel) => set((s) => ({ focus: { ...sel, seq: (s.focus?.seq ?? 0) + 1 }, skuFocus: null })),
   clearFocus: () => set({ focus: null }),
   focusSkuInContainer: (idx, goodId) => set((s) => !s.result?.containers[idx] ? s : ({
-    activeContainer: idx, viewScope: "single", selectedGoodId: goodId, selection: null, focus: null, skuFocus: { containerIdx: idx, goodId },
+    activeContainer: idx, viewScope: "single", selectedGoodId: goodId, selection: null, focus: null, skuFocus: { containerIdx: idx, goodId }, slipSheetDraft: null,
   })),
   clearSkuFocus: () => set({ skuFocus: null }),
   resetAfterResult: (result) =>
@@ -278,6 +333,7 @@ export const useAppStore = create<AppState>((set, get) => ({  lang: "zh-CN",
       resultInputSignature: result && !result.manual ? autoResultInputSignature(s) : null,
       activeContainer: result?.containers[s.activeContainer] ? s.activeContainer : 0,
       viewScope: "single",
+      slipSheetDraft: null,
       selection: null,
       focus: null,
       skuFocus: null,

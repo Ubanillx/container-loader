@@ -8,7 +8,9 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { colorForGood, shadedColor } from "@/lib/colors";
 import type { GuideSession } from "@/components/results/useGuideSession";
 import { registerViewerCapture } from "@/lib/viewerCapture";
-import type { ContainerSpec, Lang, PackedItem, PackingResult } from "@/lib/packing/types";
+import type { ContainerResult, ContainerSpec, Lang, PackedItem, PackingResult, SlipSheet } from "@/lib/packing/types";
+import { validSheetFlaps } from "@/lib/packing/slipSheets";
+import { sheetVertices } from "./slipSheetGeometry";
 import type { SelectionRef } from "@/lib/store";
 import { computeFleetLayout, type FleetPlacement } from "./fleetLayout";
 import { isWedgeItem, wedgePalletCarton, type ItemGeometry } from "@/lib/packing/wedge";
@@ -30,6 +32,7 @@ import { createWedgeGeometry, wedgeGeometryKey } from "./wedgeGeometry";
  */
 
 export interface ViewerBuildOptions {
+  sheetDrafts?: SlipSheet[];
   guideFrame?: GuideSession["frame"];
   result: PackingResult;
   activeIndex: number;
@@ -523,6 +526,28 @@ class ViewerScene implements ViewerSceneController {
     }
   }
 
+  private addSlipSheets(container: ContainerResult, sheets: SlipSheet[], highlighted = false, offsetX = 0, offsetZ = 0) {
+    if (!sheets.length) return;
+    const { paper, edges } = sheetVertices(container, sheets);
+    const geometry = (positions: number[]) => this.pushTemp(new THREE.BufferGeometry()
+      .setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)));
+    const color = getComputedStyle(this.canvas).getPropertyValue("--slip-sheet").trim();
+    const add = (mesh: THREE.Mesh | THREE.LineSegments, order: number) => {
+      mesh.position.set(offsetX, 0, offsetZ);
+      mesh.renderOrder = order;
+      mesh.raycast = () => {};
+      this.content.add(mesh);
+    };
+    const surface = this.pushTempMaterial(new THREE.MeshBasicMaterial({
+      color, side: THREE.DoubleSide, transparent: true, opacity: highlighted ? 0.85 : 0.68, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    }));
+    add(new THREE.Mesh(geometry(paper), surface), 2);
+    add(new THREE.LineSegments(geometry(edges), this.pushTempMaterial(new THREE.LineBasicMaterial({
+      color, transparent: true, depthWrite: false,
+    }))), 4);
+  }
+
   private labelGeometry(width: number, height: number): THREE.PlaneGeometry {
     const key = "l|" + Math.round(width) + "|" + Math.round(height);
     return this.cachedGeometry(key, () => new THREE.PlaneGeometry(width, height));
@@ -632,12 +657,20 @@ class ViewerScene implements ViewerSceneController {
       bounds.expandByPoint(corner.set(item.x + offsetX, item.z, item.y + offsetZ));
       bounds.expandByPoint(corner.set(item.x + item.L + offsetX, item.z + item.H, item.y + item.W + offsetZ));
     }
+    const current = this.current;
+    const focused = current?.sheetDrafts?.length === 1 ? current.sheetDrafts[0] : undefined;
+    if (current && focused?.itemIndices.length && validSheetFlaps(focused)) {
+      const { paper } = sheetVertices(current.result.containers[current.activeIndex], [focused]);
+      for (let i = 0; i < paper.length; i += 3) bounds.expandByPoint(corner.fromArray(paper, i));
+    }
     if (bounds.isEmpty()) return;
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const offset = this.camera.position.clone().sub(this.controls.target);
     const vSlope = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const halfFov = Math.atan(vSlope * Math.min(1, this.camera.aspect));
-    const distance = Math.max(sphere.radius / Math.sin(halfFov) * 1.2, offset.length() * 0.5);
+    // Give each sheet the same scale, even when the first preview starts from a full-container view.
+    const fit = sphere.radius / Math.sin(halfFov);
+    const distance = focused ? fit * 1.3 : Math.max(fit * 1.2, offset.length() * 0.5);
     this.controls.enableDamping = false;
     this.controls.update();
     this.controls.target.copy(sphere.center);
@@ -1102,6 +1135,7 @@ class ViewerScene implements ViewerSceneController {
         if (opacity === 1) labelBudget -= this.addNameLabels(item, boxIdx, containerIdx, blocked, labelBudget,
           !!containerSelection && boxIdx === options.selection?.itemIdx, offsetX, offsetZ);
       });
+      if (container.slipSheets) this.addSlipSheets(container, container.slipSheets, false, offsetX, offsetZ);
       if (containerSelection) {
         const selectionBox = new THREE.LineSegments(this.cargoEdges(containerSelection), this.pushTempMaterial(new THREE.LineBasicMaterial({ color: 0xfbbf24, depthWrite: false })));
         selectionBox.position.set(offsetX + containerSelection.x + containerSelection.L / 2, containerSelection.z + containerSelection.H / 2, offsetZ + containerSelection.y + containerSelection.W / 2);
@@ -1358,6 +1392,17 @@ class ViewerScene implements ViewerSceneController {
     const previousColor = paletteStyle?.getPropertyValue("--muted").trim();
     const selectedIndex = !frame && options.selection?.containerIdx === options.activeIndex ? options.selection.itemIdx : -1;
     const selectedItem = items[selectedIndex];
+    const savedSheets = container.slipSheets ?? [];
+    const highlighted = options.sheetDrafts ?? savedSheets.filter((sheet) => sheet.itemIndices.includes(selectedIndex));
+    const highlightedIds = new Set(highlighted.map((sheet) => sheet.id));
+    const members = new Set(highlighted.flatMap((sheet) => sheet.itemIndices));
+    const visibleSheets = savedSheets.filter((sheet) => !highlightedIds.has(sheet.id) &&
+      (!frame || sheet.itemIndices.some((index) => frame.done.has(index) || frame.current.has(index))));
+    this.addSlipSheets(container, visibleSheets);
+    this.addSlipSheets(container, highlighted.filter((sheet) => sheet.itemIndices.length && validSheetFlaps(sheet)), true);
+    const memberOutline = members.size ? this.pushTempMaterial(new THREE.LineBasicMaterial({
+      color: getComputedStyle(this.canvas).getPropertyValue("--slip-sheet").trim(), transparent: true, depthWrite: false,
+    })) : null;
     const fadedMaterials = new Map<string, THREE.Material>();
     const materialAtOpacity = (material: THREE.Material, opacity: number) => {
       if (opacity === 1) return material;
@@ -1374,14 +1419,15 @@ class ViewerScene implements ViewerSceneController {
     const cargoEdgeMaterial = this.pushTempMaterial(
       new THREE.LineBasicMaterial({ color: palette.cargoEdge, transparent: true, opacity: 0.25, depthWrite: false })
     );
-    const blocked = createNameOcclusionIndex(frame ? items.filter((_, i) => frame.done.has(i) || frame.current.has(i)) : items);
+    const blocked = createNameOcclusionIndex(frame ? items.filter((_, i) => frame.done.has(i) || frame.current.has(i))
+      : members.size ? items.filter((_, i) => members.has(i)) : items);
     let labelBudget = NAME_LABEL_LIMIT;
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
       if (frame && !frame.done.has(index) && !frame.current.has(index)) continue;
       const color = colorForGood(Number(item.refId ?? item.colorKey ?? 0));
       const baseColor = frame ? (frame.current.has(index) ? currentColor : previousColor) || color : options.shade ? shadedColor(color, item) : color;
-      const opacity = frame ? (frame.current.has(index) ? 1 : 0.38) : selectedItem
+      const opacity = frame ? (frame.current.has(index) ? 1 : 0.38) : members.size ? (members.has(index) ? 1 : 0.24) : selectedItem
         ? index === selectedIndex ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22
         : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.36;
       const addCargoPart = (height: number, bottom: number, material: THREE.Material, part: string, radius?: number) => {
@@ -1393,7 +1439,8 @@ class ViewerScene implements ViewerSceneController {
         mesh.userData = Object.assign({}, item, { containerIdx: options.activeIndex, boxIdx: index, part });
         this.content.add(mesh);
 
-        const edges = new THREE.LineSegments(this.cargoEdges(height === item.H ? item : { ...item, H: height }), materialAtOpacity(cargoEdgeMaterial, opacity));
+        const outline = memberOutline && members.has(index) ? memberOutline : materialAtOpacity(cargoEdgeMaterial, opacity);
+        const edges = new THREE.LineSegments(this.cargoEdges(height === item.H ? item : { ...item, H: height }), outline);
         edges.position.copy(mesh.position);
         edges.raycast = () => {};
         this.content.add(edges);
@@ -1452,7 +1499,7 @@ class ViewerScene implements ViewerSceneController {
       this.content.add(selectionBox);
     }
 
-    if (resized || previous?.result !== result || previous?.mode !== options.mode || (options.mode === "single" && previous?.activeIndex !== options.activeIndex)) this.frameView();
+    if (resized || previous?.result.containers[options.activeIndex]?.items !== items || previous?.mode !== options.mode || previous?.activeIndex !== options.activeIndex) this.frameView();
 
     this.updateWallOpacity();
     this.render();
@@ -1477,7 +1524,7 @@ class ViewerScene implements ViewerSceneController {
     const { minDistance, maxDistance, enableDamping } = this.controls;
     try {
       this.scene.background = new THREE.Color(0xffffff);
-      this.build({ ...current, result, activeIndex: index, mode: "single", selection: null, highlightSku: null, guideFrame: undefined }, false);
+      this.build({ ...current, result, activeIndex: index, mode: "single", selection: null, highlightSku: null, guideFrame: undefined, sheetDrafts: undefined }, false);
       this.setViewPreset("iso");
       return this.renderer.domElement.toDataURL("image/png");
     } catch {
@@ -1547,6 +1594,7 @@ class ViewerScene implements ViewerSceneController {
 }
 
 export interface UseViewerSceneOptions {
+  sheetDrafts?: SlipSheet[];
   guideFrame?: GuideSession["frame"];
   canvasRef: RefObject<HTMLCanvasElement | null>;
   result: PackingResult | null;
@@ -1566,6 +1614,7 @@ export interface UseViewerSceneResult {
 
 export function useViewerScene({
   canvasRef,
+  sheetDrafts,
   guideFrame,
   result,
   activeContainer,
@@ -1637,8 +1686,8 @@ export function useViewerScene({
       controller.clear();
       return;
     }
-    controller.build({ result, activeIndex: activeContainer, mode: viewScope, shade, selection, highlightSku, lang, guideFrame }, darkRef.current);
-  }, [result, activeContainer, viewScope, shade, selection, highlightSku, lang, guideFrame, themeTick]);
+    controller.build({ result, activeIndex: activeContainer, mode: viewScope, shade, selection, highlightSku, lang, guideFrame, sheetDrafts }, darkRef.current);
+  }, [result, activeContainer, viewScope, shade, selection, highlightSku, lang, guideFrame, sheetDrafts, themeTick]);
 
   const requestResize = useCallback(() => {
     controllerRef.current?.resize();

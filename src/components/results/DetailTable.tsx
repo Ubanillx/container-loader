@@ -7,6 +7,7 @@ import { kgToGrams } from "@/lib/format";
 import { useT } from "@/lib/i18n/useT";
 import type { ContainerResult, PackedItem } from "@/lib/packing/types";
 import { itemVolume, wedgeDimsText } from "@/lib/packing/wedge";
+import { sheetMembership } from "@/lib/packing/slipSheets";
 import { useAppStore } from "@/lib/store";
 import { displayKg } from "./resultMetrics";
 
@@ -15,13 +16,19 @@ export function countDetailRows(container: ContainerResult | undefined, grouped:
   return grouped ? new Set(items.map((item) => item.refId)).size : items.length;
 }
 
-interface DetailItem { item: PackedItem; index: number; containerIdx: number }
+interface DetailItem { item: PackedItem; index: number; containerIdx: number; sheetId?: number }
+
+function containerRows(container: ContainerResult, containerIdx: number): DetailItem[] {
+  const owners = sheetMembership(container.slipSheets);
+  return container.items.map((item, index) => ({ item, index, containerIdx, sheetId: owners.get(index)?.id }));
+}
 
 function detailRows(items: DetailItem[], groupBySku: boolean, selection: { containerIdx: number; itemIdx: number } | null) {
-  const groups = new Map<string, { item: PackedItem; index: number; containerIdx: number; count: number; positions: number; pallets: number; weight: number; volume: number }>();
-  items.forEach(({ item, index, containerIdx }) => {
+  const groups = new Map<string, DetailItem & { count: number; positions: number; pallets: number; weight: number; volume: number; onSheets: number }>();
+  items.forEach(({ item, index, containerIdx, sheetId }) => {
     const key = groupBySku ? `${containerIdx}:${item.refId}` : `${containerIdx}:${index}`;
-    const group = groups.get(key) ?? { item, index, containerIdx, count: 0, positions: 0, pallets: 0, weight: 0, volume: 0 };
+    const group = groups.get(key) ?? { item, index, containerIdx, sheetId, count: 0, positions: 0, pallets: 0, weight: 0, volume: 0, onSheets: 0 };
+    if (sheetId) group.onSheets++;
     group.count += item.count;
     group.positions += 1;
     group.pallets += Number(item.isPallet);
@@ -52,9 +59,7 @@ export function DetailTable({ container, containers, overview = false, activeCon
   const selectedGoodId = useAppStore((s) => s.selectedGoodId);
   const goodsById = new Map(goods.map((good) => [good.id, good]));
   const grouped = isMobile || collapsed;
-  const entries: DetailItem[] = overview && containers
-    ? containers.flatMap((current, containerIdx) => current.items.map((item, index) => ({ item, index, containerIdx })))
-    : (container?.items ?? []).map((item, index) => ({ item, index, containerIdx: activeContainer }));
+  const entries = overview && containers ? containers.flatMap(containerRows) : container ? containerRows(container, activeContainer) : [];
   const rows = detailRows(entries, grouped, selection);
   const hasGroups = rows.some(({ item }) => Boolean(item.group?.trim()));
   const showCoords = !grouped;
@@ -62,7 +67,7 @@ export function DetailTable({ container, containers, overview = false, activeCon
 
   return (
     <div id="detailTableWrap" className="table-wrap">
-      <table id="detailTable" data-coords={showCoords} data-groups={hasGroups}>
+      <table id="detailTable" data-coords={showCoords} data-groups={hasGroups} data-sheets={rows.some((row) => row.onSheets)}>
         <colgroup>
           <col />
           {overview && <col className="detail-col-container" />}
@@ -88,7 +93,7 @@ export function DetailTable({ container, containers, overview = false, activeCon
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ item, index, containerIdx, count, positions, pallets, weight, volume }) => {
+          {rows.map(({ item, index, containerIdx, count, positions, pallets, weight, volume, sheetId, onSheets }) => {
             const good = goodsById.get(item.refId);
             const name = grouped ? good?.name ?? item.name : item.name;
             const shape = item.shape ?? item.wedgePallet?.shape;
@@ -99,7 +104,9 @@ export function DetailTable({ container, containers, overview = false, activeCon
             const validationClass = missingWeight || weightChanged ? "validation-pending" : "validation-ok";
             const weightLabel = missingWeight ? t("results.weightMissingRow") : weightChanged ? t("results.weightRecalculate") : t("results.weightVerified", { kg: displayKg(weight) });
             const loadForm = pallets ? t("results.palletCount", { n: pallets.toLocaleString() }) : t("results.looseCargo");
-            const form = shape ? `${t(`goods.shape.${shape}`)}${pallets ? ` · ${loadForm}` : item.wedgeFlip && !grouped ? ` · ${t("goods.wedgeFlip")}` : ""}` : loadForm;
+            const form = onSheets ? (grouped ? t("sheet.grouped", { n: onSheets }) : t("sheet.number", { id: sheetId! }))
+              : shape ? `${t(`goods.shape.${shape}`)}${pallets ? ` · ${loadForm}` : item.wedgeFlip && !grouped ? ` · ${t("goods.wedgeFlip")}` : ""}` : loadForm;
+            const loadTag = <span className={`load-tag${pallets ? " load-tag-pallet" : onSheets ? " load-tag-sheet" : ""}`}>{form}</span>;
             const selected = selection?.containerIdx === containerIdx && selection.itemIdx === index;
             const active = selectedGoodId === item.refId;
             const locate = () => { onSelectGood(item.refId); onLocate(index, containerIdx); };
@@ -107,21 +114,21 @@ export function DetailTable({ container, containers, overview = false, activeCon
               <tr key={`${containerIdx}:${index}`} className={`detail-row${selected ? " row-selected" : active ? " row-active" : ""}`} data-idx={index} data-detail-sku={item.refId}
                 onClick={() => onSelectGood(item.refId)} onDoubleClick={isMobile ? undefined : locate}>
                 <td className="cell-name">
-                  <button type="button" className="detail-good" title={name}>
+                  <button type="button" className="detail-good" title={grouped ? name : `#${index + 1} · ${name}`}>
                     <span className="sku-dot" style={{ backgroundColor: colorForGood(item.refId) }} />
-                    <span>{name}</span>
+                    <span>{!grouped && `#${index + 1} · `}{name}</span>
                   </button>
                 </td>
                 {overview && <td className="detail-col-container"><button type="button" className="result-chip" onClick={(event) => { event.stopPropagation(); useAppStore.getState().setActiveContainer(containerIdx); }}>
                   {t("results.containerNumber", { n: (containerIdx + 1).toLocaleString(lang) })}
                 </button></td>}
                 <td className="detail-spec" title={`${positions > 1 ? t("results.representativePosition") + " " : ""}${coordinates}`}>
-                  <span>{dims}<span className="mobile-dimension-unit"> mm <span className={`load-tag${pallets ? " load-tag-pallet" : ""}`}>{form}</span></span></span>
+                  <span>{dims}<span className="mobile-dimension-unit"> mm {loadTag}</span></span>
                   {shape && <span className="wedge-hint block">{(volume / 1e9).toLocaleString(lang, { maximumFractionDigits: 6 })} m³</span>}
                 </td>
                 {showCoords && <td className="detail-position"><span className="detail-coords" title={coordinates}>{coordinates}{item.sideTop ? t("results.sideTop") : ""}</span></td>}
                 <td className="detail-quantity">{t("goods.boxCount", { n: count.toLocaleString() })}</td>
-                <td className="detail-form"><span className={`load-tag${pallets ? " load-tag-pallet" : ""}`}>{form}</span></td>
+                <td className="detail-form">{loadTag}</td>
                 <td className={`detail-validation ${validationClass}`}><span className="val-pill">{weightLabel}</span></td>
                 {hasGroups ? <td className="detail-group">{item.group || "—"}</td> : null}
                 <td className="detail-locate">

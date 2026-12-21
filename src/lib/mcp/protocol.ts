@@ -14,7 +14,7 @@ const workspaceResource = {
 const guideResource = {
   uri: MCP_GUIDE_URI,
   name: "Container Loader MCP Usage Guide",
-  description: "4 种箱型（含三角箱/梯形箱/L型箱）填参公式与示例、6 姿态编码、托盘/高级规则、手动摆放与微调完整操作指南",
+  description: "4 种箱型（含三角箱/梯形箱/L型箱）填参公式与示例、6 姿态编码、托盘、纸滑托选箱、整柜批量分组与翻边设置、高级规则、手动摆放与微调操作指南",
   mimeType: "text/markdown",
 };
 const protocolVersions = ["2025-06-18", "2025-03-26"];

@@ -7,6 +7,7 @@ import { translate } from "@/lib/i18n/translate";
 import { buildManualContainerSpec, buildManualResult, isCurrentManualPreview, manualValidationFor, orientationFromItem, retainManualRemovals, validateManualContainerSpec } from "@/lib/packing/manual";
 import { defaultOrientation } from "@/lib/packing/orientation";
 import { isPackingResultExportable } from "@/lib/packing/resultSignature";
+import { sheetMembership, sheetSettings } from "@/lib/packing/slipSheets";
 import type { Goods, Lang, ManualBox } from "@/lib/packing/types";
 import { validateGoodsInput } from "@/lib/packing/validate";
 import { isWedgeGood, isWedgeItem } from "@/lib/packing/wedge";
@@ -16,7 +17,7 @@ import type { WorkbenchCommand } from "./events";
 
 type NormalizedWorkspace = WorkspaceSnapshot & { fleet: FleetConfig[]; fleetMaxTotal: number | null };
 type ManualContainer = Partial<FleetDimensions & Pick<ContainerFormState, "cgap" | "topGap" | "strictStackLayers" | "sameSkuStackOnly" | "noLooseOnPallet">> & { type?: string };
-type RowInput = Partial<Omit<ManualBox, "key" | "x" | "y" | "z">> & { name?: string; x?: number | string; y?: number | string; z?: number | string };
+type RowInput = Partial<Omit<ManualBox, "key" | "x" | "y" | "z" | "slipSheet">> & { name?: string; x?: number | string; y?: number | string; z?: number | string };
 
 export interface ManualPlanInput {
   action?: "set" | "append" | "update" | "remove" | "clear" | "generate_by_qty" | "import_from_auto";
@@ -94,6 +95,7 @@ function patchRow(input: RowInput, goods: Goods[], key: number, existing?: Manua
   return {
     key, goodId: good.id, x: String(x ?? existing?.x ?? "").trim(), y: String(y ?? existing?.y ?? "").trim(), z: String(z ?? existing?.z ?? "").trim(),
     orient: orient ?? (sameGood ? existing.orient : defaultOrientation(good, "zh-CN")),
+    ...(sameGood && existing.slipSheet ? { slipSheet: existing.slipSheet } : {}),
     ...(sameGood ? { wedgeFlip: existing.wedgeFlip, wedgeSlopeReversed: existing.wedgeSlopeReversed, wedgeHeightReversed: existing.wedgeHeightReversed } : {}),
     ...(changedWedgeOrient ? { wedgeSlopeReversed: false, wedgeHeightReversed: false } : {}),
     ...flags,
@@ -156,7 +158,9 @@ export function setManualPlan(snapshot: NormalizedWorkspace, input: ManualPlanIn
       if (!source?.items.length) throw new Error(translate("zh-CN", "errors.autoResultMissing"));
       const byId = new Map(state.goods.map((good) => [good.id, good]));
       manual = [];
-      for (const item of source.items) {
+      const owners = sheetMembership(source.slipSheets);
+      for (const [index, item] of source.items.entries()) {
+        const sheet = owners.get(index);
         const good = byId.get(item.refId);
         if (!good || good.isPallet || item.isPallet) {
           skippedPallets += item.count || 1;
@@ -166,6 +170,7 @@ export function setManualPlan(snapshot: NormalizedWorkspace, input: ManualPlanIn
         const wedge = isWedgeItem(item);
         const coordinate = (value: number) => String(wedge ? value : Math.round(value));
         manual.push({ key: ++manualSeq, goodId: good.id, x: coordinate(item.x), y: coordinate(item.y), z: coordinate(item.z),
+          ...(sheet && { slipSheet: sheetSettings(sheet) }),
           orient: orientationFromItem(good, item),
           ...(wedge ? { wedgeFlip: item.wedgeFlip, wedgeSlopeReversed: item.wedgeSlopeReversed, wedgeHeightReversed: item.wedgeHeightReversed } : {}) });
       }

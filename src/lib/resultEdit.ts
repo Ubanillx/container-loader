@@ -13,6 +13,7 @@
 import { recomputeContainer, revalidateContainer } from "@/lib/packing/validate";
 import type { ContainerResult, PackedItem, PackingAxis, PackingResult } from "@/lib/packing/types";
 import { isWedgeItem, matchingWedgeMate } from "@/lib/packing/wedge";
+import { remapSlipSheets } from "@/lib/packing/slipSheets";
 
 export const manualRemovalReason = "手动从装载方案移除";
 
@@ -118,9 +119,11 @@ export function deleteItem(result: PackingResult, cIdx: number, iIdx: number): P
   const mate = removed.pairId && container.items.find((other) => matchingWedgeMate(removed, other));
 
   const removeMate = removed.shape === "l_shaped" && mate;
+  const kept = container.items.filter((item, idx) => idx !== iIdx && item !== removeMate);
+  remapSlipSheets(container, kept);
   const candidate = {
     ...container,
-    items: container.items.filter((item, idx) => idx !== iIdx && item !== removeMate).map((item) => {
+    items: kept.map((item) => {
       if (item !== mate) return item;
       const loose = { ...item };
       delete loose.pairId;

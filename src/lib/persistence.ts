@@ -392,6 +392,7 @@ function applySnapshotToStore(snapshot: Partial<WorkspaceSnapshot>, includeResul
         shade: snapshot.shade ?? true,
         hudCollapsed: Boolean(snapshot.hudCollapsed),
         selection: null,
+        slipSheetDraft: null,
         focus: null,
         skuFocus: null,
         ...(includeResult && (snapshot.result?.containers.length ?? 0) <= 1 ? { viewScope: "single" } : {}),

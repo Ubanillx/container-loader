@@ -71,6 +71,18 @@ With Codex connected, open **Packing assistant** and ask a question about the cu
 
 You can also attach a packing list and ask for a preview before importing it. Some assistant responses and diagnostics appear in Chinese. Packing, 3D inspection and exports work independently of Codex. [Assistant setup and file formats](#codex-and-mcp)
 
+## Share a paper slip sheet across cartons
+
+After packing or validating a manual plan, open **Slip sheet** in the goods panel or the 3D view. Choose **Whole container** for automatic grouping or **Pick cartons** to click individual cartons in 3D. Use **Carton list** to find hidden cartons by number, name and coordinates. A sheet can cover several layers or SKUs in one container. Each carton can belong to one sheet.
+
+Each rectangular sheet has **18 cm** flaps at the door and the right wall as seen from the door. The yellow flaps fold up at **10°** from the vertical carton faces. Open **Flap settings** to adjust the length, sides and angle. Set 0° for a flush fit or 90° to lay them flat. Sheet thickness and weight count as zero. Select a member carton or a saved sheet number to edit or remove the sheet. Saved plans, Excel and PDF include sheet assignments. Select cartons again after a fresh automatic packing run.
+
+Choose **Whole container** to group adjacent, vertically aligned cartons. The default is 3 cartons per layer and 2 layers per sheet. Check the count and any ungrouped carton numbers, choose **Inspect** to preview individual sheets, then apply the batch. Existing assignments, pallet units and incomplete groups stay in place. You can also ask the assistant “Add slip sheets throughout container 1, with 3 cartons per layer and 2 layers per sheet” or “Apply the rule in my draft.”
+
+With the selection open, ask the assistant “Put the selected cartons on one slip sheet.” You can also specify carton numbers, for example “Put cartons 1 through 6 in container 1 on one slip sheet with an 18 cm flap.” To change or remove it, try “Set sheet 1 in container 1 to a 20 cm door flap at 5° from vertical” or “Remove sheet 1 in container 1 and keep the cartons.”
+
+MCP clients can read placements and the current revision with `get_container_items` and call `edit_slip_sheet` to create, update or remove a sheet. Use `batch_add_slip_sheets` to preview a container, then pass the same rule with `dryRun: false` and the preview revision as `expectedRevision` to apply it. Carton numbers start at 1 in the UI and `itemIndex` starts at 0 in MCP. [MCP examples](./src/lib/mcp/guide.ts)
+
 ## Estimate carton capacity
 
 For a new order with one carton size, leave the quantity blank or enter `0`. The planner tries different layouts and checks how the cartons can pass through the doors. You can use this setting for one item at a time.

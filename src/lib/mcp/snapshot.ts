@@ -3,7 +3,8 @@ import { createGoods } from "@/lib/goods";
 import { defaultContainer } from "@/lib/packing/job";
 import { fleetOptionFromContainer } from "@/lib/fleetConfig";
 import { ORIENTATION_CODES } from "@/lib/packing/orientation";
-import type { OrderComparisonRow, PlanOption } from "@/lib/packing/types";
+import type { ManualBox, OrderComparisonRow, PackedItem, PlanOption } from "@/lib/packing/types";
+import { sameSheetSettings, validSheetSettings, validateSlipSheets } from "@/lib/packing/slipSheets";
 
 export function emptyWorkspace(): WorkspaceSnapshot {
   return {
@@ -70,13 +71,24 @@ function packingResult(v: unknown) {
         all(item, ["x", "y", "z"], finite) && text(item.name) && optional(item.orient, orientation) &&
         wedgeFlags.every((field) => optional(item[field], bool)) &&
         optional(item.wedgePallet, (pallet) => isRecord(pallet) && Array.isArray(pallet.cartons) && pallet.cartons.every((carton) =>
-          isRecord(carton) && wedgeFlags.every((field) => optional(carton[field], bool)))))) &&
+          isRecord(carton) && wedgeFlags.every((field) => optional(carton[field], bool))))) &&
+      (row.slipSheets === undefined || (Array.isArray(row.slipSheets) && validateSlipSheets(row.items as PackedItem[], row.slipSheets) === null))) &&
     Array.isArray(v.unplaced) && v.unplaced.every((item) => isRecord(item) && all(item, ["weight", "count", "refId"], nonnegative) && text(item.name) && text(item.reason));
 }
 
 export function isWorkspaceSnapshot(v: unknown): v is WorkspaceSnapshot {
   if (!isRecord(v) || v.v !== 1 || !isRecord(v.container) || !Array.isArray(v.goods) || v.goods.length > 200) return false;
   const container = v.container;
+  const manualSheets = new Map<number, NonNullable<ManualBox["slipSheet"]>>();
+  function validManualSheet(value: unknown) {
+    if (!isRecord(value)) return false;
+    const sheet = value as NonNullable<ManualBox["slipSheet"]>;
+    if (!validSheetSettings(sheet)) return false;
+    const previous = manualSheets.get(sheet.id);
+    if (previous) return sameSheetSettings(previous, sheet);
+    manualSheets.set(sheet.id, sheet);
+    return true;
+  }
   return (v.unit === "mm" || v.unit === "cm") && (v.mode === "auto" || v.mode === "manual") &&
     Object.entries(defaultContainer).every(([key, value]) => {
       const field = container[key];
@@ -99,6 +111,7 @@ export function isWorkspaceSnapshot(v: unknown): v is WorkspaceSnapshot {
       optional(good.allowedOrientations, orientationList)) &&
     new Set(v.goods.map((good) => good.id)).size === v.goods.length &&
     Array.isArray(v.manual) && v.manual.length <= 2000 && v.manual.every((row) => isRecord(row) && all(row, ["key", "goodId"], positiveInteger) &&
+      optional(row.slipSheet, validManualSheet) &&
       all(row, ["x", "y", "z"], text) && orientation(row.orient) && optional(row.wedgeFlip, bool) &&
       optional(row.wedgeSlopeReversed, bool) && optional(row.wedgeHeightReversed, bool)) && new Set(v.manual.map((row) => row.key)).size === v.manual.length &&
     optional(v.manualValidation, manualValidation) &&

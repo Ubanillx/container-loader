@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Hand } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Hand, Layers2 } from "lucide-react";
 import type { SkuDistribution } from "@/components/results/skuDistribution";
 import type { GuideSession } from "@/components/results/useGuideSession";
 import { Separator } from "@/components/ui/Separator";
@@ -9,9 +9,12 @@ import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { stripLeadingEmoji } from "@/components/ui/uiText";
 import { useT } from "@/lib/i18n/useT";
-import { useAppStore } from "@/lib/store";
+import { useAppStore, type SelectionRef, type SlipSheetDraft } from "@/lib/store";
+import { planSlipSheetBatch, validBatchCounts } from "@/lib/packing/slipSheetBatch";
+import { canUseSlipSheet, validSheetFlaps } from "@/lib/packing/slipSheets";
 import { Hud } from "./Hud";
 import { PickInfo } from "./PickInfo";
+import { SlipSheetEditor, toggleSheetCarton } from "./SlipSheetEditor";
 import { usePicking } from "./usePicking";
 import { useViewerScene, type ViewPreset } from "./useViewerScene";
 
@@ -36,6 +39,9 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
   const setActiveContainer = useAppStore((s) => s.setActiveContainer);
   const shade = useAppStore((s) => s.shade);
   const selection = useAppStore((s) => s.selection);
+  const draft = useAppStore((s) => s.slipSheetDraft);
+  const openSlipSheet = useAppStore((s) => s.openSlipSheet);
+  const [notice, setNotice] = useState<{ draft: SlipSheetDraft; key: string } | null>(null);
   const focus = useAppStore((s) => s.focus);
   const skuFocus = useAppStore((s) => s.skuFocus);
   const clearSkuFocus = useAppStore((s) => s.clearSkuFocus);
@@ -53,8 +59,39 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
   const sku = selectedGoodId === null ? undefined : distribution.get(selectedGoodId);
   const highlightSku = isOverview ? (sku?.containers.size ? selectedGoodId : null)
     : sku?.containers.has(activeContainer) ? selectedGoodId : null;
-  const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, viewScope: isOverview ? "all" : "single", shade, selection, highlightSku, lang, guideFrame });
-  usePicking({ canvasRef, controllerRef, activeContainer, setSelection, onPickContainer: setActiveContainer });
+  const container = result?.containers[activeContainer];
+  const sheetDraft = !guideFrame && !isOverview && draft && draft.container === container ? draft : undefined;
+  const batch = sheetDraft?.mode === "batch" ? sheetDraft.batch : undefined;
+  const preview = batch ? sheetDraft?.previewIndex ?? "all" : undefined;
+  const previousPreview = useRef<typeof preview>(undefined);
+  const batchPlan = useMemo(() => {
+    if (!result || !batch || !validBatchCounts(batch) || !validSheetFlaps(batch)) return;
+    return planSlipSheetBatch(result, activeContainer, batch);
+  }, [result, activeContainer, batch]);
+  const previewSheet = typeof preview === "number" ? batchPlan?.sheets[preview] : undefined;
+  const sheetDrafts = useMemo(() => {
+    if (!sheetDraft) return;
+    if (sheetDraft.mode === "manual") return [sheetDraft];
+    return previewSheet ? [previewSheet] : batchPlan?.sheets;
+  }, [sheetDraft, batchPlan, previewSheet]);
+  const pickedIndex = selection?.containerIdx === activeContainer && canUseSlipSheet(container?.items[selection.itemIdx])
+    ? selection.itemIdx : undefined;
+  const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, viewScope: isOverview ? "all" : "single",
+    shade, selection, highlightSku, lang, guideFrame, sheetDrafts });
+  function pickCarton(pick: SelectionRef | null) {
+    if (!sheetDraft) return setSelection(pick);
+    if (sheetDraft.mode === "batch" || !pick || pick.containerIdx !== activeContainer) return;
+    const key = toggleSheetCarton(sheetDraft, pick.itemIdx);
+    setNotice(key ? { draft: sheetDraft, key } : null);
+  }
+  usePicking({ canvasRef, controllerRef, activeContainer, setSelection: pickCarton, onPickContainer: setActiveContainer });
+
+  useEffect(() => {
+    if (preview === previousPreview.current) return;
+    previousPreview.current = preview;
+    if (previewSheet && container) controllerRef.current?.focusSku(previewSheet.itemIndices.map((index) => container.items[index]));
+    else controllerRef.current?.setViewPreset(preset);
+  }, [preview, previewSheet, container, controllerRef, preset]);
 
   useEffect(() => {
     if (!focus || (!isOverview && focus.containerIdx !== activeContainer)) return;
@@ -100,17 +137,23 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
       )}
       <div id="canvasWrap" className="canvas-wrap">
         <canvas id="canvas3d" ref={canvasRef} aria-label={t("viewer.title")} />
-        {guideFrame ? <div className="guide-hud" aria-live="polite">
+        {guideFrame && <div className="guide-hud" aria-live="polite">
           <strong>{t("results.guide.step", { n: guideFrame.step.index })} · {guideFrame.step.name} × {guideFrame.step.count}</strong>
           <span>{t("results.guide.path")}</span>
-        </div> : <Hud result={result} activeContainer={activeContainer} isOverview={isOverview} />}
-        {!guideFrame && <>
-        <div className="viewer-legend" title={stripLeadingEmoji(t("viewer.hintDesktop"))}>
-          {LEGEND.map(({ key, className }) => <span className="legend-chip" key={key}><span className={`dot ${className}`} />{t(`viewer.${key}`)}</span>)}
-        </div>
-        <div className="canvas-gesture-hint">
-          <Hand size={12} strokeWidth={1.75} aria-hidden="true" /> {t("viewer.hintMobile")}
-        </div>
+        </div>}
+        {!guideFrame && !sheetDraft && <>
+          <Hud result={result} activeContainer={activeContainer} isOverview={isOverview} />
+          {!isOverview && container?.items.some(canUseSlipSheet) && <Button size="xs" variant="ghost" className="sheet-trigger"
+            onClick={() => openSlipSheet(activeContainer, pickedIndex ?? "batch")}>
+            <Layers2 size={14} aria-hidden="true" />{t("sheet.title")}
+            {!!container.slipSheets?.length && <b>{container.slipSheets.length}</b>}
+          </Button>}
+          <div className="viewer-legend" title={stripLeadingEmoji(t("viewer.hintDesktop"))}>
+            {LEGEND.map(({ key, className }) => <span className="legend-chip" key={key}><span className={`dot ${className}`} />{t(`viewer.${key}`)}</span>)}
+          </div>
+          <div className="canvas-gesture-hint">
+            <Hand size={12} strokeWidth={1.75} aria-hidden="true" /> {t("viewer.hintMobile")}
+          </div>
         </>}
         <div className="viewport-toolbar" role="group" aria-label={t("viewer.controls")}>
           {PRESETS.map((view) => (
@@ -125,7 +168,10 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
             <Switch ariaLabel={t("viewer.legendShade")} checked={shade} onCheckedChange={setShade} />
           </label></>}
         </div>
-        {!guideFrame && <PickInfo result={result} activeContainer={activeContainer} selection={selection} isOverview={isOverview} />}
+        {sheetDraft && <SlipSheetEditor key={sheetDraft.id} draft={sheetDraft} batchPlan={batchPlan}
+          notice={notice?.draft === sheetDraft ? notice.key : undefined}
+          onFocus={(indices) => controllerRef.current?.focusSku(indices.map((index) => sheetDraft.container.items[index]))} />}
+        {!guideFrame && !sheetDraft && <PickInfo result={result} activeContainer={activeContainer} selection={selection} isOverview={isOverview} />}
       </div>
     </section>
   );

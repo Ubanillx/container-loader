@@ -1,5 +1,6 @@
 import { count, formatKgText, kgToGrams, num } from "../format";
 import { manualRemovalReason, ResultEditError } from "../resultEdit";
+import { manualSlipSheets, matchesManualSlipSheets } from "./slipSheets";
 import {
   applyHandlingMarks,
   effectiveOrientationCodes,
@@ -401,6 +402,8 @@ export function buildManualResult(
     gap,
   };
 
+  const sheets = manualSlipSheets(rows, parsed);
+  if (sheets.length) container.slipSheets = sheets;
   if (parsed.some((item) => !(item.weight > 0))) {
     container.warnings.push(
       "部分货物未填写单重，重量与累计承重校验不完整，请装柜前补齐实测重量"
@@ -513,6 +516,7 @@ export function matchesRebuiltManualResult(state: ManualResultState): boolean {
     result.unplaced.length === unplaced.length && result.unplaced.every((item, index) =>
       unplacedFields.every((field) => item[field] === unplaced[index][field])) &&
     JSON.stringify(current.warnings) === JSON.stringify(expected.warnings) && sameManualPlacements(current.items, expected.items) &&
+    matchesManualSlipSheets(manual, current) &&
     current.items.every((item, index) => item.orient === undefined || item.orient === expected.items[index].orient);
 }
 

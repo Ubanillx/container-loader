@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { Boxes, MousePointer2, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { SelectField } from "@/components/ui/SelectField";
@@ -17,6 +17,7 @@ import { dimLabel, dimToDisplay } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useLayoutStore } from "@/lib/layoutStore";
 import { palletLayoutForGood } from "@/lib/packing/pallet";
+import { canUseSlipSheet } from "@/lib/packing/slipSheets";
 import { palletPreviewSources, selectFeasiblePalletSpec } from "@/lib/packing/palletPreview";
 import { canPairWedge, goodVolume, isWedgeGood, validLShapeCutout, validWedgeHeight } from "@/lib/packing/wedge";
 import type { Unit } from "@/lib/packing/types";
@@ -116,10 +117,15 @@ export function GoodsCard({ id }: { id: number }) {
   const fleet = useAppStore((s) => s.fleet);
   const container = useAppStore((s) => s.container);
   const mode = useAppStore((s) => s.mode);
+  const result = useAppStore((s) => s.result);
+  const activeContainer = useAppStore((s) => s.activeContainer);
+  const computing = useAppStore((s) => s.computing);
+  const openSlipSheet = useAppStore((s) => s.openSlipSheet);
   const updateGoods = useAppStore((s) => s.updateGoods);
   const removeGoods = useAppStore((s) => s.removeGoods);
   const sections = useLayoutStore((s) => s.skuSections);
   const [palletDismissed, setPalletDismissed] = useState(false);
+  const [sheetsCollapsed, setSheetsCollapsed] = useState(false);
   const wedgePallet = useMemo(() => good?.isPallet && isWedgeGood(good)
     ? selectFeasiblePalletSpec(good, palletPreviewSources(mode, fleet, container), container).wedgePlan : null, [good, mode, fleet, container]);
 
@@ -148,6 +154,15 @@ export function GoodsCard({ id }: { id: number }) {
 
   const dimStep = unit === "cm" ? "0.1" : "1";
   const palletOpen = good.isPallet && !palletDismissed;
+  const hasBoxes = (container: NonNullable<typeof result>["containers"][number]) =>
+    container.items.some((item) => item.refId === id && canUseSlipSheet(item));
+  const sheetContainer = result?.containers[activeContainer] && hasBoxes(result.containers[activeContainer])
+    ? activeContainer : result?.containers.findIndex(hasBoxes) ?? -1;
+  const sheetCount = result?.containers[sheetContainer]?.slipSheets?.length ?? 0;
+  const sheetSummary = sheetContainer < 0 ? t("sheet.afterCompute") : [
+    t("results.containerNumber", { n: sheetContainer + 1 }),
+    sheetCount ? t("sheet.existing", { n: sheetCount }) : t("sheet.none"),
+  ].join(" · ");
   const wedge = isWedgeGood(good);
   const lShape = good.shape === "l_shaped";
   const palletLayout = good.isPallet ? (wedge ? wedgePallet?.layout ?? null : palletLayoutForGood(good)) : null;
@@ -381,6 +396,17 @@ export function GoodsCard({ id }: { id: number }) {
         action={<Switch dataF="isPallet" ariaLabel={t("goods.isPallet")} checked={good.isPallet} onCheckedChange={handlePalletToggle} />}>
         <PalletSettings good={good} wedgePlan={wedgePallet} />
       </SkuSection>
+      {!good.isPallet && <SkuSection title={t("sheet.title")} open={sheetContainer >= 0 && !sheetsCollapsed}
+        disabled={sheetContainer < 0} onOpenChange={(open) => setSheetsCollapsed(!open)} summary={sheetSummary}>
+        <div className="sku-slip-sheet">
+          <Button size="xs" disabled={computing} onClick={() => openSlipSheet(sheetContainer, "batch")}>
+            <Boxes size={16} aria-hidden="true" />{t("sheet.batch")}
+          </Button>
+          <Button size="xs" disabled={computing} onClick={() => openSlipSheet(sheetContainer, "manual")}>
+            <MousePointer2 size={16} aria-hidden="true" />{t("sheet.manual")}
+          </Button>
+        </div>
+      </SkuSection>}
       <SkuSection title={t("goods.handlingMarksLabel")} open={sections.marks} onOpenChange={(open) => setSection("marks", open)}
         summary={!sections.marks && <HandlingMarksSummary good={good} />}>
         <HandlingMarks good={good} />

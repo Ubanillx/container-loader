@@ -19,6 +19,7 @@ import type { ManualBox } from "@/lib/packing/types";
 import { useAppStore } from "@/lib/store";
 import { CONTAINER_TYPES } from "@/lib/goods";
 import { gramsToKg } from "@/lib/format";
+import { sheetMembership, sheetSettings } from "@/lib/packing/slipSheets";
 import { canPairWedge, isWedgeGood, isWedgeItem, wedgeH2 } from "@/lib/packing/wedge";
 
 /** 手动摆放面板（原 Le/ve + 工具条事件，app.deobf.js:1355-1390,4192-4345） */
@@ -132,7 +133,9 @@ export function ManualPanel() {
     const rows: ManualBox[] = [];
     let nextKey = useAppStore.getState().manualSeq;
     let skipped = 0;
-    for (const item of source.items) {
+    const owners = sheetMembership(source.slipSheets);
+    for (const [index, item] of source.items.entries()) {
+      const sheet = owners.get(index);
       const good = goods.find((g) => g.id === item.refId);
       if (good && !good.isPallet) {
         const wedge = isWedgeItem(item);
@@ -140,6 +143,7 @@ export function ManualPanel() {
           key: ++nextKey,
           goodId: good.id,
           x: String(wedge ? item.x : Math.round(item.x)),
+          ...(sheet && { slipSheet: sheetSettings(sheet) }),
           y: String(wedge ? item.y : Math.round(item.y)),
           z: String(wedge ? item.z : Math.round(item.z)),
           orient: orientationFromItem(good, item),
@@ -252,6 +256,7 @@ export function ManualPanel() {
                           const nextGood = goods.find((g) => g.id === goodId);
                           patchRow(row.key, {
                             goodId,
+                            ...(goodId !== row.goodId && { slipSheet: undefined }),
                             orient: nextGood ? defaultOrientation(nextGood, lang) : row.orient,
                             ...(row.wedgeFlip || row.wedgeSlopeReversed || row.wedgeHeightReversed ?
                               { wedgeFlip: false, wedgeSlopeReversed: false, wedgeHeightReversed: false } : {}),

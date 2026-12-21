@@ -65,6 +65,140 @@ afterAll(() => {
 });
 
 describe("MCP workbench parity", () => {
+  it("shares one slip sheet across two layers, preserves its members through edits and exports the actual layout", async () => {
+    const id = "manual-slip-sheet";
+    const tool = client(id);
+    const goods = [{ ...box, l: 1380, w: 670, h: 650, qty: 7 }];
+    await tool("set_goods", { mode: "replace", goods });
+    const rows = [row, ...Array.from({ length: 6 }, (_, i) => ({
+      name: box.name, x: 1600, y: i % 3 * 670, z: Math.floor(i / 3) * 650, orient: "LWH",
+    }))];
+    expect(await tool("set_manual_plan", { action: "set", rows })).toMatchObject({ structuredContent: { valid: true } });
+    const query = async () => (await tool("get_container_items")).structuredContent as {
+      resultRevision: number; items: { itemIndex: number; placementId: string; slipSheetId?: number }[];
+    };
+    const before = await query();
+    const create = { action: "create", containerNumber: 1, expectedRevision: before.resultRevision,
+      itemIndices: [1, 2, 3, 4, 5, 6], placementIds: before.items.slice(1).map((entry) => entry.placementId) };
+    for (const invalid of [{ placementIds: create.placementIds.slice(1) }, { placementIds: [...create.placementIds].reverse() },
+      { containerNumber: 2 }, { index: 0 }, { overhangMm: 0 }, { sides: ["door", "door"] }, { sides: [] }]) {
+      expect(await tool("edit_slip_sheet", { ...create, ...invalid })).toMatchObject(failed);
+    }
+    const sheet = { id: 1, itemIndices: create.itemIndices, sides: ["door", "yMax"], overhangMm: 180, angleDeg: 10,
+      group: { x: 1600, y: 0, z: 0, L: 1380, W: 2010, H: 1300 }, blank: { L: 1560, W: 2190 } };
+    expect(await tool("edit_slip_sheet", create)).toMatchObject({ structuredContent: { sheet, slipSheetCount: 1 } });
+    expect(await tool("edit_slip_sheet", create)).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("get_container_items") }] });
+    const saved = await query();
+    expect(saved.items.map((item) => item.slipSheetId)).toEqual([undefined, 1, 1, 1, 1, 1, 1]);
+    expect(await tool("get_container_items", { limit: 1 })).toMatchObject({ structuredContent: { slipSheets: [sheet] } });
+    expect(await tool("get_workspace_state")).toMatchObject({ structuredContent: { result: { containers: [{ slipSheetCount: 1, boxCount: 7 }] } } });
+    expect(await tool("export_packing_plan")).toMatchObject({ structuredContent: { slipSheets: [sheet], totals: { boxCount: 7, usedWeightKg: 10.5 } } });
+    const exported = (await tool("export_packing_plan", { format: "xlsx_base64", lang: "en" })).structuredContent as { base64: string };
+    const workbook = XLSX.read(Buffer.from(exported.base64, "base64"));
+    const data = XLSX.utils.sheet_to_json(workbook.Sheets["Slip Sheets"], { header: 1 });
+    expect(data[1]).toEqual([1, 1, 6, "1380×2010×1300", "1560×2190", 180, "Door · Right", "2–7", 10]);
+    expect(workbook.Sheets["Loading Details"].M3.v).toBe("Sheet #1");
+    const details = XLSX.utils.sheet_to_json(workbook.Sheets["Loading Details"], { header: 1 }) as unknown[][];
+    expect(details.slice(1).map((row) => row.at(-1))).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    const history = (await tool("save_history")).structuredContent as { item: { id: string } };
+    await tool("validate_manual_plan");
+    expect(await query()).toMatchObject({ slipSheets: [sheet] });
+    await tool("set_manual_plan", { action: "remove", rowNumber: 1 });
+    expect(await query()).toMatchObject({ slipSheets: [{ id: 1, itemIndices: [0, 1, 2, 3, 4, 5] }] });
+    await tool("edit_packed_item", { action: "delete", itemIndex: 5 });
+    const shorter = await query();
+    expect(shorter).toMatchObject({ slipSheets: [{ id: 1, itemIndices: [0, 1, 2, 3, 4] }] });
+    expect(await tool("edit_slip_sheet", { action: "update", index: 0, sheetId: 1, expectedRevision: shorter.resultRevision,
+      itemIndices: [0, 1], sides: ["yMin"], overhangMm: 200 })).toMatchObject({ structuredContent: {
+      sheet: { id: 1, itemIndices: [0, 1], sides: ["yMin"], overhangMm: 200,
+        blank: { x: 1600, y: -200, z: 0, L: 1380, W: 1540 } },
+    } });
+    const remove = { action: "remove", sheetId: 1, index: 0, expectedRevision: (await query()).resultRevision };
+    expect(await tool("edit_slip_sheet", remove)).toMatchObject({ structuredContent: { sheet: null, slipSheetCount: 0 } });
+    expect((await query()).items).toHaveLength(5);
+    await tool("restore_history", { id: history.item.id });
+    expect(await query()).toMatchObject({ slipSheets: [sheet] });
+  });
+
+  it("previews, atomically applies and restores a container batch with the original placements and folded dimensions", async () => {
+    const id = "batch-slip-sheets";
+    const tool = client(id);
+    const name = "batch_add_slip_sheets";
+    const rows = Array.from({ length: 13 }, (_, i) => ({ ...row, orient: "LWH", x: i === 12 ? 3000 : (i % 2) * 1380,
+      y: Math.floor(i / 2) % 3 * 670, z: i >= 6 && i < 12 ? 650 : 0 }));
+    await tool("set_goods", { mode: "replace", goods: [{ ...box, l: 1380, w: 670, h: 650, qty: rows.length }] });
+    expect(await tool("set_manual_plan", { action: "set", rows })).toMatchObject({ structuredContent: { valid: true } });
+    const before = readWorkspace(id)!;
+    const expectedRevision = before.updatedAt;
+    const preview = await tool(name, { containerNumber: 1 });
+    const sheets = [
+      { id: 1, itemIndices: [0, 2, 4, 6, 8, 10], group: { x: 0, W: 2010, H: 1300 }, blank: { L: 1560, W: 2190 } },
+      { id: 2, itemIndices: [1, 3, 5, 7, 9, 11], group: { x: 1380, W: 2010, H: 1300 }, blank: { L: 1560, W: 2190 } },
+    ];
+    expect(preview).toMatchObject({ structuredContent: { dryRun: true, applied: false, resultRevision: expectedRevision,
+      cartonsPerLayer: 3, layersPerSheet: 2, cartonsPerSheet: 6, sides: ["door", "yMax"], overhangMm: 180, angleDeg: 10,
+      plannedSheetCount: 2, addedSheetCount: 0, slipSheetCount: 0, coveredCartonCount: 12, unassignedCartonCount: 1,
+      unassignedCartonNumbers: "13", sheets } });
+    expect(readWorkspace(id)).toEqual(before);
+    for (const invalid of [{}, { index: 0, containerNumber: 1 }, { index: 1 }, { index: 0, dryRun: false },
+      { index: 0, angleDeg: -1 }, { index: 0, angleDeg: 91 }, { index: 0, overhangMm: 0 }, { index: 0, sides: ["door", "door"] },
+      { index: 0, cartonsPerLayer: 0 }, { index: 0, layersPerSheet: 1.5 }, { index: 0, expectedRevision: 1 }]) {
+      expect(await tool(name, invalid)).toMatchObject(failed);
+    }
+    const apply = { index: 0, dryRun: false, expectedRevision };
+    expect(await tool("run_batch_operations", { steps: [{ tool: name, arguments: apply },
+      { tool: "edit_packed_item", arguments: { action: "delete", itemIndex: 99 } }] }))
+      .toMatchObject({ structuredContent: { committed: false, succeededSteps: 1 } });
+    expect(readWorkspace(id)).toEqual(before);
+    const committed = await tool(name, apply);
+    expect(committed).toMatchObject({ structuredContent: { dryRun: false, applied: true, addedSheetCount: 2, slipSheetCount: 2, sheets } });
+    expect(await tool(name, apply)).toMatchObject(failed);
+    const saved = readWorkspace(id)!;
+    expect(saved.manual.map((entry) => entry.slipSheet?.id)).toEqual([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, undefined]);
+    expect(saved.result!.containers[0].items).toEqual(before.result!.containers[0].items);
+    expect(await tool(name, { ...apply, expectedRevision: saved.updatedAt })).toMatchObject({ structuredContent: {
+      applied: false, existingSheetCount: 2, existingCartonCount: 12, plannedSheetCount: 0, addedSheetCount: 0, resultRevision: saved.updatedAt,
+    } });
+    expect(readWorkspace(id)).toEqual(saved);
+    const extra = { ...apply, expectedRevision: saved.updatedAt, cartonsPerLayer: 1, layersPerSheet: 1, sides: ["inner"], angleDeg: 0, overhangMm: 150 };
+    expect(await tool(name, extra)).toMatchObject({ structuredContent: { addedSheetCount: 1, slipSheetCount: 3, unassignedCartonCount: 0,
+      sheets: [{ id: 3, itemIndices: [12], angleDeg: 0, projectionMm: 0, riseMm: 150 }] } });
+    await tool("validate_manual_plan");
+    expect(await tool("get_container_items")).toMatchObject({ structuredContent: { slipSheets: [...sheets, { id: 3, angleDeg: 0 }] } });
+    const history = (await tool("save_history")).structuredContent as { item: { id: string } };
+    const edit = { index: 0, sheetId: 1, expectedRevision: readWorkspace(id)!.updatedAt, angleDeg: 90 };
+    expect(await tool("edit_slip_sheet", { ...edit, action: "remove" })).toMatchObject(failed);
+    expect(await tool("edit_slip_sheet", { ...edit, action: "update" })).toMatchObject({ structuredContent: {
+      sheet: { angleDeg: 90, projectionMm: 180, riseMm: 0, itemIndices: sheets[0].itemIndices },
+    } });
+    await tool("restore_history", { id: history.item.id });
+    expect(await tool("export_packing_plan")).toMatchObject({ structuredContent: {
+      slipSheets: [{ ...sheets[0], angleDeg: 10 }, { ...sheets[1], angleDeg: 10 }, { id: 3, angleDeg: 0 }], totals: { boxCount: 13 },
+    } });
+  });
+
+  it("checks actual auto-packed cartons and carries sheets into manual placement without assigning new items by index", async () => {
+    const tool = client("auto-slip-sheet");
+    await tool("set_goods", { mode: "replace", goods: [{ ...box, qty: 4 }] });
+    await tool("run_packing");
+    const query = async () => (await tool("get_container_items")).structuredContent as { resultRevision: number };
+    const create = { action: "create", index: 0, expectedRevision: (await query()).resultRevision, itemIndices: [0, 1] };
+    expect(await tool("edit_slip_sheet", create)).toHaveProperty("structuredContent");
+    const revision = (await query()).resultRevision;
+    expect(await tool("edit_slip_sheet", { ...create, expectedRevision: revision })).toMatchObject(failed);
+    expect(await tool("run_batch_operations", { steps: [
+      { tool: "edit_slip_sheet", arguments: { ...create, itemIndices: [2, 3], expectedRevision: revision } },
+      { tool: "edit_packed_item", arguments: { action: "delete", itemIndex: 99 } },
+    ] })).toMatchObject({ structuredContent: { committed: false, succeededSteps: 1 } });
+    expect(await query()).toMatchObject({ resultRevision: revision, slipSheets: [{ id: 1, itemIndices: [0, 1] }] });
+    expect(await tool("set_manual_plan", { action: "import_from_auto" })).toMatchObject({ structuredContent: { valid: true } });
+    expect(await query()).toMatchObject({ slipSheets: [{ id: 1, itemIndices: [0, 1] }] });
+    await tool("run_packing");
+    expect(await query()).toMatchObject({ slipSheets: [] });
+    await tool("update_good", { name: box.name, patch: { qty: 8 } });
+    expect(await tool("edit_slip_sheet", { ...create, expectedRevision: (await query()).resultRevision })).toMatchObject(failed);
+  });
+
   it("configures all advanced fleet options, infers overlap mode and checks the shortest active height", async () => {
     const tool = client("full-fleet");
     const settings = { cgap: 5, topGap: 200, strictStackLayers: true, zonePacking: true, zoneOverlapMode: "custom",
