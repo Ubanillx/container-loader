@@ -15,8 +15,10 @@
  * 这里以模块级 deadline 共享，主线程默认 Infinity 与旧版一致。
  */
 import { MIN_SUPPORT_RATIO, MAX_PACKING_ITEMS, PACKING_EPS } from "./constants";
+import { factoryOrder, validFactoryZones } from "./factoryZones";
 import { ORIENTATION_CODES, type ContainerResult, type ContainerSpec, type Goods, type Lang, type PackedItem, type WeightBalance } from "./types";
 import { kgText, usableHeight } from "./units";
+import { canEnter, fitsStraight, tiltEntries } from "./tiltLoading";
 import { translate } from "../i18n/translate";
 import { allowsWedgeMirrors, AXIS_DIM, boxClearanceOverlap, canPairWedge, clipPolygon, contactFaces, fractionBefore, isSlopeUpWedge, isWedgeItem, isWedgeShape,
   itemCenterOfGravity, itemVolume, matchingWedgeMate, pointInPolygon, polygonArea,
@@ -1073,7 +1075,6 @@ function revalidateBoxes(
   const sameSku = !!spec.sameSkuStackOnly;
   const noLoose = !!spec.noLooseOnPallet;
   const height = usableHeight(spec);
-  const doorW = spec.doorW || spec.w, doorH = spec.doorH || spec.h;
   const state: SupportState = {
     hasWedge: false,
     items: [],
@@ -1114,7 +1115,7 @@ function revalidateBoxes(
       fail("超出柜内空间或墙边间隙");
       break;
     }
-    if (item.W > doorW + PACKING_EPS || item.H > doorH + PACKING_EPS) {
+    if (!canEnter(spec, item.L, item.W, item.H, item.isPallet)) {
       fail("当前朝向无法通过柜门");
       break;
     }
@@ -1158,6 +1159,13 @@ function revalidateBoxes(
 /** Revalidate an existing layout, preserving the single-pass ordinary-box contract. */
 export function revalidateContainer(container: { items: PackedItem[] }, spec: ContainerSpec, gap: number): ValidationResult {
   const input = container.items;
+  if (spec.strictGroups && !validFactoryZones(input, spec.groupOrder ?? factoryOrder(input), gap,
+    spec.sameSkuStackOnly, spec.manualGroupOrder)) {
+    const reason = spec.manualGroupOrder ? "请按工厂顺序连续分区，后装组的落地货物须整体位于先装组靠柜门的一侧" : !spec.sameSkuStackOnly
+      ? "同组货物须连续，仅允许后装组叠在紧邻前组上方，同一竖列最多两组"
+      : "同组货物须连成一区，不同组不能穿插或上下堆叠";
+    return { ok: false, errors: [reason], items: [], usedWeight: 0, usedVol: 0 };
+  }
   for (let i = 0; i < input.length; i++) {
     const item = input[i];
     if (item.wedgePallet || (item.shape && item.shape !== "box")) return revalidateShapes(container, spec, gap);
@@ -1180,7 +1188,7 @@ function revalidateShapes(container: { items: PackedItem[] }, spec: ContainerSpe
     } else if (item.x < gap - PACKING_EPS || item.y < gap - PACKING_EPS || item.z < -PACKING_EPS ||
       item.x + item.L > spec.l - gap + PACKING_EPS || item.y + item.W > spec.w - gap + PACKING_EPS || item.z + item.H > height + PACKING_EPS) {
       fail("超出柜内空间或墙边间隙");
-    } else if (item.W > (spec.doorW || spec.w) + PACKING_EPS || item.H > (spec.doorH || spec.h) + PACKING_EPS) {
+    } else if (!canEnter(spec, item.L, item.W, item.H, item.isPallet)) {
       fail("当前朝向无法通过柜门");
     } else if ((isWedgeItem(item) && ((!item.isPallet && (!allowsWedgeMirrors(item, item) || (item.wedgeFlip && !canPairWedge(item)))) ||
       (item.allowedWedgeOrientations && !item.allowedWedgeOrientations.includes(wedgeOrientationCode(item))))) ||
@@ -1226,6 +1234,14 @@ export function recomputeContainer(
   ) {
     let lo = Math.ceil(gap - Math.min(...container.items.map((item) => item.x)));
     let hi = Math.floor(spec.l - gap - Math.max(...container.items.map((item) => item.x + item.L)));
+    // Keep the clear turning area when moving a load toward the door.
+    for (const item of container.items) {
+      if (fitsStraight(spec, item.W, item.H)) continue;
+      for (const tilt of tiltEntries(spec, item.L, item.W, item.H)) {
+        const slack = spec.l - tilt.L - item.x;
+        if (slack >= -PACKING_EPS) hi = Math.min(hi, Math.floor(slack + PACKING_EPS));
+      }
+    }
     let best = 0;
     let bestRatio = computeWeightBalance(container, spec)?.lengthRatio ?? 0;
     while (lo <= hi) {

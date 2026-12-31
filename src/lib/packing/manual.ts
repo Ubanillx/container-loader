@@ -44,6 +44,7 @@ import type { ContainerFormState } from "../store";
 import { canPairWedge, isWedgeGood, isWedgeItem, itemVolume, matchingWedgeMate, validWedgeHeight, wedgeAxes, wedgeH2, wedgeOrientationCode } from "./wedge";
 import { wedgeOrientations } from "./wedgePacking";
 import { usableHeight } from "./units";
+import { canEnter } from "./tiltLoading";
 
 /** 已装单元尺寸 → 朝向编码（原 Se，app.deobf.js:1770-1782） */
 export function orientationFromItem(
@@ -253,10 +254,7 @@ export function buildManualResult(
         failed = true;
       }
     }
-    if (
-      !failed &&
-      (item.W > (spec.doorW || spec.w) + 0.01 || item.H > (spec.doorH || spec.h) + 0.01)
-    ) {
+    if (!failed && !canEnter(spec, item.L, item.W, item.H, item.isPallet)) {
       fail("当前朝向无法通过柜门");
       failed = true;
     }

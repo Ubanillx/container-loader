@@ -32,6 +32,7 @@ import { createWedgeGeometry, wedgeGeometryKey } from "./wedgeGeometry";
  */
 
 export interface ViewerBuildOptions {
+  factoryColors?: ReadonlyMap<number, number>;
   sheetDrafts?: SlipSheet[];
   guideFrame?: GuideSession["frame"];
   result: PackingResult;
@@ -1113,9 +1114,10 @@ class ViewerScene implements ViewerSceneController {
       const overviewEdge = this.pushTempMaterial(new THREE.LineBasicMaterial({ color: paletteFor(dark).cargoEdge, transparent: true, opacity: 0.25, depthWrite: false }));
       const blocked = createNameOcclusionIndex(container.items);
       container.items.forEach((item, boxIdx) => {
-        const opacity = selectedItem ? (containerIdx === selectedContainerIndex && boxIdx === options.selection?.itemIdx ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22)
-          : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.32;
-        const material = fade(this.boxMaterial(options.shade ? shadedColor(colorForGood(item.refId), item) : colorForGood(item.refId)), opacity);
+        const opacity = selectedItem ? (containerIdx === selectedContainerIndex && boxIdx === options.selection?.itemIdx ? 1 : matchesCargo(options, selectedItem.refId, item.refId) ? 0.55 : 0.22)
+          : options.highlightSku === null || matchesCargo(options, options.highlightSku, item.refId) ? 1 : 0.32;
+        const color = cargoColor(options, item.refId);
+        const material = fade(this.boxMaterial(options.shade ? shadedColor(color, item) : color), opacity);
         const height = item.wedgePallet ? Number(item.palletH) : item.H;
         const cargo = new THREE.Mesh(this.cargoGeometry(height === item.H ? item : { ...item, H: height }), material);
         cargo.position.set(offsetX + item.x + item.L / 2, item.z + height / 2, offsetZ + item.y + item.W / 2);
@@ -1130,7 +1132,7 @@ class ViewerScene implements ViewerSceneController {
           this.content.add(outline);
         }
         if (item.wedgePallet) this.addWedgePallet(item, boxIdx, containerIdx,
-          (wedgeFlip) => fade(this.boxMaterial(options.shade ? shadedColor(colorForGood(item.refId), { ...item, wedgeFlip }) : colorForGood(item.refId)), opacity),
+          (wedgeFlip) => fade(this.boxMaterial(options.shade ? shadedColor(color, { ...item, wedgeFlip }) : color), opacity),
           fade(overviewEdge, opacity), cargo.castShadow, offsetX, offsetZ);
         if (opacity === 1) labelBudget -= this.addNameLabels(item, boxIdx, containerIdx, blocked, labelBudget,
           !!containerSelection && boxIdx === options.selection?.itemIdx, offsetX, offsetZ);
@@ -1425,11 +1427,11 @@ class ViewerScene implements ViewerSceneController {
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
       if (frame && !frame.done.has(index) && !frame.current.has(index)) continue;
-      const color = colorForGood(Number(item.refId ?? item.colorKey ?? 0));
+      const color = cargoColor(options, Number(item.refId ?? item.colorKey ?? 0));
       const baseColor = frame ? (frame.current.has(index) ? currentColor : previousColor) || color : options.shade ? shadedColor(color, item) : color;
       const opacity = frame ? (frame.current.has(index) ? 1 : 0.38) : members.size ? (members.has(index) ? 1 : 0.24) : selectedItem
-        ? index === selectedIndex ? 1 : selectedItem.refId === item.refId ? 0.55 : 0.22
-        : options.highlightSku === null || options.highlightSku === item.refId ? 1 : 0.36;
+        ? index === selectedIndex ? 1 : matchesCargo(options, selectedItem.refId, item.refId) ? 0.55 : 0.22
+        : options.highlightSku === null || matchesCargo(options, options.highlightSku, item.refId) ? 1 : 0.36;
       const addCargoPart = (height: number, bottom: number, material: THREE.Material, part: string, radius?: number) => {
         if (!(height > 0)) return;
         const mesh = new THREE.Mesh(isWedgeItem(item) ? this.cargoGeometry(item) : this.roundedBox(item.L, height, item.W, radius), materialAtOpacity(material, opacity));
@@ -1462,10 +1464,15 @@ class ViewerScene implements ViewerSceneController {
     }
 
     if (frame?.step.firstEntry && paletteStyle) {
-      const { front, doorY, doorZ } = frame.step.firstEntry;
+      const { front, doorY, doorZ, tilt, laneY = doorY } = frame.step.firstEntry;
       const first = frame.step.positions[0];
       const center = (x: number, y: number, z: number) => new THREE.Vector3(x + first.L / 2, z + first.H / 2, y + first.W / 2);
-      const points = [center(spec.l + spec.w * 0.24, doorY, doorZ), center(front, doorY, doorZ), center(front, doorY, first.z),
+      const points = tilt ? [
+        new THREE.Vector3(spec.l + spec.w * 0.24, tilt.entryH / 2, doorY + tilt.entryW / 2),
+        new THREE.Vector3(front + tilt.L / 2, tilt.entryH / 2, doorY + tilt.entryW / 2),
+        center(spec.l - first.L, laneY, 0), center(spec.l - first.L, laneY, first.z),
+        center(first.x, laneY, first.z), center(first.x, first.y, first.z),
+      ] : [center(spec.l + spec.w * 0.24, doorY, doorZ), center(front, doorY, doorZ), center(front, doorY, first.z),
         center(front, first.y, first.z), center(first.x, first.y, first.z)];
       const color = paletteStyle.getPropertyValue("--warn").trim();
       const path = new THREE.Line(this.pushTemp(new THREE.BufferGeometry().setFromPoints(points)),
@@ -1593,7 +1600,18 @@ class ViewerScene implements ViewerSceneController {
   }
 }
 
+function cargoColor(options: ViewerBuildOptions, id: number) {
+  const index = options.factoryColors?.get(id);
+  return index === undefined ? colorForGood(id) : `hsl(${Math.round((210 + index * 137.508) % 360)}, 55%, 52%)`;
+}
+
+function matchesCargo(options: ViewerBuildOptions, a: number, b: number) {
+  const group = options.factoryColors?.get(a);
+  return a === b || (group !== undefined && group === options.factoryColors?.get(b));
+}
+
 export interface UseViewerSceneOptions {
+  factoryColors?: ReadonlyMap<number, number>;
   sheetDrafts?: SlipSheet[];
   guideFrame?: GuideSession["frame"];
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -1622,6 +1640,7 @@ export function useViewerScene({
   shade,
   selection,
   highlightSku,
+  factoryColors,
   lang,
 }: UseViewerSceneOptions): UseViewerSceneResult {
   const controllerRef = useRef<ViewerSceneController | null>(null);
@@ -1686,8 +1705,8 @@ export function useViewerScene({
       controller.clear();
       return;
     }
-    controller.build({ result, activeIndex: activeContainer, mode: viewScope, shade, selection, highlightSku, lang, guideFrame, sheetDrafts }, darkRef.current);
-  }, [result, activeContainer, viewScope, shade, selection, highlightSku, lang, guideFrame, sheetDrafts, themeTick]);
+    controller.build({ result, activeIndex: activeContainer, mode: viewScope, shade, selection, highlightSku, factoryColors, lang, guideFrame, sheetDrafts }, darkRef.current);
+  }, [result, activeContainer, viewScope, shade, selection, highlightSku, factoryColors, lang, guideFrame, sheetDrafts, themeTick]);
 
   const requestResize = useCallback(() => {
     controllerRef.current?.resize();

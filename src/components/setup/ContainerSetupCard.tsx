@@ -13,6 +13,7 @@ import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import { ComputingOverlay } from "@/components/app/ComputingOverlay";
 import { AdvancedOptions } from "./AdvancedOptions";
+import { LoadPlanDialog } from "./LoadPlanDialog";
 import { ContainerNumberField, FleetSettings, SharedCargoGap } from "./FleetSettings";
 import { TheoryCapacityBox, useTheoryCapacityState } from "./TheoryCapacityBox";
 
@@ -108,6 +109,7 @@ export function ContainerSetupCard({ mobile }: { mobile: boolean }) {
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+      {auto && <LoadPlanDialog />}
     </div>
   );
 }

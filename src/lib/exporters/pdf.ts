@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import { loadingGuideClearance, loadingGuideDiagramLabels, loadingGuideStepText, loadingGuideSummary } from "@/lib/i18n/loadingGuideText";
 import { translate } from "@/lib/i18n/translate";
-import { containerGuide, groupGuideLayers } from "@/lib/packing/loadingGuide";
+import { containerGuide, fleetGuideRoutes, groupGuideLayers, type ContainerGuide } from "@/lib/packing/loadingGuide";
 import { buildGuideDiagram, buildGuideViews, GUIDE_DIAGRAM_HEIGHT, GUIDE_DIAGRAM_WIDTH, type GuideDiagram, type GuideShape } from "@/lib/packing/loadingGuideDiagram";
 import type { Goods, Lang, PackingResult, PackOrder } from "@/lib/packing/types";
 import { getViewerCapture } from "@/lib/viewerCapture";
@@ -207,8 +207,17 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
 
   function drawLoadingGuide() {
     if (!result.containers.length) return;
-    for (const { index, container, steps, blocked: warning } of guides) {
-      const layers = groupGuideLayers(steps);
+    const routes = fleetGuideRoutes(guides);
+    if (result.spec.manualGroupOrder && guides.length > 1 && !review) {
+      text(t("guide.fleetOrder"), 31, 44, INK, true);
+      text(t("guide.finishStage"), 23, PARAGRAPH_LINE, MUTED);
+      for (const { guide, steps } of routes) {
+        const factory = steps[0].factory!;
+        const load = t("guide.stageLoad", { n: guide.index + 1, count: factory.total });
+        text(factory.stage + ". " + factory.name + " · " + load, 23, PARAGRAPH_LINE, INK);
+      }
+    }
+    function overview({ index, container, steps, blocked: warning }: ContainerGuide, layers: ReturnType<typeof groupGuideLayers>) {
       ctx.font = font(27, true);
       const caption = wrap(`${t("containerNumber", { n: index + 1 })} · ${containers[index].type}`, GUIDE_COPY_WIDTH);
       ctx.font = font(23);
@@ -225,8 +234,18 @@ export async function exportPdf(lang: Lang, result: PackingResult, goods?: Goods
       writeLines(notice, 23, PARAGRAPH_LINE, WARNING, true);
       writeLines(summary, 23, PARAGRAPH_LINE, MUTED);
       y = overviewTop + overviewHeight + 12;
-      if (warning) continue;
-      for (const step of steps) {
+    }
+    const introduced = new Set<number>();
+    const layersByContainer = guides.map(g => groupGuideLayers(g.steps));
+    for (const { guide, steps: batch } of routes) {
+      const { index, container, steps } = guide;
+      const layers = layersByContainer[index];
+      if (!introduced.has(index)) {
+        overview(guide, layers);
+        introduced.add(index);
+      }
+      if (guide.blocked) continue;
+      for (const step of batch) {
         const copy = loadingGuideStepText(lang, step, container.spec);
         ctx.font = font(23);
         const lines = [copy.layer, ...copy.instructions, ...copy.notes, copy.progress, `□  ${t("guide.check")}`]

@@ -11,6 +11,8 @@
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore } from "@/lib/store";
 import type { PackOrder } from "@/lib/packing/types";
+import { hasMultipleFactories } from "@/lib/packing/factoryZones";
+import { FactoryOrder } from "@/components/goods/FactoryOrder";
 import { CollapsibleBlock } from "@/components/ui/CollapsibleBlock";
 import { HelpPop } from "@/components/ui/HelpPop";
 import { Checkbox } from "@/components/ui/Checkbox";
@@ -145,6 +147,8 @@ function NoLooseHelpSvg() {
 export function AdvancedOptions() {
   const { t } = useT();
   const container = useAppStore((s) => s.container);
+  const requiredGroups = useAppStore(s => !!s.container.loadPlan || hasMultipleFactories(s.goods) || !!s.container.groupOrder?.length);
+  const strictGroups = requiredGroups || !!container.strictGroups;
   const mode = useAppStore((s) => s.mode);
   const patchContainer = useAppStore((s) => s.patchContainer);
   const auto = mode === "auto";
@@ -229,6 +233,19 @@ export function AdvancedOptions() {
       </div>
 
       {auto && <>
+        {!container.loadPlan && <label className="lab-row col-span-2" title={t("setup.wholeSkuHint")}>
+          <Checkbox id="keepSkuTogether" checked={!!container.keepSkuTogether}
+            onCheckedChange={(keepSkuTogether) => patchContainer({ keepSkuTogether })} />
+          <span className={labelClass}>{t("setup.wholeSku")}</span>
+        </label>}
+        {!container.loadPlan && container.keepSkuTogether && <p className="help-pop-desc col-span-2">{t("setup.wholeSkuHint")}</p>}
+        <label className="lab-row col-span-2" title={t("setup.strictGroupsHint")}>
+          <Checkbox id="strictGroups" checked={strictGroups} disabled={requiredGroups}
+            onCheckedChange={(strictGroups) => patchContainer({ strictGroups })} />
+          <span className={labelClass}>{t("setup.strictGroups")}</span>
+        </label>
+        {strictGroups && <p className="help-pop-desc col-span-2">{t("setup.strictGroupsHint")}</p>}
+        <FactoryOrder />
         <label className="fld col-span-2">
           {t("setup.topGap")}
           <input id="topGap" type="number" min={0} step="any" value={container.topGap}
@@ -262,7 +279,7 @@ export function AdvancedOptions() {
         </label>
       ) : null}
 
-      {auto ? (
+      {auto && !strictGroups ? (
         <div className="adv-check col-span-2">
           <label id="zonePackingWrap" title={t("setup.zoneTitle")}>
             <Checkbox
@@ -280,7 +297,7 @@ export function AdvancedOptions() {
         </div>
       ) : null}
 
-      {auto && container.zonePacking ? (
+      {auto && !strictGroups && container.zonePacking ? (
         <div className="fld col-span-2" id="zoneOverlapWrap">
           <div className="flex flex-row items-center gap-2">
             <span className={labelClass}>{t("setup.zoneOverlap")}</span>

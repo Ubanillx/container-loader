@@ -4,17 +4,23 @@
  */
 import { PACKING_WORKER_VERSION } from "./constants";
 import { runPackingJob } from "./engine";
-import type { PackingJob, WorkerOutMessage } from "./types";
+import { reorderContainer } from "./reorderContainer";
+import type { WorkerInMessage, WorkerOutMessage } from "./types";
 
 interface WorkerScope {
-  onmessage: ((event: MessageEvent<PackingJob>) => void) | null;
+  onmessage: ((event: MessageEvent<WorkerInMessage>) => void) | null;
   postMessage: (message: WorkerOutMessage) => void;
 }
 
 const scope = self as unknown as WorkerScope;
 
-scope.onmessage = (event: MessageEvent<PackingJob>) => {
+scope.onmessage = (event) => {
   try {
+    if ("job" in event.data) {
+      const result = reorderContainer(event.data);
+      scope.postMessage({ type: "result", goods: event.data.job.goods, result });
+      return;
+    }
     const output = runPackingJob(event.data, (progress) => {
       scope.postMessage({ type: "progress", progress });
     });

@@ -1,5 +1,6 @@
 import { orientations } from "./orientation";
 import { usableHeight } from "./units";
+import { canEnter } from "./tiltLoading";
 import type { FleetOption, Goods, Lang, PackedItem, UnplacedReasonCode } from "./types";
 import { isWedgeItem } from "./wedge";
 
@@ -29,6 +30,7 @@ export function diagnoseFleetUnplaced(input: {
   options: FleetOption[];
   counts: number[];
   fleetMaxTotal?: number;
+  assigned?: boolean;
   gap: number;
   exhausted: boolean;
   lang: Lang;
@@ -88,7 +90,7 @@ export function diagnoseFleetUnplaced(input: {
     const interiorFits = orientList.filter(
       (o) => o[0] <= usableL + 0.01 && o[1] <= usableW + 0.01 && o[2] <= usableH + 0.01
     );
-    const doorFits = interiorFits.filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
+    const doorFits = interiorFits.filter((o) => canEnter(spec, ...o, item.isPallet));
     return {
       option,
       idx,
@@ -159,7 +161,7 @@ export function diagnoseFleetUnplaced(input: {
   // 4. Physically feasible, check total fleet cap or per-type inventory exhaustion
   const feasible = interiorCompatible.filter((e) => e.doorOk);
   const totalOpened = counts.reduce((sum, n) => sum + (n || 0), 0);
-  if (fleetMaxTotal !== undefined && fleetMaxTotal > 0 && totalOpened >= fleetMaxTotal) {
+  if (!input.assigned && fleetMaxTotal !== undefined && fleetMaxTotal > 0 && totalOpened >= fleetMaxTotal) {
     const cap = fmtNum(fleetMaxTotal, lang);
     return {
       reasonCode: "fleet_limit",
@@ -173,7 +175,7 @@ export function diagnoseFleetUnplaced(input: {
   }
 
   const allFeasibleExhausted = feasible.every((e) => (counts[e.idx] ?? 0) >= e.option.maxCount);
-  if (allFeasibleExhausted) {
+  if (!input.assigned && allFeasibleExhausted) {
     const summary = feasible.map((e) => `${e.option.spec.name}×${e.option.maxCount}`).join(" / ");
     return {
       reasonCode: "fleet_limit",

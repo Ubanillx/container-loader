@@ -8,6 +8,7 @@ import { useT } from "@/lib/i18n/useT";
 import type { ContainerResult } from "@/lib/packing/types";
 import { useAppStore } from "@/lib/store";
 import { displayKg, percent } from "./resultMetrics";
+import { ContainerOrder } from "./ContainerOrder";
 
 export function ContainerSwitcher({ containers }: { containers: ContainerResult[] }) {
   const { t, lang } = useT();
@@ -97,6 +98,7 @@ export function ContainerSwitcher({ containers }: { containers: ContainerResult[
           </Popover.Portal>
         </Popover.Root>}
       {total > 1 && <Button variant="ghost" size="xs" className="switch-arrow" disabled={!isOverview && active === total - 1} onClick={() => select(isOverview ? 0 : active + 1)} aria-label={t("results.nextContainer")}><ChevronRight size={16} aria-hidden="true" /></Button>}
+      {total > 1 && !isOverview && current.spec.strictGroups && <ContainerOrder key={active} index={active} />}
     </nav>
   );
 }

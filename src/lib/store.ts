@@ -27,6 +27,11 @@ export interface ContainerFormState {
   sameSkuStackOnly: boolean;
   uniformOrientation: boolean;
   zonePacking: boolean;
+  keepSkuTogether?: boolean;
+  strictGroups?: boolean;
+  /** Explicit factory/individual SKU keys in loading order. Omit for list order. */
+  groupOrder?: string[];
+  loadPlan?: import("./packing/types").LoadPlan;
   zoneOverlapMode: "auto" | "custom";
   zoneOverlapLen: number;
   noLooseOnPallet: boolean;

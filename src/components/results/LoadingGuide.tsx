@@ -2,11 +2,12 @@
 
 import { Check, ChevronLeft, ChevronRight, CircleCheck, Pause, Play, TriangleAlert, X } from "lucide-react";
 import { Slider } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useT } from "@/lib/i18n/useT";
 import { loadingGuideClearance, loadingGuideDiagramLabels, loadingGuideImageLabel, loadingGuideStepText, loadingGuideSummary } from "@/lib/i18n/loadingGuideText";
-import { groupGuideLayers, type ContainerGuide, type GuideStep } from "@/lib/packing/loadingGuide";
-import { buildGuideDiagram, buildGuideViews, type GuideDiagram, type GuideShape } from "@/lib/packing/loadingGuideDiagram";
+import { groupGuideLayers, type ContainerGuide, type GuideLayer, type GuideStep } from "@/lib/packing/loadingGuide";
+import { buildGuideDiagram, buildGuideViews, type GuideShape } from "@/lib/packing/loadingGuideDiagram";
 import { useAppStore } from "@/lib/store";
 import type { GuideSession } from "./useGuideSession";
 
@@ -21,12 +22,33 @@ function Shapes({ shapes }: { shapes: GuideShape[] }) {
   });
 }
 
-function GuideIllustration({ diagram, guide, step }: { diagram: GuideDiagram; guide: ContainerGuide; step?: GuideStep }) {
+function GuideIllustration({ layers, guide, step, defer = false }: {
+  layers: GuideLayer[]; guide: ContainerGuide; step?: GuideStep; defer?: boolean;
+}) {
   const { t, lang } = useT();
+  const drawing = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  // Each step redraws all previous cargo. Only mount nearby diagrams in long lists.
+  useEffect(() => {
+    const node = drawing.current;
+    if (!defer || !node || typeof IntersectionObserver === "undefined") return;
+    const pane = node.closest(".dock-pane");
+    const root = pane && getComputedStyle(pane).overflowY === "auto" ? pane : null;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { root, rootMargin: "500px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [defer]);
+  if (defer && !visible && typeof IntersectionObserver !== "undefined") {
+    return <div ref={drawing} className="guide-drawings" aria-hidden="true">
+      <svg className="loading-guide-figure" viewBox="0 15 240 145" />
+      <svg className="loading-guide-figure" viewBox="0 0 240 84" />
+    </div>;
+  }
+  const diagram = buildGuideDiagram(guide.container.spec, layers, step);
   const top = t("results.guide.topView"), door = t("results.guide.doorView");
-  const minY = diagram.shapes.reduce((low, shape) => Math.min(low, ...shape.points.map((point) => point[1])), 160);
+  const minY = defer ? 24 : diagram.shapes.reduce((low, shape) => Math.min(low, ...shape.points.map((point) => point[1])), 160);
   const startY = Math.max(0, minY - 9);
-  return <div className="guide-drawings">
+  return <div ref={drawing} className="guide-drawings">
     <svg className="loading-guide-figure" viewBox={`0 ${startY} 240 ${160 - startY}`} role="img"
       aria-label={guide.blocked ? t("results.guide.reference") : loadingGuideImageLabel(lang, guide.steps, step)}>
       <Shapes shapes={diagram.shapes} />
@@ -52,13 +74,13 @@ export function GuideControls({ control }: { control: GuideSession }) {
   const switchPanel = useAppStore((s) => s.setMobilePanel);
   if (!session) return null;
   const { index, playing, checked, guide } = session;
-  const total = guide.steps.length;
+  const total = control.total;
   const done = checked.has(index);
   return <div className="guide-controls">
     <div className="guide-timeline">
       {total > 1 && <Button variant="ghost" size="xs" aria-label={t(playing ? "results.guide.pause" : "results.guide.play")}
         onClick={() => go(last ? 0 : index, !playing)}>{playing ? <Pause size={16} /> : <Play size={16} />}</Button>}
-      <strong>{index + 1} / {total}</strong>
+      <strong>{control.routes.length > 0 && t("results.containerNumber", { n: guide.index + 1 }) + " · "}{index + 1} / {total}</strong>
       {total > 1 && <Slider.Root className="guide-slider" min={1} max={total} step={1} value={[index + 1]} onValueChange={([n]) => go(n - 1)}>
         <Slider.Track><Slider.Range /></Slider.Track><Slider.Thumb aria-label={t("results.guide.scrub")} />
       </Slider.Root>}
@@ -89,13 +111,13 @@ function GuidePanel({ guide, control }: { guide: ContainerGuide; control: GuideS
     const copy = loadingGuideStepText(lang, item, container.spec);
     return <li key={item.index} className="loading-guide-step">
       <div className="loading-guide-copy">
-        <h3>{session ? <span>{copy.index}</span> : <Button size="xs" onClick={() => go(item.index - 1)}><Play size={12} />{copy.index}</Button>}
+        <h3>{session ? <span>{copy.index}</span> : <Button size="xs" onClick={() => control.start(item)}><Play size={12} />{copy.index}</Button>}
           {copy.heading}<small>{copy.layer}</small></h3>
         <div>{copy.instructions.map((line) => <p key={line}>{line}</p>)}</div>
         {copy.notes.length > 0 && <p className="loading-guide-note">{copy.notes.join(" ")}</p>}
         <strong className="guide-progress">{copy.progress}</strong>
       </div>
-      <GuideIllustration diagram={buildGuideDiagram(container.spec, layers, item)} guide={guide} step={item} />
+      <GuideIllustration layers={layers} guide={guide} step={item} defer={!session && steps.length > 20} />
     </li>;
   };
   if (!steps.length) return <p className="result-empty">{label} · {t("empty.noPlacement")}</p>;
@@ -109,7 +131,7 @@ function GuidePanel({ guide, control }: { guide: ContainerGuide; control: GuideS
         <p>{loadingGuideClearance(lang, container.spec, steps)}</p>
         {!blocked && <p className="guide-key">{t("results.guide.legend")}</p>}
       </div>
-      {blocked || overview ? <GuideIllustration diagram={buildGuideDiagram(container.spec, layers)} guide={guide} /> : null}
+      {blocked || overview ? <GuideIllustration layers={layers} guide={guide} /> : null}
       {!blocked && <Button size="sm" variant="primary" disabled={control.computing} onClick={() => overview ? select(index) : go(0)}>
         {overview ? label : <><Play size={14} />{t(mobile ? "results.guide.warehouseMode" : "results.guide.preview")}</>}
       </Button>}
@@ -122,7 +144,23 @@ export function LoadingGuide({ control }: { control: GuideSession }) {
   const { t } = useT();
   if (control.stale) return <p className="guide-alert" role="status">{t("results.guide.stale")}</p>;
   if (!control.guides.length) return <p className="result-empty">{t("empty.noPlacement")}</p>;
-  return <div className="loading-guide">{control.guides.map((guide) => <GuidePanel key={guide.index} guide={guide} control={control} />)}</div>;
+  return <div className="loading-guide">
+    {!control.session && control.routes.length > 0 && <section className="guide-panel">
+      <h2 className="font-semibold">{t("results.guide.fleetOrder")}</h2>
+      <p className="help-pop-desc">{t("results.guide.finishStage")}</p>
+      <ol className="flex flex-wrap gap-2 mt-2">
+        {control.routes.map(({ guide, steps }) => {
+          const factory = steps[0].factory!;
+          return <li key={guide.index + "/" + factory.stage}>
+            <Button size="xs" disabled={control.computing} onClick={() => control.start(steps[0])}>
+              <Play size={12} />{factory.stage}. {factory.name} · {t("results.guide.stageLoad", { n: guide.index + 1, count: factory.total })}
+            </Button>
+          </li>;
+        })}
+      </ol>
+    </section>}
+    {control.guides.map(guide => <GuidePanel key={guide.index} guide={guide} control={control} />)}
+  </div>;
 }
 
 export function GuideStatus({ control, open }: { control: GuideSession; open: () => void }) {

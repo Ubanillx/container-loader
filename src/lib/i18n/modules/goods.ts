@@ -8,6 +8,17 @@ import type { DictEntry } from "../dictionary";
  * 在 docs/i18n-scope.md 标记「待定（无旧版译文）」。
  */
 export const dict: Record<string, DictEntry> = {
+  "goods.factory": { "zh-CN": "工厂 / 分组", en: "Factory / group", ja: "工場 / グループ" },
+  "goods.assignGroup": { "zh-CN": "设置分组", en: "Assign group", ja: "グループ設定" },
+  "goods.groupButton": { "zh-CN": "分组", en: "Group", ja: "グループ" },
+  "goods.factoryOrder": { "zh-CN": "手动设置工厂装货顺序", en: "Set factory loading order", ja: "工場の積載順を指定" },
+  "goods.factoryOrderHint": { "zh-CN": "从上到下依次装货。所有柜装完同一家后再装下一家。后装货物靠柜门，也可叠在紧邻前组上方。调整后请重新计算。", en: "Load from top to bottom across all containers. Later cargo goes nearer the door or on top of the preceding group. Recalculate after changes.", ja: "上から順に全コンテナで各工場の積載を完了してから次へ進みます。後の荷物は扉側か直前の組の上に置きます。変更後に再計算してください。" },
+  "goods.loadEarlier": { "zh-CN": "提前装载 {name}", en: "Load {name} earlier", ja: "{name} を前に移動" },
+  "goods.loadLater": { "zh-CN": "推后装载 {name}", en: "Load {name} later", ja: "{name} を後に移動" },
+  "goods.groupColor": { "zh-CN": "按组着色", en: "Group colors", ja: "グループ別の色" },
+  "goods.clearGroup": { "zh-CN": "取消分组", en: "Ungroup", ja: "解除" },
+  "goods.noGroup": { "zh-CN": "未分组", en: "Ungrouped", ja: "未設定" },
+  "goods.groupHint": { "zh-CN": "输入或选择工厂名称", en: "Enter or choose a factory", ja: "工場名を入力または選択" },
   "goods.shape": { "zh-CN": "箱型", en: "Carton shape", ja: "箱の形状" },
   "goods.shape.box": { "zh-CN": "方箱", en: "Box", ja: "角箱" },
   "goods.shape.triangle": { "zh-CN": "三角箱", en: "Triangle", ja: "三角箱" },
@@ -185,7 +196,9 @@ export const dict: Record<string, DictEntry> = {
   "goods.orientUnlock": { "zh-CN": "解除锁定", en: "Unlock", ja: "固定を解除" },
   "goods.orientTopOnly": { "zh-CN": "顶层", en: "Top only", ja: "最上段" },
   "goods.orientOverDoor": { "zh-CN": "超门", en: "Door", ja: "扉超過" },
-  "goods.orientOverDoorHint": { "zh-CN": "该方向无法通过柜门", en: "Too large for the container door", ja: "この向きでは扉を通過できません" },
+  "goods.orientOverDoorHint": { "zh-CN": "未找到可过门并在柜内回正的路径", en: "No entry and recovery path found", ja: "搬入して向きを戻す経路が見つかりません" },
+  "goods.orientTilt": { "zh-CN": "斜入", en: "Tilt", ja: "斜め" },
+  "goods.orientTiltHint": { "zh-CN": "单箱可斜入，装柜时检查回正空间和顺序", en: "Angled entry possible. Clearance and sequence are checked during packing.", ja: "斜め搬入が可能です。計算時に空間と順序を確認します。" },
   "goods.orientSummaryLocked": { "zh-CN": "锁定 {code}", en: "{code} locked", ja: "{code} 固定" },
   "goods.orientSummaryCount": { "zh-CN": "{n}/{total} 朝向", en: "{n}/{total} orientations", ja: "{n}/{total} 方向" },
   "goods.orientationInvalid": { "zh-CN": "货物「{name}」的摆放方向无效", en: "Invalid orientations for {name}", ja: "貨物「{name}」の配置方向が無効です" },

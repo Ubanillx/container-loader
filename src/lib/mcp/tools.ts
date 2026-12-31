@@ -107,6 +107,8 @@ const fleetSettings = {
   uniformOrientation: describe(boolean, "每种散货使用单一允许姿态，默认 false。显式姿态锁优先，整托朝向用 palletFace。"),
   packOrder: describe(choice("bottom", "inside", "door", "side"), "摆放顺序：bottom 底层优先，inside 柜里端优先（默认），door 柜门端优先，side 宽度方向优先。"),
   zonePacking: describe(boolean, "沿柜长按 SKU 和卸货优先级分段装载，默认 false。"),
+  keepSkuTogether: describe(boolean, "同一产品整柜分配，只有超过所有可用柜型单柜容量才拆分。"),
+  strictGroups: describe(boolean, "按分组连续装载，允许后装组叠在紧邻前组上方，每列至多两组。未分组的每款独立成区，禁止穿插，优先于 zonePacking。"),
   zoneOverlapMode: describe(choice("auto", "custom"), "分段重叠方式，auto 由引擎选择（默认）。custom 使用正数 zoneOverlapLen，为 0 时引擎仍自动选择。"),
   zoneOverlapLen: describe(gap, "分段重叠长度（mm），默认 0 表示自动。单独传正数切到 custom，单独传 0 切到 auto。实际重叠不超过较短相邻段的一半。"),
   noLooseOnPallet: describe(boolean, "禁止把散货放在已装托盘货物上，默认 false。"),
@@ -535,7 +537,8 @@ async function executeTool(name: string, args: Record<string, unknown>, id: stri
       const { topGap } = container;
       save(updated, "配置可用柜源");
       const { cgap, strictStackLayers, balanceLength, sameSkuStackOnly, uniformOrientation, packOrder, zonePacking, zoneOverlapMode, zoneOverlapLen, noLooseOnPallet } = container;
-      return { fleet, inactiveFleet, fleetMaxTotal, fleetEnabled, cgap, topGap, strictStackLayers, balanceLength, sameSkuStackOnly, uniformOrientation, packOrder, zonePacking, zoneOverlapMode, zoneOverlapLen, noLooseOnPallet };
+      return { fleet, inactiveFleet, fleetMaxTotal, fleetEnabled, cgap, topGap, strictStackLayers, balanceLength, sameSkuStackOnly, uniformOrientation, packOrder, zonePacking, zoneOverlapMode, zoneOverlapLen, noLooseOnPallet,
+        keepSkuTogether: !!container.keepSkuTogether, strictGroups: !!container.strictGroups };
     }
     case "run_packing": {
       const { state, job } = prepareAutoPacking(snapshot, (args.lang as Lang | undefined) ?? "zh-CN", args.planIndex as number | undefined);

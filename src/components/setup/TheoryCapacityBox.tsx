@@ -32,7 +32,7 @@ type TheoryState =
   | { kind: "tooBig" }
   | { kind: "error" }
   | { kind: "calculating" }
-  | { kind: "box"; total: number; perLayer: number; layers: number; layerCounts?: number[]; loadable?: boolean; stale?: boolean }
+  | { kind: "box"; total: number; perLayer: number; layers: number; layerCounts?: number[]; loadable?: boolean; interiorOnly?: true; stale?: boolean }
   | {
       kind: "pallet";
       total: number;
@@ -136,6 +136,7 @@ export function useTheoryCapacityState() {
         layers: result.layers,
         layerCounts: result.layerCounts,
         loadable: result.loadable,
+        interiorOnly: result.interiorOnly,
       });
     };
     try {
@@ -212,7 +213,8 @@ export function TheoryCapacityBox({ state }: { state: TheoryState | null }) {
           </div>
         ) : (
           <div className="theory-val">
-            {t(state.loadable === true ? "setup.theoryLoadableMixed" : state.layerCounts ? "setup.theoryApproxMixed" : state.perLayer * state.layers === state.total
+            {state.interiorOnly ? t("results.interiorPreview", { n: state.total }) :
+              t(state.loadable === true ? "setup.theoryLoadableMixed" : state.layerCounts ? "setup.theoryApproxMixed" : state.perLayer * state.layers === state.total
               ? "setup.theoryApproxBoxes" : "setup.theoryApproxTotal", {
               total: state.total,
               perLayer: state.perLayer,
@@ -220,7 +222,7 @@ export function TheoryCapacityBox({ state }: { state: TheoryState | null }) {
               counts: state.layerCounts?.join(" + ") ?? "",
             })}
             {state.stale && <span className="theory-stale" aria-live="polite">{t("setup.theoryRecalculating")}</span>}
-            {state.loadable === false && <div className="plan-access-warning">{t("results.planAccessWarning")}</div>}
+            {state.loadable === false && <div className="plan-access-warning">{t(state.interiorOnly ? "results.recoveryBlocked" : "results.planAccessWarning")}</div>}
           </div>
         )}
       </div>

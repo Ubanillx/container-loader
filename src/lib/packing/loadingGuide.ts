@@ -3,12 +3,14 @@ import { orientationDims } from "./orientation";
 import type { ContainerResult, Goods, OrientationCode, PackedItem, PackingAxis, PackOrder } from "./types";
 import { toMm } from "./units";
 import { loaderSequence, type EntryPath } from "./loadingGuideRoute";
+import { factoryKey } from "./factoryZones";
 import { isWedgeItem, type ItemGeometry } from "./wedge";
 
 type GuidePosition = ItemGeometry;
 type GuideStart = "inside" | "door" | "left";
 
 export interface GuideStep {
+  factory?: { name: string; stage: number; total: number; last: boolean };
   index: number;
   layer: number;
   name: string;
@@ -146,12 +148,25 @@ export function buildLoadingGuide(container: ContainerResult, _order: PackOrder,
   for (const item of sequence ?? preferred) {
     const region = regionOf.get(item)!;
     const last = runs.at(-1);
-    if (last?.region === region) last.items.push(item);
+    const entry = sequence && paths.get(item);
+    const prior = last && paths.get(last.items[0]);
+    const sameEntry = entry?.tilt?.plane === prior?.tilt?.plane && (!entry?.tilt || entry.doorY === prior?.doorY);
+    if (last?.region === region && sameEntry) last.items.push(item);
     else runs.push({ region, items: [item] });
   }
 
   const pairSteps = new Map<string, { base?: number; flipped?: number }>();
+  const factories = new Map<string, { name: string; stage: number; total: number; end: number }>();
+  const stages = new Map(container.spec.groupOrder?.map((key, i) => [key, i + 1]));
   for (const [index, { items }] of runs.entries()) {
+    if (container.spec.strictGroups && sequence) {
+      const key = factoryKey(items[0]);
+      const factory = factories.get(key) ?? { name: items[0].group?.trim() || items[0].name,
+        stage: stages.get(key) ?? factories.size + 1, total: 0, end: index };
+      factory.total += items.reduce((n, item) => n + item.count, 0);
+      factory.end = index;
+      factories.set(key, factory);
+    }
     for (const item of items) {
       if (!item.pairId) continue;
       const pair = pairSteps.get(item.pairId) ?? {};
@@ -188,13 +203,18 @@ export function buildLoadingGuide(container: ContainerResult, _order: PackOrder,
     const bounds = { ...positions[0] };
     for (const position of positions) extendBounds(bounds, position);
     const count = items.reduce((sum, item) => sum + item.count, 0);
+    const firstEntry = sequence ? paths.get(first) : undefined;
+    const liftInside = firstEntry && z > firstEntry.doorZ + COORD_EPS;
+    const needsLane = firstEntry && (liftInside || firstEntry.tilt || Math.abs(firstEntry.doorY - first.y) > COORD_EPS);
+    const factory = factories.get(factoryKey(first));
     steps.push({
+      ...(factory && { factory: { name: factory.name, stage: factory.stage, total: factory.total, last: factory.end === index } }),
       index: index + 1,
       layer: layerNumbers.get(z)!,
       name: first.name,
       count, cumulative, total,
       itemIndices: items.map((item) => itemIndices.get(item)!),
-      firstEntry: sequence ? paths.get(first) : undefined,
+      firstEntry,
       zFrom: z, zTo: z + first.H, height: first.H,
       orientation: region.orientation,
       dims: [first.L, first.W],
@@ -207,8 +227,8 @@ export function buildLoadingGuide(container: ContainerResult, _order: PackOrder,
       note: endFills.has(region) ? "endFill" : undefined,
       shaped: !!first.shape && first.shape !== "box",
       accessWarning: sequence ? undefined : true,
-      clearDoor: sequence && z > deepestOutstandingLayer ? true : undefined,
-      liftInside: z + first.H > (container.spec.doorH || container.spec.h) + COORD_EPS ? true : undefined,
+      clearDoor: needsLane && z > deepestOutstandingLayer ? true : undefined,
+      liftInside: liftInside ? true : undefined,
       wedge,
       bounds,
       rects: positions.map(({ x, y, L, W }) => ({ x, y, w: L, h: W })),
@@ -225,6 +245,23 @@ export interface ContainerGuide {
   index: number;
   steps: GuideStep[];
   blocked: boolean;
+}
+
+/** Merge the local routes by stage, preserving support and entry dependencies within each container. */
+export function fleetGuideRoutes(guides: ContainerGuide[]) {
+  const routes = guides.map(guide => ({ guide, steps: guide.steps }));
+  if (guides.length < 2 || guides.some(g => g.blocked || g.container.spec.independentOrder) ||
+    !guides.some(g => g.container.spec.manualGroupOrder)) return routes;
+  const parts: typeof routes = [];
+  for (const guide of guides) {
+    for (const step of guide.steps) {
+      if (!step.factory) return routes;
+      const prior = parts.at(-1);
+      if (prior?.guide === guide && prior.steps[0].factory?.stage === step.factory.stage) prior.steps.push(step);
+      else parts.push({ guide, steps: [step] });
+    }
+  }
+  return parts.sort((a, b) => a.steps[0].factory!.stage - b.steps[0].factory!.stage);
 }
 
 export function containerGuide(container: ContainerResult, index: number, goods?: readonly Goods[], order: PackOrder = "inside"): ContainerGuide {

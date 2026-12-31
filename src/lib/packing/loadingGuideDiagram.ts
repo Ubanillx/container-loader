@@ -41,7 +41,10 @@ export function buildGuideViews(spec: ContainerSpec, steps: readonly GuideStep[]
     }
   }
   const entry = step.firstEntry;
-  if (entry && (step.clearDoor || step.liftInside)) {
+  if (entry?.tilt) {
+    top({ ...step.positions[0], x: entry.front, y: Math.min(entry.doorY, spec.w - entry.tilt.W),
+      L: entry.tilt.L, W: entry.tilt.W }, "clearance", "clearance");
+  } else if (entry && (step.clearDoor || step.liftInside)) {
     top({ ...step.positions[0], x: entry.front, y: entry.doorY, L: spec.l - entry.front }, "clearance", "clearance");
   }
   for (const item of step.positions) {
