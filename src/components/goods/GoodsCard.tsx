@@ -38,6 +38,7 @@ import { OrientationPicker } from "./OrientationPicker";
 import { PalletSettings } from "./PalletSettings";
 import { ShapeParamHelp } from "./ShapeParamHelp";
 import { SkuSection } from "./SkuSection";
+import { FactoryInput } from "./FactoryDialog";
 
 /** 卡片数字输入（尺寸字段按单位换算显示；draft 保留 cm 小数录入过程） */
 function NumberField({
@@ -324,6 +325,10 @@ export function GoodsCard({ id }: { id: number }) {
         />
       </div>
 
+      {mode === "auto" && <FactoryInput value={good.group ?? ""} onChange={(value) => {
+        updateGoods(id, g => { g.group = value; });
+        scheduleTheoryRecompute();
+      }} />}
       <SkuSection title={t("goods.sectionRules")} open={sections.rules} onOpenChange={(open) => setSection("rules", open)}
         summary={!sections.rules && <span title={ruleLabel}>{ruleLabel}</span>}>
         <div className="opt-row sku-options sku-rules-stack">

@@ -1,5 +1,5 @@
 import { PACKING_WORKER_VERSION, WORKER_TIMEOUT_MS } from "./constants";
-import type { Goods, PackingJob, PackingProgress, PackingResult, WorkerOutMessage } from "./types";
+import type { Goods, PackingProgress, PackingResult, WorkerInMessage, WorkerOutMessage } from "./types";
 
 export interface PackingClientCallbacks {
   onProgress?: (progress: PackingProgress) => void;
@@ -16,7 +16,7 @@ export interface PackingHandle {
  * 创建 Worker 并驱动一次计算（对应原版 ye() 的 Worker 生命周期部分）。
  * 版本不一致、加载失败、超时、error 消息都会走向 onError；cancel 静默终止。
  */
-export function runPackingJob(job: PackingJob, cb: PackingClientCallbacks): PackingHandle {
+export function runPackingJob(job: WorkerInMessage, cb: PackingClientCallbacks): PackingHandle {
   let worker: Worker;
   try {
     worker = new Worker(new URL("./worker.ts", import.meta.url), {
@@ -33,7 +33,7 @@ export function runPackingJob(job: PackingJob, cb: PackingClientCallbacks): Pack
     if (finished) return;
     cleanup();
     cb.onError("计算超时", "timeout");
-  }, WORKER_TIMEOUT_MS);
+  }, WORKER_TIMEOUT_MS * ("loadPlan" in job && job.loadPlan ? Math.max(1, job.loadPlan.loads.length) : 1));
 
   function cleanup() {
     finished = true;

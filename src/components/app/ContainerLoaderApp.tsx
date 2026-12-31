@@ -213,7 +213,7 @@ export function ContainerLoaderApp() {
           </div>}
           <div id="midCol" role={isMobile ? "tabpanel" : undefined} aria-labelledby={isMobile ? "mTab-preview" : undefined}>
             {result && result.containers.length > 0 ? <Viewer3D distribution={distribution.skus} guideFrame={guideControl.frame}
-              onShowContainer={(id, index) => showSkuInContainer(id, index, true)} onShowUnplaced={showUnplaced} /> : <EmptyHint noPlacement={!!result} />}
+              onShowContainer={(id, index) => showSkuInContainer(id, index, true)} onShowUnplaced={showUnplaced} /> : <EmptyHint noPlacement={!!result} result={guideControl.stale ? null : result} />}
           </div>
           {result ? <Splitter className="splitter-dock" orientation="horizontal" reverse targetRef={workspaceRef} cssVar="--dock-h"
             value={layout.dockHeight} {...layout.dock} collapsed={layout.dockCollapsed} collapseBelow={DOCK_SNAP} disabled={!layout.dock.fits}

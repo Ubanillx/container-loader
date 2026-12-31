@@ -540,7 +540,6 @@ export function matchingLShapeMate(a: ItemGeometry & { refId?: number }, b: Item
   const flip = a.wedgeFlip ? a : b;
   const { wedgeAxis: u, wedgeHeightAxis: v } = base;
   const t = thirdAxis(u, v);
-  if (t !== "z" && v !== "z") return false;
   return Math.abs(flip[t] - base[t]) <= PACKING_EPS && Object.values(lShapePairOffsets(base[AXIS_DIM[u]], base.l2, base.h1, base.h2))
     .some(({ du, dv }) =>
       Math.abs(flip[u] - base[u] - (base.wedgeSlopeReversed ? -du : du)) <= PACKING_EPS &&

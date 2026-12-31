@@ -138,6 +138,25 @@ describe("L shaped carton geometry and support", () => {
 });
 
 describe("L shaped carton packing", () => {
+  it.each(["WHL", "HWL"] as const)("recognizes standing %s mates and checks both contact faces", (orientation) => {
+    const cargo = good({ orientation, l: 730, w: 690, h: 770, l2: 280, h2: 450, thisWayUp: false, weight: 17 });
+    const [length, width] = orientation === "WHL" ? [690, 770] : [770, 690];
+    const limits = spec(length, width, 1180, { strictStackLayers: true });
+    const result = pack([cargo], limits);
+    expectSafe(result, 2);
+    const [base, mate] = result.containers[0].items;
+    expect(base).toMatchObject({ z: 0, stackDepth: 1, loadAbove: 17000 });
+    expect(mate).toMatchObject({ z: 450, stackDepth: 2, wedgeFlip: true });
+    expect(matchingLShapeMate(base, mate)).toBe(true);
+    expect(matchingLShapeMate(base, { ...mate, z: 451 })).toBe(false);
+    expect(matchingLShapeMate(base, { ...mate, pairId: undefined })).toBe(false);
+    // Raising the cutout to 470 leaves only 600/770 supported, below 80%.
+    for (const restriction of [{ h2: 470 }, { doNotStack: true }, { maxLayers: 1 },
+      { maxTopWeight: 16.9 }, { allowWedgePair: false }]) {
+      expect(wedgeOrientations({ ...cargo, ...restriction }, true)).toEqual([]);
+    }
+  });
+
   it.each([[1000, 800, 1500, 0, 500], [1500, 800, 1000, 500, 0]])("fills a %s×%s×%s envelope across a single-carton door", (l, w, h, x, z) => {
     const limits = spec(l, w, h, { doorH: 1000, strictStackLayers: true });
     const carton = good({ orientation: "LWH" });

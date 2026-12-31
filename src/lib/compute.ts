@@ -5,6 +5,7 @@ import { flushContainerSetupSync } from "./goodsReducer";
 import { useAppStore } from "./store";
 import { translate } from "./i18n/useT";
 import { buildPackingJob, recomputePlanIndex } from "./packing/job";
+import { planError } from "./packing/loadPlan";
 import { runPackingJob, type PackingHandle } from "./packing/client";
 import { packingStepKey } from "./packing/progress";
 import type { PackingResult } from "./packing/types";
@@ -49,6 +50,13 @@ export function runAutoCompute({ onSuccess, onStart, keepMobilePanel = false, se
 
   flushContainerSetupSync();
   const packingInputs = useAppStore.getState();
+  if (packingInputs.container.loadPlan) {
+    const error = planError(packingInputs.container.loadPlan, packingInputs.goods, packingInputs.fleet, packingInputs.fleetMaxTotal);
+    if (error) {
+      alert(t(error));
+      return;
+    }
+  }
   // A plain recompute carries no card choice: it must resolve the default
   // recommendation like the MCP entry does. Only an explicit card click passes
   // selectedPlanIndex, and that still wins inside the engine.

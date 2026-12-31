@@ -103,6 +103,14 @@ export interface ContainerSpec {
   sameSkuStackOnly?: boolean;
   uniformOrientation?: boolean;
   zonePacking?: boolean;
+  keepSkuTogether?: boolean;
+  strictGroups?: boolean;
+  /** Inside-to-door order of the factory zones for this load. */
+  groupOrder?: string[];
+  /** Apply one inside-to-door boundary across the entire container width. */
+  manualGroupOrder?: boolean;
+  /** Stage numbers are local to this container's pickup route. */
+  independentOrder?: boolean;
   /** mm，仅 zonePacking 且自定义时有效 */
   zoneOverlap?: number;
   noLooseOnPallet?: boolean;
@@ -119,7 +127,19 @@ export interface FleetOption {
 
 export interface FleetPlanEntry { type: string; count: number }
 
+export interface AssignedLoad {
+  type: string;
+  quantities: Record<number, number>;
+  order: string[];
+}
+
+export interface LoadPlan {
+  loads: AssignedLoad[];
+  sharedOrder?: string[];
+}
+
 export interface PackingJob {
+  loadPlan?: LoadPlan;
   fleet?: FleetOption[];
   /** Legacy single-container callers can omit this to keep their rectangular pallet contract. */
   palletCartonRules?: boolean;
@@ -286,6 +306,7 @@ export type UnplacedReasonCode =
 
 /** 未装载项：聚合 item + 原因（可能包含被手动删除的已装项，带 x/y/z） */
 export interface UnplacedItem extends Partial<PackedItem> {
+  assignedContainer?: number;
   name: string;
   refId: number;
   /** 克 */
@@ -318,6 +339,9 @@ export interface PlanOption {
 }
 
 export interface PackingResult {
+  /** Local order edits belong to the saved layout, independently of the next calculation's inputs. */
+  containerOrderEdited?: boolean;
+  interiorPreview?: import("./interiorPreview").InteriorPreview;
   fleetPlan?: FleetPlanEntry[];
   fleetCost?: number;
   fleetBudgetExhausted?: boolean;
@@ -376,7 +400,14 @@ export interface PackingProgress {
   };
 }
 
-export type WorkerInMessage = PackingJob;
+export interface ContainerOrderRequest {
+  result: PackingResult;
+  index: number;
+  order: string[];
+  job: PackingJob;
+}
+
+export type WorkerInMessage = PackingJob | ContainerOrderRequest;
 export type WorkerOutMessage =
   | { type: "ready"; version: string }
   | { type: "progress"; progress: PackingProgress }
@@ -398,6 +429,7 @@ export interface ManualBox {
 }
 
 export interface TheoryCapacityBoxResult {
+  interiorOnly?: true;
   layerCounts?: number[];
   loadable?: boolean;
   unit: "箱";

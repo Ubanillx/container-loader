@@ -53,7 +53,7 @@ export const cargoOptionAliases = {
   sideTopOnly: ["顶层可侧放", "侧放仅顶层", "顶层侧放", "Side Lay on Top", "SideLayTopOnly", "最上段のみ横積み可"],
   orientation: ["摆放朝向", "指定朝向", "Orientation", "向き"],
   priority: ["优先级", "Priority", "優先度"],
-  group: ["分组", "Group", "グループ"],
+  group: ["分组", "工厂", "工厂名称", "工厂 / 分组", "Group", "Factory", "グループ", "工場"],
   maxTopWeight: ["最大上层承重", "MaxTopLoad", "天面耐荷重"],
   maxLayers: ["堆码限制层数", "堆码限制", "最大堆码层数", "MaxStackLayers", "段積み上限"],
   palletFace: ["托盘进门方向", "PalletFace", "パレットの向き"],
@@ -270,7 +270,7 @@ export async function importGoodsFromFile(file: File, options: ImportGoodsOption
 
     g.priority = toNumber(cell(row, priorityCol)) || 2;
     const rawGroup = cell(row, groupCol);
-    g.group = rawGroup == null ? "" : String(rawGroup);
+    g.group = rawGroup == null ? "" : String(rawGroup).trim();
     g.maxTopWeight = toNumber(cell(row, maxTopLoadCol));
     g.maxLayers = Math.max(0, Math.floor(toNumber(cell(row, maxLayersCol))));
 

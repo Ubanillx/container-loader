@@ -22,6 +22,7 @@ import type {
 } from "./types";
 import { applyHandlingMarks, clearDerivedHandlingMarks, effectiveOrientationCodes, manualOrientationLock, orientations, resolveOrientationLock, selectedSideTopDims } from "./orientation";
 import { solveFleet } from "./fleetSolver";
+import { solveAssignedFleet } from "./assignedFleet";
 import { createPackingProgress, type PackingProgressObserver } from "./progress";
 import {
   SpatialHash,
@@ -40,14 +41,20 @@ import {
   sideTopDims,
   syncSideTop,
   validateGoodsInput,
+  withPackingBudget,
 } from "./validate";
 import { makeWedgePallet, palletLevelLayout, syncPalletQuantity, wedgePalletPlan, type PalletSpec } from "./pallet";
 import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
 import { contactFaces, goodVolume, isLShapeItem, isWedgeGood, isWedgeItem, itemVolume, pointInPolygon, pointInsideItem, polygonIntersectionArea } from "./wedge";
 import { createWedgeUnits, singleWedgeUnit, unpackUnplacedWedge, wedgeGridPlans, wedgeUnit, wedgeUnitParts, type WedgeOrientation } from "./wedgePacking";
-import { canLoadLayerPlan, layerCombinationPlans, unitWeightLimit, type LayerPlan, type LayerRegion } from "./layerPlans";
-import { loaderSequence } from "./loadingGuideRoute";
+import { canLoadLayerPlan, floorPlan, layerCombinationPlans, unitWeightLimit, type LayerPlan, type LayerRegion } from "./layerPlans";
+import { canEnterAfterGroups, loaderSequence } from "./loadingGuideRoute";
+import { canEnter, fitsStraight, recoveryMessage } from "./tiltLoading";
+import { interiorPreview } from "./interiorPreview";
 import { hasPackingZones } from "./zones";
+import { FactoryFront, factoryKey, factoryOrder } from "./factoryZones";
+import { improvedShapePlans, shapeCandidates } from "./shapePlans";
+import type { WedgeGridPlan } from "./wedgePacking";
 
 // 供主线程复用的 Worker 侧符号（contract §3）
 export { applyHandlingMarks, orientations, resolveOrientationLock } from "./orientation";
@@ -97,6 +104,7 @@ interface Point {
 }
 
 interface WorkContainer extends ContainerResult, SupportState {
+  factoryFront?: FactoryFront;
   points: Point[];
   pointSet: Set<string>;
 }
@@ -572,6 +580,7 @@ export function pack(
   order: PackOrder,
   fleetTrial = false,
   selection?: GridSelection,
+  separateFloors = false,
 ): PackingResult {
   checkPackingTime();
   if (inputItems.length > MAX_PACKING_ITEMS) throw new Error("装载单元过多，请分批计算");
@@ -604,16 +613,18 @@ export function pack(
   const contW = +spec.w;
   const contH = usableHeight(spec);
   const maxLoad = +spec.maxLoad;
-  const doorW = +spec.doorW || contW;
-  const doorH = +spec.doorH || +spec.h;
   const gapL = +gap;
   const gapW = +gap;
   const bounds: Bounds = { x0: gapL, x1: contL - gapL, y0: gapW, y1: contW - gapW, z0: 0, z1: contH - 0 };
   const sameSku = !!spec.sameSkuStackOnly;
   const noLoose = !!spec.noLooseOnPallet;
+  const factories = spec.strictGroups ? factoryOrder(items, spec.groupOrder) : [];
+  const splitZones = factories.length > 1;
+  if (spec.strictGroups) spec = { ...spec, groupOrder: spec.groupOrder ?? factories, zonePacking: false };
+  const ranks = new Map(factories.map((key, i) => [key, i]));
   const zones = hasPackingZones(spec, items)
     ? planZones(items, bounds.x0, bounds.x1, spec.zoneOverlap) : null;
-  const packOrder: PackOrder = order || "bottom";
+  const packOrder: PackOrder = splitZones && order === "door" ? "inside" : order || "bottom";
   let maxUnitHeight = 1;
   for (const item of items) {
     const height = item.isPallet
@@ -624,6 +635,7 @@ export function pack(
   const priorityRank: Record<number, number | undefined> = { 1: 0, 2: 1, 3: 2 };
   items.sort(
     (a, b) =>
+      (splitZones ? ranks.get(factoryKey(a))! - ranks.get(factoryKey(b))! : 0) ||
       (zones ? (a._zoneIdx ?? 0) - (b._zoneIdx ?? 0) : 0) ||
       (priorityRank[a.priority] ?? 1) - (priorityRank[b.priority] ?? 1) ||
       (a.group < b.group ? -1 : a.group > b.group ? 1 : 0) ||
@@ -631,7 +643,7 @@ export function pack(
   );
 
   // 同规格整托：优先砖式排布
-  if (!zones && items.length > 0 && items.every((item) => item.isPallet && item.allowRotate && !item.faceLock)) {
+  if (!splitZones && !zones && items.length > 0 && items.every((item) => item.isPallet && item.allowRotate && !item.faceLock)) {
     const first = items[0];
     if (
       items.every(
@@ -657,7 +669,7 @@ export function pack(
       if ((err as { code?: string }).code !== "INVALID_PACKING_LAYOUT") throw err;
     }
   }
-  if (!hasWedgeUnits && !zones && items.length > 0 && items.every((item) => !item.isPallet)) {
+  if (!splitZones && !hasWedgeUnits && !zones && items.length > 0 && items.every((item) => !item.isPallet)) {
     const first = items[0];
     if (
       items.every(
@@ -681,7 +693,7 @@ export function pack(
       )
     ) {
       const modern = Boolean(selection || first.allowedOrientations);
-      const options = uniformGridOptions(spec, gap, first);
+      const options = uniformGridOptions(spec, gap, first, modern);
       const place = (index: number) => placeGridOptions(items, spec, gap, packOrder, first, options, index, modern);
       let grid: PackingResult | null = null;
       const loadLimit = unitWeightLimit(first.weight, spec.maxLoad);
@@ -785,14 +797,12 @@ export function pack(
       supportLinks: new Map(),
       hasWedge,
     };
+    if (spec.strictGroups) container.factoryFront = new FactoryFront(gap,
+      sameSku || separateFloors ? undefined : spec.groupOrder, spec.manualGroupOrder);
     containers.push(container);
     addPoint(container, bounds.x0, bounds.y0, bounds.z0);
     if (zones) for (const zone of zones) addPoint(container, zone.x0, bounds.y0, bounds.z0);
     return container;
-  }
-
-  function canPassDoor(width: number, height: number): boolean {
-    return width <= doorW + 0.01 && height <= doorH + 0.01;
   }
 
   function prunePoints(container: WorkContainer): void {
@@ -809,7 +819,7 @@ export function pack(
   }
 
   function placementScore(placement: { x: number; y: number; z: number; L: number; W: number }, item: PackedItem): number {
-    if (item.priority === 3) return 1e6 * placement.z + 1e3 * (bounds.x1 - (placement.x + placement.L)) + placement.y;
+    if (!splitZones && item.priority === 3) return 1e6 * placement.z + 1e3 * (bounds.x1 - (placement.x + placement.L)) + placement.y;
     switch (packOrder) {
       case "inside":
         return 1e6 * placement.x + 1e3 * placement.z + placement.y;
@@ -849,6 +859,7 @@ export function pack(
     } else checkPackingTime();
     const wedge = hasWedgeUnits ? wedgeUnit(item) : undefined;
     const cacheKey = wedge ? "" : [
+      item.isPallet,
       item.L,
       item.W,
       item.H,
@@ -870,7 +881,7 @@ export function pack(
     if (!choices) {
       const boxChoices: PlacementChoice[] = [];
       for (const orientation of orientations(item)) {
-        if (!canPassDoor(orientation[1], orientation[2])) continue;
+        if (!canEnter(spec, ...orientation, item.isPallet)) continue;
         let layers = fitCount(contH, orientation[2], 0);
         if (Number(item.maxLayers) > 0) layers = Math.min(layers, Number(item.maxLayers));
         if (item.stackable === false) layers = Math.min(layers, 1);
@@ -889,6 +900,14 @@ export function pack(
     const fastBox = !container.hasWedge;
     const zone = zoneOf(item);
     const { hash } = container;
+    const front = container.factoryFront;
+    const checkEntry = splitZones && ranks.get(factoryKey(item))! > 0;
+    if (front) {
+      for (const edge of front.begin(factoryKey(item))) {
+        addPoint(container, Math.max(edge.x, gap), Math.max(edge.y, gap), 0);
+        addPoint(container, Math.max(edge.x, gap), gap, 0);
+      }
+    }
 
     for (const point of container.points) {
       if (fleetTrial) {
@@ -912,10 +931,12 @@ export function pack(
           maxLayers: item.maxLayers,
           refId: item.refId,
         };
+        if (front && !front.allows(candidate)) continue;
         if (choice.code) {
           const parts = checkWedgePlacement(container, wedgeUnitParts(item, candidate, choice), spec, gap);
           if (!parts) continue;
           const score = placementScore(candidate, item);
+          if (checkEntry && score < bestScore && parts.some(part => !canEnterAfterGroups(part.item, spec, hash))) continue;
           if (score < bestScore) {
             bestScore = score;
             bestPlacement = { ...candidate, support: parts[0].support, deltas: parts[0].deltas, wedgeParts: parts };
@@ -937,8 +958,9 @@ export function pack(
         const support = packingSupport(container, supported);
         const deltas = packingLoadDeltas(container, supported, support, sameSku, noLoose, spec.strictStackLayers);
         if (!deltas) continue;
-        if (foundZ === null) foundZ = point.z;
         const score = choice.gridBonus + placementScore(candidate, item);
+        if (checkEntry && score < bestScore && !canEnterAfterGroups({ ...item, ...candidate }, spec, hash)) continue;
+        if (foundZ === null) foundZ = point.z;
         if (score < bestScore) {
           bestScore = score;
           bestPlacement = { ...candidate, support, deltas };
@@ -951,6 +973,7 @@ export function pack(
   function placeItem(item: PackedItem, container: WorkContainer, placement: Placement): void {
     const { support, deltas, wedgeParts, ...geometry } = placement;
     const placed = wedgeParts ? geometry : placedItem(item, geometry);
+    container.factoryFront?.add(placed);
     if (wedgeParts) {
       for (const part of wedgeParts) commitPart(container, part.item, part.support, part.deltas);
     } else {
@@ -1009,12 +1032,12 @@ export function pack(
       (o) => o[0] <= bounds.x1 - bounds.x0 + 0.01 && o[1] <= bounds.y1 - bounds.y0 + 0.01 && o[2] <= bounds.z1 - bounds.z0 + 0.01
     );
     if (fits.length === 0) return "单件尺寸超过柜内可用空间";
-    if (fits.some((o) => canPassDoor(o[1], o[2]))) return "当前约束下无法生成安全放置位置";
+    if (fits.some((o) => canEnter(spec, ...o, item.isPallet))) return "当前约束下无法生成安全放置位置";
     return "单件可放入柜内，但无法通过当前柜门";
   }
 
-  const groupHome: Record<string, number> = {};
-  const completedGroups: Record<string, boolean> = {};
+  const groupHome: Record<string, number> = Object.create(null);
+  const completedGroups: Record<string, boolean> = Object.create(null);
   const unplaced: (PackedItem & { reason: string })[] = [];
 
   const noteGroup = (group: string, container: WorkContainer): void => {
@@ -1108,6 +1131,7 @@ export function pack(
   try {
     for (const container of containers) {
       recomputeContainer(container, spec, gap, interiorVol, maxLoad, true, Boolean(selection) && !zones);
+      delete container.factoryFront;
       clearPackingInternals(container);
     }
   } finally {
@@ -1152,7 +1176,7 @@ function touchesAbove(a: Parameters<typeof contactFaces>[0], b: PackedItem): boo
 function checkWedgePlacement(state: SupportState, parts: PackedItem[], spec: ContainerSpec, gap: number): SupportedPart[] | null {
   const checked: SupportedPart[] = [];
   for (const item of parts) {
-    if (item.W > (spec.doorW || spec.w) + PACKING_EPS || item.H > (spec.doorH || spec.h) + PACKING_EPS) return null;
+    if (!canEnter(spec, item.L, item.W, item.H, item.isPallet)) return null;
     if (clearanceNeighbors(state, item, gap).some((other) => clearanceOverlap(item, other, gap) || touchesAbove(item, other))) return null;
     const prior = checked[0];
     if (prior && clearanceOverlap(item, prior.item, gap)) return null;
@@ -1220,7 +1244,9 @@ function layeredGridOptions(plans: LayerPlan[], spec: ContainerSpec, sample: Pac
   return plans.map((plan) => ({
     uL: 0, uW: 0, uH: 0, nX: 0, nY: 0, maxZ: 0, main: 0,
     regs: plan.regions, total: plan.total,
-    liftCount: plan.regions.reduce((sum, r) => sum + (r.oz + r.uH > (spec.doorH || spec.h) + PACKING_EPS ? r.n : 0), 0),
+    liftCount: plan.regions.every(r => fitsStraight(spec, r.uW, r.uH))
+      ? plan.regions.reduce((sum, r) => sum + (r.oz + r.uH > (spec.doorH || spec.h) + PACKING_EPS ? r.n : 0), 0)
+      : undefined,
     loadRate: plan.total * sample.L * sample.W * sample.H / (spec.l * spec.w * spec.h),
     desc: (plan.doorAdjusted ? (isEn ? "Door clearance · " : isJa ? "扉側調整 · " : "门端留位 · ") : "") +
       (isEn ? "Mixed layers " : isJa ? "混合レイヤー " : "混合层 ") +
@@ -1229,7 +1255,7 @@ function layeredGridOptions(plans: LayerPlan[], spec: ContainerSpec, sample: Pac
 }
 
 function gridDoorPoses(sample: PackedItem, spec: ContainerSpec) {
-  return orientations(sample).filter((pose) => pose[1] <= spec.doorW + 0.01 && pose[2] <= spec.doorH + 0.01);
+  return orientations(sample).filter((pose) => canEnter(spec, ...pose, sample.isPallet));
 }
 
 function packLegacyLayeredGrid(items: PackedItem[], spec: ContainerSpec, gap: number, order: PackOrder,
@@ -1342,15 +1368,13 @@ export function packUniformGrid(
   return placeGridOptions(items, spec, gap, order, sample, options, requestedPlanIndex);
 }
 
-function uniformGridOptions(spec: ContainerSpec, gap: number, sample: PackedItem): GridOption[] {
+function uniformGridOptions(spec: ContainerSpec, gap: number, sample: PackedItem, mixRows = true): GridOption[] {
   const contL = +spec.l;
   const contW = +spec.w;
   const contH = usableHeight(spec);
-  const doorW = +spec.doorW || contW;
-  const doorH = +spec.doorH || +spec.h;
   const gapL = +gap;
   const gapW = +gap;
-  const candidates = orientations(sample).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
+  const candidates = gridDoorPoses(sample, spec);
   const sideTopKeys = new Set((sample.sideTopDims || []).map((d) => d.join("|")));
   const isSideTop = (l: number, w: number, h: number) => sideTopKeys.has(l + "|" + w + "|" + h);
   const maxLayers = Number(sample.maxLayers) || 0;
@@ -1462,7 +1486,58 @@ function uniformGridOptions(spec: ContainerSpec, gap: number, sample: PackedItem
       baseDesc,
     });
   }
+  if (mixRows && !sideTopKeys.size && candidates.length > 1 && candidates.every((pose) => pose[2] === candidates[0][2])) {
+    const floor = floorPlan(spec, gap, candidates, false);
+    const layers = stackLayers(floor.height);
+    const total = floor.total * layers;
+    if (total > Math.max(0, ...options.map((option) => option.total))) {
+      const desc = isEn ? "Mixed rows" : isJa ? "縦横混載" : "横纵混排";
+      options.push({ uL: 0, uW: 0, uH: 0, nX: 0, nY: 0, maxZ: 0, main: 0, total, desc,
+        regs: floor.regions.map((region) => ({ ...region, nz: layers, n: region.n * layers })),
+        loadRate: total * sample.L * sample.W * sample.H / (contL * contW * spec.h) });
+    }
+  }
+  if (candidates.length && candidates.every(([, w, h]) => h * 2 > contH + PACKING_EPS && !fitsStraight(spec, w, h))) {
+    for (const option of options) reserveTiltSpace(option, spec, gap, sample);
+  }
   return options.sort((a, b) => b.total - a.total || a.regs.length - b.regs.length);
+}
+
+/** A single layer of tall cartons can be trimmed without removing supports.
+ * Break actual insertion cycles at the door, keeping the deeper slots intact.
+ * The resulting slots are shared by fixed orders, auto fill and theory.
+ */
+function reserveTiltSpace(option: GridOption, spec: ContainerSpec, gap: number, sample: PackedItem) {
+  if (option.total > MAX_PACKING_ITEMS) return;
+  const limit = Math.min(option.total, unitWeightLimit(sample.weight, spec.maxLoad));
+  if (!limit) return;
+  const trial = placeGridOptions(Array<PackedItem>(limit).fill(sample), { ...spec, singleContainer: true, balanceLength: false },
+    gap, "inside", sample, [option], 0, true);
+  const items = trial?.containers[0]?.items;
+  if (!items) return;
+  const cycle: PackedItem[] = [];
+  const attempts = Math.min(items.length, 32);
+  for (let i = 0; i <= attempts; i++) {
+    cycle.length = 0;
+    if (loaderSequence(items, spec, undefined, cycle)) {
+      if (!i) return;
+      option.loadRate *= items.length / option.total;
+      option.total = items.length;
+      option.main = option.maxZ = 0;
+      option.regs = items.map(({ x, y, z, L, W, H }) => ({
+        ox: x, oy: y, oz: z, uL: L, uW: W, uH: H, nx: 1, ny: 1, nz: 1, n: 1, top: false,
+      }));
+      option.desc = option.baseDesc ?? option.desc;
+      return;
+    }
+    if (!cycle.length || items.length === 1) return;
+    const remove = cycle.sort((a, b) => b.x - a.x || b.y - a.y)[0];
+    items.splice(items.indexOf(remove), 1);
+  }
+}
+
+export function tiltGridCapacity(spec: ContainerSpec, gap: number, sample: PackedItem) {
+  return uniformGridOptions(spec, gap, sample)[0]?.total ?? 0;
 }
 
 /** Confirm uniform theoretical capacity against the same coordinates as the grid packer. */
@@ -1681,35 +1756,128 @@ function capacityShortfallReason(container: ContainerResult | undefined, maxLoad
 function packWedgeGrid(items: PackedItem[], spec: ContainerSpec, gap: number, order: PackOrder, sample: PackedItem, fleetTrial = false,
   selection?: GridSelection): PackingResult | null {
   const info = wedgeUnit(sample)!;
+  const demand = items.reduce((sum, item) => sum + item.count, 0);
+  // A small factory batch only needs one valid arrangement. Try the regular
+  // paired grid before running the more expensive maximum-capacity search.
+  if (fleetTrial && (spec.keepSkuTogether || spec.strictGroups) && !planIndex && selection !== "explicit") {
+    const heading = spec.uniformOrientation ? info.single[0]?.code : undefined;
+    const base = wedgeGridPlans(info.good!, spec, gap, !!info.pairId, heading);
+    for (const plan of base.slice(0, 3)) {
+      if (plan.total < demand) break;
+      try {
+        const trial = placeWedgeGrid(demand, spec, gap, order, sample, true, [plan], 0, Boolean(selection));
+        if (!trial.unplaced.length && hasLoadingSequence(trial)) return trial;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "INVALID_PACKING_LAYOUT") throw error;
+      }
+    }
+  }
   const options = wedgeMenuPlans(info.good!, spec, gap, !!info.pairId, Boolean(selection));
   if (!options.length) return null;
-  const place = (index: number) => placeWedgeGrid(items, spec, gap, order, sample, fleetTrial, options, index, Boolean(selection));
-  return selection ? selectGridPlacement(place, planIndex, selection) : place(planIndex);
+  const place = (index: number) => placeWedgeGrid(demand, spec, gap, order, sample, fleetTrial, options, index, Boolean(selection));
+  const recommended = options.findIndex(p => p.loadable);
+  const explicit = selection === "explicit" || planIndex > 0;
+  const useRecommended = recommended >= 0 && (demand <= options[recommended].total ||
+    (!spec.singleContainer && Math.ceil(demand / options[recommended].total) === Math.ceil(demand / options[0].total)));
+  const index = explicit ? planIndex : useRecommended ? recommended : 0;
+  const result = place(index);
+  const active = result._plans![result._planSel!];
+  // A partial layer and a reversed loading order need their own path check.
+  if (selection && result.containers.length && (order === "door" || demand % active.total !== 0 || result.budgetExhausted)) {
+    active.orderLoadable = hasLoadingSequence(result);
+  }
+  return result;
 }
 
+// Cache compact cells only. Each placement still gets fresh carton identities,
+// support links, and validation of the actual (possibly partial) demand.
+const shapeMenus = new Map<string, WedgeGridPlan[]>();
+
 function wedgeMenuPlans(good: Goods, spec: ContainerSpec, gap: number, allowPairs: boolean, modern: boolean) {
-  const candidates = wedgeGridPlans(good, spec, gap, allowPairs);
-  const preferred = spec.uniformOrientation ? (allowPairs ? candidates : wedgeGridPlans(good, spec, gap))[0]?.code : undefined;
-  const eligible = preferred ? wedgeGridPlans(good, spec, gap, allowPairs, preferred) : candidates;
-  const options = eligible.slice(0, 3);
-  // Keep a loose arrangement selectable when the dense cards all rely on pairs.
-  if (modern && options.length === 3 && options.every(({ paired }) => paired)) {
-    const loose = eligible.find(({ paired }) => !paired);
-    if (loose) options[2] = loose;
+  const key = JSON.stringify([{ ...good, qty: 0 }, spec, gap, allowPairs, modern]);
+  const cached = shapeMenus.get(key);
+  if (cached) return cached;
+  const sample = buildItems([{ ...good, qty: allowPairs ? 2 : 1 }], { ...spec, gap })[0];
+  if (!sample) return [];
+  const preferred = spec.uniformOrientation ? wedgeUnit(sample)?.single[0]?.code : undefined;
+  const base = wedgeGridPlans(good, spec, gap, allowPairs, preferred);
+  const candidates = shapeCandidates(base, good, spec, gap);
+  const options: WedgeGridPlan[] = [];
+  // Evaluate actual pairs before reducing the search to three UI cards.
+  // A blocked full grid may stay selectable, but cannot hide a smaller verified layout.
+  const test = (plan: WedgeGridPlan) => {
+    checkPackingTime();
+    try {
+      const result = placeWedgeGrid(plan.total, { ...spec, singleContainer: true }, gap, "inside", sample, false, [plan], 0, modern);
+      plan.loadable = !result.unplaced.length && hasLoadingSequence(result);
+      return true;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "INVALID_PACKING_LAYOUT") throw error;
+      plan.loadable = false;
+      return false;
+    }
+  };
+  const reserveLoose = modern && candidates.some(plan => !plan.paired);
+  for (const candidate of candidates) {
+    if (reserveLoose && options.length === 2 && options.every(plan => plan.paired) && candidate.paired) continue;
+    if (!test(candidate)) continue;
+    if (!options.length || candidate.loadable || (reserveLoose && !candidate.paired && options.every(plan => plan.paired))) options.push(candidate);
+    if (options.length === 3 || (!modern && candidate.loadable)) break;
   }
+  const leader = options.findIndex(plan => plan.loadable);
+  if (leader >= 0) {
+    const original = options[leader];
+    // Reserve time to materialize the order. A short trial must not cache
+    // a lower capacity for subsequent runs with a longer deadline.
+    try {
+      const available = getPackingDeadline() - Date.now() - 150;
+      withPackingBudget(Math.min(3000, available), () => {
+        // Legacy jobs use a single grid. The interactive planner can search
+        // beyond the display cards, including untested paired alternatives.
+        const pool = modern ? candidates.slice(candidates.indexOf(original)) : [original];
+        for (const best of improvedShapePlans(pool, base, good, spec, gap, test)) {
+          // Publish each completed improvement in case a later trial times out.
+          if (leader > 0 && best.total >= options[0].total) {
+            options[0] = best;
+            options[leader] = original;
+          } else {
+            options[leader] = best;
+          }
+        }
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code !== "PACKING_TIMEOUT") throw error;
+      return options;
+    }
+  }
+  if (shapeMenus.size >= 64) shapeMenus.delete(shapeMenus.keys().next().value!);
+  shapeMenus.set(key, options);
   return options;
 }
 
+export function recommendedWedgeCapacity(spec: ContainerSpec, gap: number, good: Goods) {
+  const plans = wedgeMenuPlans(good, spec, gap, true, true);
+  // With a single footprint there is no door lane to rearrange. Report its
+  // geometric stack with the access flag, even if auto-fill must use fewer cartons.
+  const largest = plans[0];
+  if (!largest || largest.cells.every(cell => cell.nx === 1 && cell.ny === 1 && cell.x === gap && cell.y === gap)) {
+    return largest;
+  }
+  const verified = plans.find(plan => plan.loadable);
+  return verified?.paired ? verified : largest;
+}
+
 export function canLoadWedgeCapacity(spec: ContainerSpec, gap: number, good: Goods, total: number): boolean {
+  const plans = wedgeMenuPlans(good, spec, gap, true, true);
+  if (plans.some(plan => plan.total === total && plan.loadable)) return true;
   const items = buildItems([{ ...good, qty: total }], { ...spec, gap });
   const sample = items[0];
   if (!sample) return false;
-  const info = wedgeUnit(sample)!;
-  const options = wedgeMenuPlans(info.good!, spec, gap, !!info.pairId, true);
+  const options = wedgeMenuPlans(good, spec, gap, !!wedgeUnit(sample)?.pairId, true);
   return options.some((option, index) => {
     if (option.total < total) return false;
     try {
-      const result = placeWedgeGrid(items, { ...spec, singleContainer: true }, gap, "inside", sample, false, options, index, true);
+      const result = placeWedgeGrid(total, { ...spec, singleContainer: true }, gap, "inside", sample, false, options, index, true);
       return !result.unplaced.length && hasLoadingSequence(result);
     } catch (error) {
       if ((error as { code?: string }).code !== "INVALID_PACKING_LAYOUT") throw error;
@@ -1718,7 +1886,7 @@ export function canLoadWedgeCapacity(spec: ContainerSpec, gap: number, good: Goo
   });
 }
 
-function placeWedgeGrid(items: PackedItem[], spec: ContainerSpec, gap: number, order: PackOrder, sample: PackedItem, fleetTrial: boolean,
+function placeWedgeGrid(demand: number, spec: ContainerSpec, gap: number, order: PackOrder, sample: PackedItem, fleetTrial: boolean,
   options: ReturnType<typeof wedgeGridPlans>, requestedPlanIndex: number, modern: boolean): PackingResult {
   const info = wedgeUnit(sample)!;
   const interiorVol = spec.l * spec.w * spec.h;
@@ -1726,7 +1894,6 @@ function placeWedgeGrid(items: PackedItem[], spec: ContainerSpec, gap: number, o
   const selected = Math.min(Math.max(0, requestedPlanIndex | 0), options.length - 1);
   const plan = options[selected];
   const single = singleWedgeUnit(sample);
-  const demand = items.reduce((sum, item) => sum + item.count, 0);
   const containers: ContainerResult[] = [];
   let remaining = demand;
   let truncated = false;
@@ -1755,7 +1922,7 @@ function placeWedgeGrid(items: PackedItem[], spec: ContainerSpec, gap: number, o
               room = 0;
               break;
             }
-            put(cell, column, row, level * height, level < cell.pairs && room > 1);
+            put(cell, column, row, (cell.z ?? 0) + level * height, level < cell.pairs && room > 1);
           }
         }
       }
@@ -1778,7 +1945,12 @@ function placeWedgeGrid(items: PackedItem[], spec: ContainerSpec, gap: number, o
   const volume = itemVolume(loose);
   return { containers, unplaced, warnings: [], spec, gap, interiorVol, maxLoad,
     ...(truncated ? { budgetExhausted: true } : {}),
-    _plans: options.map(({ cells, total }) => ({ desc: cells[0].orientation.dims.join("×"), total, loadRate: total * volume / interiorVol })), _planSel: selected };
+    _plans: options.map(({ cells, total, doorAdjusted, loadable }, index) => {
+      const poses = [...new Set(cells.map(c => c.orientation.dims.join("×")))];
+      const prefix = doorAdjusted ? (isEn ? "Door clearance · " : isJa ? "扉側調整 · " : "门端留位 · ") : "";
+      return { desc: prefix + poses.join(" / "), total, loadRate: total * volume / interiorVol,
+        loadable, recommended: index === options.findIndex(option => option.loadable) };
+    }), _planSel: selected };
 }
 
 // ---------------------------------------------------------------------------
@@ -1818,13 +1990,16 @@ export function calculateAutoQuantity(
   let hi = upper;
   let firstProbe: number | undefined;
   const confirmAccess = selection !== "explicit" && !planIndex && Boolean(selection || !legacyCartonLayout || good.allowedOrientations);
-  if (isWedgeGood(good) && !good.isPallet && goodsList.length === 1 && !spec.zonePacking) {
+  if (isWedgeGood(good) && !good.isPallet && goodsList.length === 1) {
     const plans = wedgeMenuPlans(good, spec, gap, true, Boolean(selection || !legacyCartonLayout));
     const plan = plans[Math.min(Math.max(0, planIndex | 0), plans.length - 1)];
     if (plan) {
-      if (!confirmAccess) return { qty: Math.min(upper, plan.total) };
-      hi = Math.min(hi, plan.total);
-      firstProbe = hi;
+      const verified = plans.find(candidate => candidate.loadable);
+      if (selection === "explicit" || planIndex || (!confirmAccess && !verified?.paired)) {
+        return { qty: Math.min(upper, plan.total) };
+      }
+      if (verified) return { qty: Math.min(upper, verified.total) };
+      firstProbe = Math.min(upper, plan.total);
     }
   }
   const originalQty = good.qty;
@@ -1871,7 +2046,7 @@ export function calculateAutoQuantity(
         }
         const selectedPlan = result._plans?.[result._planSel ?? 0];
         if (!result.unplaced.length && result.containers.length === 1 &&
-          (!confirmAccess || (selectedPlan?.loadable ?? hasLoadingSequence(result)))) {
+          (!confirmAccess || (selectedPlan?.orderLoadable ?? selectedPlan?.loadable ?? hasLoadingSequence(result)))) {
           fits = true;
           break;
         }
@@ -1992,7 +2167,7 @@ function packingSpec(job: PackingJob, spec: ContainerSpec): ContainerSpec {
 /** Search deterministic container sequences using the existing single-container packer. */
 export function packFleet(job: PackingJob, onProgress?: PackingProgressObserver): PackingResult {
   if (!job.fleet) return runPackingJob(job, onProgress).result;
-  const progress = onProgress && createPackingProgress(job.lang, "fleet", ["prepare", "baseline", "search", "consolidate", "validate"], 1, onProgress);
+  const progress = onProgress && !job.loadPlan ? createPackingProgress(job.lang, "fleet", ["prepare", "baseline", "search", "consolidate", "validate"], 1, onProgress) : undefined;
   progress?.start("prepare", progress.text("checkingFleet"));
   if (!job.fleet.length) throw new Error("请至少选择一种可用货柜");
   setPackingLang(job.lang);
@@ -2009,10 +2184,15 @@ export function packFleet(job: PackingJob, onProgress?: PackingProgressObserver)
     applyHandlingMarks(good);
   }
   const fixed = goods.filter((good) => toCount(good.qty) > 0);
+  const groupOrder = factoryOrder(goods, job.spec.groupOrder);
   const options = job.fleet.map((option) => ({
     ...option,
     spec: {
       ...packingSpec(job, option.spec),
+      keepSkuTogether: job.spec.keepSkuTogether ?? option.spec.keepSkuTogether,
+      strictGroups: job.spec.strictGroups ?? option.spec.strictGroups,
+      ...((job.spec.strictGroups ?? option.spec.strictGroups) && { groupOrder, zonePacking: false }),
+      ...(job.spec.manualGroupOrder && { manualGroupOrder: true }),
       sameSkuStackOnly: job.sameSkuStackOnly,
       uniformOrientation: job.uniformOrientation,
       singleContainer: true,
@@ -2029,13 +2209,31 @@ export function packFleet(job: PackingJob, onProgress?: PackingProgressObserver)
   if (job.fleetMaxTotal !== undefined && (!Number.isSafeInteger(job.fleetMaxTotal) || job.fleetMaxTotal < 0)) {
     throw new Error("柜队总数上限无效");
   }
-  return solveFleet(job, options, fixed, auto[0], { buildItems, pack, calculateAutoQuantity }, progress);
+  const engine = { buildItems, pack, calculateAutoQuantity };
+  if (job.loadPlan) return solveAssignedFleet(job, job.loadPlan, options, goods, engine, onProgress);
+  const result = solveFleet(job, options, fixed, auto[0], engine, progress);
+  if (!result.containers.length && goods.length === 1 && options.length === 1 && result.unplaced[0]?.reasonCode === "exceeds_door") {
+    const preview = interiorPreview(options[0].spec, job.gap, goods[0]);
+    if (preview) {
+      result.interiorPreview = preview;
+      const reason = recoveryMessage(job.lang, preview.clearance);
+      for (const item of result.unplaced) item.reason = reason;
+    }
+  }
+  return result;
 }
 
 export function runPackingJob(
   job: PackingJob,
   onProgress?: PackingProgressObserver,
 ): PackingJobOutput {
+  if (job.loadPlan && !job.fleet) {
+    job = { ...job, fleet: [{ type: job.spec.name, spec: job.spec, maxCount: job.spec.singleContainer ? 1 : job.loadPlan.loads.length }] };
+  }
+  if (!job.fleet && job.goods.length > 1 && (job.spec.keepSkuTogether || job.spec.strictGroups)) {
+    const maxCount = job.spec.singleContainer ? 1 : job.fleetMaxTotal ?? Number.MAX_SAFE_INTEGER;
+    job = { ...job, fleet: [{ type: job.spec.name, spec: job.spec, maxCount }] };
+  }
   if (job.fleet) {
     const result = packFleet(job, onProgress);
     const goods = job.goods.map((good) => {
@@ -2077,6 +2275,17 @@ export function runPackingJob(
         );
       }
     }
+    if (!legacyCartonLayout && goodsList.length === 1) {
+      const good = goodsList[0];
+      const preview = interiorPreview(spec, gap, good);
+      if (preview) {
+        const reason = recoveryMessage(job.lang, preview.clearance);
+        const units = buildItems([{ ...good, qty: toCount(good.qty) || 1 }], spec);
+        const unplaced: UnplacedItem[] = units.map(item => ({ ...item, reason, reasonCode: "exceeds_door" }));
+        return { goods: goodsList, result: { containers: [], unplaced, warnings: [reason], spec, gap,
+          interiorVol: spec.l * spec.w * spec.h, maxLoad: spec.maxLoad, interiorPreview: preview } };
+      }
+    }
     if (legacyCartonLayout) {
       for (const good of goodsList) {
         if (good.isPallet || isWedgeGood(good)) continue;
@@ -2116,6 +2325,9 @@ export function runPackingJob(
     let exhausted = false;
     const compared: NonNullable<PackingResult["orderComparison"]> = [];
     const rejected: PackOrder[] = [];
+    // Only the door order reverses columns in a shaped grid. Share the identical
+    // placement across the other orders within this job, including its path check.
+    let insideGrid: PackingResult | undefined;
     for (let index = 0; index < orderList.length; index++) {
       if (progress) {
         const detail = progress.text("orderTrial", {
@@ -2128,7 +2340,9 @@ export function runPackingJob(
       }
       try {
         checkPackingTime();
-        const candidate = pack(units, spec, gap, orderList[index], false, selection);
+        const fromInside = orderList[index] !== "door" && !!wedgeUnit(units[0]);
+        const candidate: PackingResult = (fromInside && insideGrid) || pack(units, spec, gap, orderList[index], false, selection);
+        if (fromInside && candidate._plans) insideGrid = candidate;
         const plan = candidate._plans?.[candidate._planSel ?? 0];
         const access = selection || units[0].allowedOrientations
           ? plan?.orderLoadable ?? plan?.loadable ?? hasLoadingSequence(candidate) : undefined;

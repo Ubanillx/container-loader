@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/Switch";
 import { stripLeadingEmoji } from "@/components/ui/uiText";
 import { useT } from "@/lib/i18n/useT";
 import { useAppStore, type SelectionRef, type SlipSheetDraft } from "@/lib/store";
+import { factoryKey } from "@/lib/packing/factoryZones";
 import { planSlipSheetBatch, validBatchCounts } from "@/lib/packing/slipSheetBatch";
 import { canUseSlipSheet, validSheetFlaps } from "@/lib/packing/slipSheets";
 import { Hud } from "./Hud";
@@ -38,6 +39,20 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
   const viewScope = useAppStore((s) => s.viewScope);
   const setActiveContainer = useAppStore((s) => s.setActiveContainer);
   const shade = useAppStore((s) => s.shade);
+  const [groupColorPreference, setGroupColorPreference] = useState<boolean>();
+  const byFactory = groupColorPreference ?? !!result?.spec.strictGroups;
+  const factoryColors = useMemo(() => {
+    if (!result) return;
+    const keys = new Map<string, number>();
+    const colors = new Map<number, number>();
+    for (const container of result.containers) for (const item of container.items) {
+      if (colors.has(item.refId)) continue;
+      const key = factoryKey(item);
+      if (!keys.has(key)) keys.set(key, keys.size);
+      colors.set(item.refId, keys.get(key)!);
+    }
+    return colors.size > 1 ? colors : undefined;
+  }, [result]);
   const selection = useAppStore((s) => s.selection);
   const draft = useAppStore((s) => s.slipSheetDraft);
   const openSlipSheet = useAppStore((s) => s.openSlipSheet);
@@ -77,7 +92,7 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
   const pickedIndex = selection?.containerIdx === activeContainer && canUseSlipSheet(container?.items[selection.itemIdx])
     ? selection.itemIdx : undefined;
   const { controllerRef, requestResize } = useViewerScene({ canvasRef, result, activeContainer, viewScope: isOverview ? "all" : "single",
-    shade, selection, highlightSku, lang, guideFrame, sheetDrafts });
+    shade, selection, highlightSku, lang, guideFrame, sheetDrafts, factoryColors: byFactory ? factoryColors : undefined });
   function pickCarton(pick: SelectionRef | null) {
     if (!sheetDraft) return setSelection(pick);
     if (sheetDraft.mode === "batch" || !pick || pick.containerIdx !== activeContainer) return;
@@ -138,7 +153,7 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
       <div id="canvasWrap" className="canvas-wrap">
         <canvas id="canvas3d" ref={canvasRef} aria-label={t("viewer.title")} />
         {guideFrame && <div className="guide-hud" aria-live="polite">
-          <strong>{t("results.guide.step", { n: guideFrame.step.index })} · {guideFrame.step.name} × {guideFrame.step.count}</strong>
+          <strong>{guideFrame.step.factory && guideFrame.step.factory.name + " · "}{t("results.guide.step", { n: guideFrame.step.index })} · {guideFrame.step.name} × {guideFrame.step.count}</strong>
           <span>{t("results.guide.path")}</span>
         </div>}
         {!guideFrame && !sheetDraft && <>
@@ -149,7 +164,10 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
             {!!container.slipSheets?.length && <b>{container.slipSheets.length}</b>}
           </Button>}
           <div className="viewer-legend" title={stripLeadingEmoji(t("viewer.hintDesktop"))}>
-            {LEGEND.map(({ key, className }) => <span className="legend-chip" key={key}><span className={`dot ${className}`} />{t(`viewer.${key}`)}</span>)}
+            {LEGEND.map(({ key, className }) => <span className="legend-chip" key={key}>
+              <span className={`dot ${className}`} />
+              {key === "legendSku" && byFactory && factoryColors ? t("goods.groupColor") : t(`viewer.${key}`)}
+            </span>)}
           </div>
           <div className="canvas-gesture-hint">
             <Hand size={12} strokeWidth={1.75} aria-hidden="true" /> {t("viewer.hintMobile")}
@@ -163,6 +181,9 @@ export function Viewer3D({ distribution, onShowContainer, onShowUnplaced, guideF
             }}>{t(`viewer.preset.${view}`)}</Button>
           ))}
           {!guideFrame && <><Separator orientation="vertical" className="viewport-divider" />
+          {factoryColors && <Button size="xs" variant="ghost" aria-pressed={byFactory} onClick={() => setGroupColorPreference(!byFactory)}>
+            {t("goods.groupColor")}
+          </Button>}
           <label className="viewport-shade" title={t("viewer.legendShadeTitle")}>
             <span>{t(isMobile ? "results.guide.shortShade" : "viewer.legendShade")}</span>
             <Switch ariaLabel={t("viewer.legendShade")} checked={shade} onCheckedChange={setShade} />

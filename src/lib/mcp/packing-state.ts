@@ -27,7 +27,7 @@ export type NormalizedWorkspace = ReturnType<typeof normalizeWorkspace>;
 
 type FleetSettings = Partial<Pick<ContainerFormState, "cgap" | "topGap" | "strictStackLayers" |
   "balanceLength" | "sameSkuStackOnly" | "uniformOrientation" | "packOrder" | "zonePacking" |
-  "zoneOverlapMode" | "zoneOverlapLen" | "noLooseOnPallet">>;
+  "zoneOverlapMode" | "zoneOverlapLen" | "noLooseOnPallet" | "keepSkuTogether" | "strictGroups">>;
 type FleetInput = Array<Omit<FleetConfig, "maxCount"> & { maxCount?: number | null }>;
 export type FleetConfiguration = FleetSettings & {
   fleet?: FleetInput;

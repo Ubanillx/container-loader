@@ -1,4 +1,6 @@
 import { containerSourceSignature } from "../fleetConfig";
+import { matchesLoadPlan } from "./loadPlan";
+import { factoryOrder, followsFactoryOrder, hasMultipleFactories } from "./factoryZones";
 import { isCurrentManualPreview, matchesRebuiltManualResult, type ManualValidation } from "./manual";
 import { applyHandlingMarks, effectiveOrientationCodes, orientationDims, ORIENTATION_CODES } from "./orientation";
 import type { Goods, ManualBox, PackedItem, PackingResult } from "./types";
@@ -83,6 +85,20 @@ export function isPackingResultExportable(state: ExportState): boolean {
   if (result.manual) {
     if (manualValidation !== undefined && !isCurrentManualPreview(state)) return false;
     return matchesRebuiltManualResult(state);
+  }
+  const requested = state.container.groupOrder;
+  if (state.container.loadPlan) {
+    return resultInputSignature === autoResultInputSignature(state) && matchesLoadPlan(state.container.loadPlan, goods, result);
+  }
+  if (result.containerOrderEdited || requested?.length || state.container.strictGroups || hasMultipleFactories(goods)) {
+    const order = factoryOrder(goods, result.containerOrderEdited ? result.spec.groupOrder : requested);
+    const matches = (keys?: string[]) => keys?.length === order.length && order.every((key, i) => keys[i] === key);
+    if (result.containerOrderEdited && (!result.spec.manualGroupOrder || !matches(result.spec.groupOrder))) return false;
+    for (const { spec, items } of result.containers) {
+      if (!spec.strictGroups || !followsFactoryOrder(items, order)) return false;
+      if (requested?.length && !spec.manualGroupOrder) return false;
+      if ((requested?.length || result.containerOrderEdited) && !matches(spec.groupOrder)) return false;
+    }
   }
   return resultInputSignature === undefined
     ? resultSourceSignature === containerSourceSignature(state) && matchesLegacyAutoResult(result, goods)

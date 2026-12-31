@@ -28,7 +28,32 @@ function expectCoverage(container: ContainerResult, steps: ReturnType<typeof bui
 }
 
 describe("loading guide", () => {
-  it("describes the real mixed 40HQ plan as three layers with five placement steps", () => {
+  it("finishes each stack across the width before moving toward the door", () => {
+    const items = [1200, 600, 0].flatMap(x => [800, 400, 0].flatMap(z => [400, 0].map(y => placement(x, y, { z }))));
+    for (const order of ["inside", "bottom", "door", "side"] as const) {
+      const steps = buildLoadingGuide(loaded(items), order, [carton]);
+      expect(steps.map(s => [s.start.length, s.zFrom, s.count])).toEqual([
+        [0, 0, 2], [0, 400, 2], [0, 800, 2],
+        [600, 0, 2], [600, 400, 2], [600, 800, 2],
+        [1200, 0, 2], [1200, 400, 2], [1200, 800, 2],
+      ]);
+      expect(steps.every(s => !s.clearDoor && !s.accessWarning)).toBe(true);
+      expect(steps.flatMap(s => s.itemIndices.map(i => items[i].x))).toEqual(steps.flatMap(s => s.positions.map(p => p.x)));
+      expect(loadingGuideStepText("zh-CN", steps[3]).layer).toContain("距里端 600–1200 mm");
+      expect(steps.at(-1)?.cumulative).toBe(18);
+      expectCoverage(loaded(items), steps);
+    }
+  });
+
+  it("places both supports of a bridging carton before moving to the last row", () => {
+    const bridge = placement(0, 0, { L: 1200, z: 400 });
+    const container = loaded([placement(1200, 0), bridge, placement(600, 0), placement(0, 0)]);
+    const steps = buildLoadingGuide(container, "inside");
+    expect(steps.map(s => s.itemIndices)).toEqual([[3, 2], [1], [0]]);
+    expectCoverage(container, steps);
+  });
+
+  it("works through a mixed 40HQ layout from the far end while preserving layer totals", () => {
     const good = makeGood({ name: "1440×760×450", l: 1440, w: 760, h: 450, qty: 146, weight: 34.5,
       thisWayUp: false, allowedOrientations: [...ORIENTATION_CODES] });
     const { result, goods } = runPackingJob(makeJob([good], spec, { order: "inside" }));
@@ -42,21 +67,24 @@ describe("loading guide", () => {
     const open = buildLoadingGuide({ ...container, spec: { ...spec, doorH: 2690 } }, "inside", goods);
     const layers = groupGuideLayers(open);
     expect(layers.map(({ count, bounds }) => [count, bounds.z, bounds.z + bounds.H])).toEqual([[80, 0, 1440], [42, 1440, 2200], [24, 2200, 2650]]);
-    expect(open.map(({ count, cols, rows, orientation, note }) => [count, cols, rows, orientation, note])).toEqual([
-      [5, 1, 5, "WHL", "endFill"], [75, 25, 3, "HWL", undefined],
-      [16, 8, 2, "LHW", undefined], [26, 26, 1, "HLW", undefined], [24, 8, 3, "LWH", undefined],
-    ]);
+    expect(open[0]).toMatchObject({ count: 5, cols: 1, rows: 5, orientation: "WHL", note: "endFill" });
+    const totals = new Map<string, number>();
+    for (const step of open) totals.set(step.orientation, (totals.get(step.orientation) ?? 0) + step.count);
+    expect(Object.fromEntries(totals)).toEqual({ WHL: 5, HWL: 75, LHW: 16, HLW: 26, LWH: 24 });
+    const firstTop = open.find(step => step.layer === 3)!;
+    expect(firstTop.start.length).toBe(open[0].start.length);
+    expect(open.slice(0, firstTop.index).every(step => step.start.length < 2000)).toBe(true);
     expectCoverage(container, open);
     expect(buildLoadingGuide(structuredClone(container), "inside", goods)).toEqual(steps);
     expect(buildLoadingGuide(structuredClone({ ...container, spec: { ...spec, doorH: 2690 } }), "inside", goods)).toEqual(open);
-    expect(loadingGuideSummary("zh-CN", layers)).toBe("共 146 箱，分 3 层装完，最高 2650 mm");
+    expect(loadingGuideSummary("zh-CN", layers)).toBe("共 146 箱，3 层，最高 2650 mm");
     expect(loadingGuideStepText("zh-CN", open[0]).notes).toContain("末端补空 5 箱。");
-    expect(loadingGuideStepText("zh-CN", open[4]).notes.join(" ")).not.toContain("举升");
+    expect(loadingGuideStepText("zh-CN", firstTop).notes.join(" ")).not.toContain("举升");
 
     const overview = buildGuideDiagram(container.spec, layers);
-    const topStep = buildGuideDiagram(container.spec, layers, open[4]);
-    expect(topStep.shapes.filter(({ fill }) => fill === "done")).toHaveLength(6);
-    expect(topStep.shapes.filter(({ stroke }) => stroke === "active")).toHaveLength(24 * 3);
+    const topStep = buildGuideDiagram(container.spec, layers, firstTop);
+    expect(topStep.shapes.filter(({ fill }) => fill === "done")).toHaveLength((firstTop.index - 1) * 3);
+    expect(topStep.shapes.filter(({ stroke }) => stroke === "active")).toHaveLength(firstTop.count * 3);
     expect(overview.labels.map(({ value }) => value)).toEqual([12060, 2340, 2650]);
     for (const { shapes } of [overview, topStep]) {
       expect(shapes.flatMap(({ points }) => points).every(([x, y]) => x >= 0 && x <= GUIDE_DIAGRAM_WIDTH && y >= 0 && y <= GUIDE_DIAGRAM_HEIGHT)).toBe(true);
@@ -81,8 +109,8 @@ describe("loading guide", () => {
   it("ignores the packing route and separates interrupted runs by their start", () => {
     const container = loaded([placement(600, 0), placement(1800, 0), placement(0, 0, { L: 400, W: 600 }),
       placement(1300, 0, { L: 400, W: 600, z: 400 })]);
-    expect(buildLoadingGuide(container, "door", [carton]).map(({ positions }) => positions[0].x)).toEqual([0, 600, 1800, 1300]);
-    expect(buildLoadingGuide(container, "inside", [carton]).map(({ positions }) => positions[0].x)).toEqual([0, 600, 1800, 1300]);
+    expect(buildLoadingGuide(container, "door", [carton]).map(({ positions }) => positions[0].x)).toEqual([0, 600, 1300, 1800]);
+    expect(buildLoadingGuide(container, "inside", [carton]).map(({ positions }) => positions[0].x)).toEqual([0, 600, 1300, 1800]);
     const mixed = loaded([placement(100, 0, { L: 400, W: 600 }), placement(0, 600)]);
     expect(buildLoadingGuide(mixed, "door", [carton]).map(({ positions }) => positions[0].x)).toEqual([0, 100]);
   });
@@ -210,7 +238,7 @@ describe("loading guide", () => {
       const steps = buildLoadingGuide(result.containers[0], result.wonOrder ?? "door", goods);
       expect(steps.some(({ accessWarning }) => accessWarning)).toBe(false);
       expect(steps.flatMap(({ name, positions }) => positions.map(({ x, y }) => [name, x, y]))).toEqual([
-        ["A", 0, 0], ["A", 1200, 0], ["B", 0, 1200], ["A", 1200, 1200],
+        ["A", 0, 0], ["B", 0, 1200], ["A", 1200, 0], ["A", 1200, 1200],
       ]);
     }
   });

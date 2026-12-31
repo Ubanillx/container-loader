@@ -903,6 +903,10 @@ html[data-resizing] :is(#canvas3d, iframe) { pointer-events: none; }
 .canvas-wrap { container: stage / size; }
 .canvas-wrap > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
 .empty-hint { display: grid; place-content: center; justify-items: center; gap: 8px; padding: 20px; text-align: center; }
+.interior-preview { grid-template-columns: minmax(0, 680px); align-content: safe center; overflow: auto; }
+.interior-preview svg { width: 100%; max-height: 26vh; overflow: visible; margin: 8px 0; }
+.interior-preview strong { color: var(--warn); }
+.interior-preview p { color: var(--copy); text-wrap: balance; }
 .empty-blueprint { display: block; margin-bottom: 5px; overflow: visible; background: radial-gradient(ellipse, var(--accent-soft) 0%, transparent 72%); }
 .blueprint-guides { stroke: var(--muted); stroke-width: 0.65; opacity: 0.52; }
 .blueprint-top, .blueprint-side { stroke: var(--accent-strong); stroke-width: 1.15; fill: var(--accent-soft); }
@@ -1291,6 +1295,41 @@ button.warning-toggle { cursor: pointer; }
 .source-entry { min-width: 0; }
 .source-entry .setup-trigger { flex: none; color: var(--heading); }
 .source-entry .container-spec { flex: 1; }
+.allocation-trigger { flex: none; }
+.allocation-trigger[aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-soft); border-color: var(--accent-border); }
+.allocation-dialog { display: flex; flex-direction: column; width: min(980px, calc(100vw - 20px)); color: var(--copy); font-size: 13px; font-variant-numeric: tabular-nums; }
+.allocation-body { overflow: auto; padding: var(--section-gutter); }
+.allocation-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.allocation-body > .allocation-actions { margin-bottom: 8px; }
+.allocation-grid { margin: 10px 0 16px; max-height: 48dvh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-control); }
+.allocation-grid table { border-spacing: 0; border-collapse: separate; width: 100%; font-size: 12px; text-align: center; }
+.allocation-grid :is(th, td) { padding: 4px 9px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; white-space: nowrap; }
+.allocation-grid th { color: var(--heading); font-weight: 500; }
+.allocation-grid tr > th:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; white-space: normal; overflow-wrap: anywhere; min-width: 118px; max-width: 210px; }
+.allocation-grid thead { position: sticky; top: 0; z-index: 2; }
+.allocation-grid :is(thead, tfoot) tr > :is(th, td) { background: var(--surface-soft); font-weight: 600; padding-block: 7px; }
+.allocation-grid thead .btn { margin-left: 4px; vertical-align: middle; padding: 3px; color: var(--muted); }
+.allocation-type { display: flex; gap: 3px; align-items: center; justify-content: center; }
+.allocation-type .select-field { width: auto; max-width: 128px; min-width: 72px; font-size: 12px; }
+.allocation-grid input { display: inline-block; width: 88px; min-height: 28px; text-align: center; border: 1px solid transparent; background: var(--field-fill); border-radius: var(--radius-xs); }
+.allocation-grid input:focus { border-color: var(--accent); background: var(--surface); outline: none; }
+.allocation-grid tbody th button { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-strong); }
+.allocation-grid small { display: block; font-size: 11px; color: var(--muted); }
+.allocation-grid .allocation-detail > th:first-child { padding-left: 24px; color: var(--muted); }
+.allocation-routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.allocation-routes section { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-control); min-width: 0; }
+.allocation-routes h3 { font-weight: 600; color: var(--heading); margin-bottom: 4px; }
+.allocation-footer { padding: 10px var(--section-gutter); border-top: 1px solid var(--border); justify-content: flex-end; }
+.allocation-footer > span { margin-right: auto; font-size: 12px; }
+.allocation-pending { color: var(--warn); }
+.allocation-done { color: var(--success); }
+@media (max-width: 720px) {
+  .allocation-footer { gap: 4px; }
+  .allocation-footer > span { width: 100%; }
+  .allocation-footer .btn { font-size: 12px; padding-inline: 6px; }
+  .allocation-grid tr > th:first-child { min-width: 92px; }
+  .allocation-grid input { width: 66px; }
+}
 .source-stale { flex: none; color: var(--warn); font-size: 11px; white-space: nowrap; }
 .history-drawer.source-drawer { width: min(460px, 100vw); }
 .source-body { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; padding: 14px; overflow: auto; overscroll-behavior: contain; }

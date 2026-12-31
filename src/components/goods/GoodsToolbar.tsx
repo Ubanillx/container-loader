@@ -2,6 +2,7 @@
 
 import { Eraser, FileDown, Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { FactoryDialog } from "./FactoryDialog";
 
 /**
  * 货物工具栏（body.html:176-183）：添加 / 导入 Excel·CSV / 模板 / 清空。
@@ -97,6 +98,7 @@ export function GoodsToolbar() {
         <FileDown strokeWidth={1.75} size={13} aria-hidden="true" />
         {t("common.template")}
       </Button>
+      <FactoryDialog />
       <Button id="btnClear" type="button" variant="ghost" size="xs" className="btn-clear ml-auto shrink-0" title={t("goods.clearTitle")} onClick={handleClear}>
         <Eraser strokeWidth={1.75} size={13} aria-hidden="true" />
         {t("common.clear")}

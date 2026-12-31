@@ -11,6 +11,7 @@
  * alert / confirm 交互留在组件层（PickInfo）。
  */
 import { recomputeContainer, revalidateContainer } from "@/lib/packing/validate";
+import { loaderSequence } from "@/lib/packing/loadingGuideRoute";
 import type { ContainerResult, PackedItem, PackingAxis, PackingResult } from "@/lib/packing/types";
 import { isWedgeItem, matchingWedgeMate } from "@/lib/packing/wedge";
 import { remapSlipSheets } from "@/lib/packing/slipSheets";
@@ -64,6 +65,9 @@ function applyRevalidated(container: ContainerResult, result: PackingResult, val
     const { spec } = container;
     recomputeContainer(container, spec, container.gap ?? result.gap ?? 0,
       container.interiorVol ?? spec.l * spec.w * spec.h, container.maxLoad ?? spec.maxLoad);
+    if (spec.strictGroups && !loaderSequence(container.items, spec)) {
+      fail(["调整后无法按分组顺序逐组装完，请为后续分组保留入柜通道"]);
+    }
   } catch (err) {
     fail(errorsOf(err));
   }

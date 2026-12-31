@@ -6,7 +6,8 @@ import { Checkbox as RadixCheckbox } from "radix-ui";
 import { dimToDisplay } from "@/lib/format";
 import { applyGoodsOrientationCodes, scheduleTheoryRecompute } from "@/lib/goodsReducer";
 import { useT } from "@/lib/i18n/useT";
-import { PACKING_EPS } from "@/lib/packing/constants";
+import { fitsStraight, recoveryMessage, recoveryShortfall, tiltEntries } from "@/lib/packing/tiltLoading";
+import { packingContainerSpec } from "@/lib/packing/job";
 import { effectiveOrientationCodes, ORIENTATION_CODES, orientationDims, type OrientationCode } from "@/lib/packing/orientation";
 import type { Goods } from "@/lib/packing/types";
 import { useAppStore } from "@/lib/store";
@@ -19,11 +20,12 @@ const presets = [
 ] as const;
 
 export function OrientationPicker({ good }: { good: Goods }) {
-  const { t } = useT();
+  const { t, lang } = useT();
   const id = useId();
   const unit = useAppStore((s) => s.unit);
-  const doorW = useAppStore((s) => Number(s.container.cdw) || Number(s.container.cw));
-  const doorH = useAppStore((s) => Number(s.container.cdh) || Number(s.container.ch));
+  const container = useAppStore((s) => s.container);
+  const source = useAppStore((s) => s.fleetEnabled && s.fleet.length === 1 ? s.fleet[0] : undefined);
+  const spec = packingContainerSpec(container, null, source);
   const updateGoods = useAppStore((s) => s.updateGoods);
 
   if (good.isPallet) return null;
@@ -68,7 +70,10 @@ export function OrientationPicker({ good }: { good: Goods }) {
           const last = checked && selected.length === 1;
           const dims = orientationDims(code, good.l, good.w, good.h);
           const [, w, h] = dims;
-          const overDoor = hasDims && ((doorW > 0 && w > doorW + PACKING_EPS) || (doorH > 0 && h > doorH + PACKING_EPS));
+          const overDoor = hasDims && spec.w > 0 && spec.h > 0 && !fitsStraight(spec, w, h);
+          const canTilt = overDoor && tiltEntries(spec, ...dims).length > 0;
+          const shortage = overDoor && (!good.shape || good.shape === "box") && recoveryShortfall(spec, ...dims);
+          const hint = shortage ? recoveryMessage(lang, shortage) : t(canTilt ? "goods.orientTiltHint" : "goods.orientOverDoorHint");
           const topOnly = !locked && good.sideTopOnly && code[2] === "W";
           const dimensions = hasDims ? `${dims.map((dim) => dimToDisplay(dim, unit)).join("×")} ${unit}` : "—";
           return (
@@ -83,7 +88,9 @@ export function OrientationPicker({ good }: { good: Goods }) {
               <span className="orient-meta" id={`${id}-${code}-dims`}>
                 <span className="orient-dims">{dimensions}</span>
                 {topOnly && <span className="orient-tag">{t("goods.orientTopOnly")}</span>}
-                {overDoor && <span className="orient-tag" data-warn="true" title={t("goods.orientOverDoorHint")} aria-label={t("goods.orientOverDoorHint")}>{t("goods.orientOverDoor")}</span>}
+                {overDoor && <span className="orient-tag" data-warn={!canTilt} title={hint} aria-label={hint}>
+                  {t(shortage ? "results.recoveryTag" : canTilt ? "goods.orientTilt" : "goods.orientOverDoor")}
+                </span>}
               </span>
             </RadixCheckbox.Root>
           );

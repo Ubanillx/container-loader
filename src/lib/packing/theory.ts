@@ -9,10 +9,11 @@ import { applyHandlingMarks, effectiveOrientationCodes, orientations, resolveOri
 import { makeWedgePallet, palletLayoutForGood, syncPalletQuantity, wedgePalletPlan } from "./pallet";
 import { checkPackingTime, sideTopDims } from "./validate";
 import { fitCount, toCount, toGrams, toMm, usableHeight } from "./units";
+import { canEnter, fitsStraight } from "./tiltLoading";
+import { interiorPreview } from "./interiorPreview";
 import { isWedgeGood, validWedgeHeight } from "./wedge";
-import { wedgeGridCapacity } from "./wedgePacking";
-import { canLoadLayerPlan, layerCombinationPlans, unitWeightLimit } from "./layerPlans";
-import { canLoadUniformCapacity, canLoadWedgeCapacity } from "./engine";
+import { canLoadLayerPlan, floorPlan, layerCombinationPlans, unitWeightLimit } from "./layerPlans";
+import { canLoadUniformCapacity, recommendedWedgeCapacity, tiltGridCapacity } from "./engine";
 
 export type TheoryContainerSpec = Pick<ContainerSpec, "l" | "w" | "h" | "doorW" | "doorH"> & Partial<ContainerSpec>;
 
@@ -146,11 +147,14 @@ export function theoryCapacity(
   }
 
   if (isWedgeGood(good)) {
-    const choice = wedgeGridCapacity(good, container, gap);
+    const choice = recommendedWedgeCapacity(spec, gapL, good);
     if (!choice) return null;
-    const loadable = canLoadWedgeCapacity(spec, gapL, good, choice.total);
-    return { unit: "箱", total: choice.total, perLayer: choice.perLayer, layers: choice.layers, ...(!loadable && { loadable: false }) };
+    return { unit: "箱", total: choice.total, perLayer: choice.perLayer, layers: choice.layers,
+      ...(choice.layerCounts && { layerCounts: choice.layerCounts }), ...(!choice.loadable && { loadable: false }) };
   }
+
+  const preview = interiorPreview(spec, gapL, good);
+  if (preview) return { unit: "箱", total: preview.total, perLayer: preview.total, layers: 1, loadable: false, interiorOnly: true };
 
   const boxL = toMm(good.l);
   const boxW = toMm(good.w);
@@ -173,7 +177,7 @@ export function theoryCapacity(
     lockedOrientation: locked,
     allowSideTop: !good.doNotRoll && !!good.sideTopOnly,
   }, codes)
-    .filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01);
+    .filter((o) => canEnter(spec, ...o));
   const perRow = (total: number, unit: number) =>
     total + 1e-9 >= unit ? Math.max(0, Math.floor((total + gapL + 1e-9) / (unit + gapL))) : 0;
   const stackLayers = (height: number) => {
@@ -277,6 +281,12 @@ export function theoryCapacity(
       best = { per: perLayerBase + restL.per + restW.per, uH: oH, layers, total };
     }
   }
+  if (!sideTopSet.size && candidates.length > 1 && candidates.every((pose) => pose[2] === candidates[0][2])) {
+    const floor = floorPlan(spec, gapL, candidates, false);
+    const layers = stackLayers(floor.height);
+    const total = floor.total * layers;
+    if (total > (best?.total ?? 0)) best = { total, layers, per: floor.total, uH: floor.height };
+  }
   const weight = toGrams(good.weight);
   const loadLimit = unitWeightLimit(weight, maxLoad);
   if (loadLimit === 0) return null;
@@ -289,6 +299,10 @@ export function theoryCapacity(
     baseStackable: !good.doNotStack && good.stackable !== false,
     maxLayers: good.maxLayers, maxTopWeight: toGrams(good.maxTopWeight), sideTopDims: sideTopOptions,
   };
+  if (best && candidates.every(([, w, h]) => h * 2 > contH + 0.01 && !fitsStraight(spec, w, h))) {
+    const total = tiltGridCapacity(spec, gapL, sample);
+    best = { ...best, total, per: total };
+  }
   const plans = hasZones || (best?.total ?? 0) >= loadLimit ? [] : layerCombinationPlans(sample, spec, gapL, candidates);
   const largest = plans[0];
   if (largest && largest.total > (best?.total ?? 0)) {

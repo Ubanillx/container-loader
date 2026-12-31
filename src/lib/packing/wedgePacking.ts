@@ -2,6 +2,7 @@ import { MAX_PACKING_ITEMS, PACKING_EPS } from "./constants";
 import { applyHandlingMarks, effectiveOrientationCodes, handlingOrientationCodes, type Dims, type OrientationCode } from "./orientation";
 import type { ContainerSpec, Goods, PackedItem } from "./types";
 import { fitCount, toCount, toGrams, usableHeight } from "./units";
+import { canEnter } from "./tiltLoading";
 import { AXIS_DIM, canPairWedge, canStackWedgePair, isWedgeGood, lShapePairOffsets, validWedgeHeight, wedgeAxes, wedgeH2,
   type LShapePairMode, type WedgeShape } from "./wedge";
 import { validateShapeLayout } from "./validate";
@@ -10,26 +11,33 @@ export interface WedgeOrientation {
   code: OrientationCode;
   dims: Dims;
   sideTop: boolean;
-  pairOffset?: { du: number; dv: number };
+  pairOffset?: { du: number; dv: number; stackDepth?: number };
 }
 
 export function lShapePairModes(good: Pick<Goods, "l" | "l2" | "h" | "h2" | "shape" | "allowWedgePair" | "doNotRoll" |
   "doNotStack" | "maxLayers" | "maxTopWeight" | "weight">, verticalAxis: string) {
-  if (good.shape !== "l_shaped" || !validWedgeHeight(good) || !canPairWedge(good) || verticalAxis === "L") return [];
+  if (good.shape !== "l_shaped" || !validWedgeHeight(good) || !canPairWedge(good)) return [];
   const l2 = good.l2!;
   const h2 = good.h2!;
   const offsets = lShapePairOffsets(good.l, l2, good.h, h2);
   const modes: LShapePairMode[] = ["vertical", "horizontal"];
-  if (verticalAxis === "W") return modes.map((mode) => ({ mode, ...offsets[mode] }));
+  if (verticalAxis === "W") return modes.map((mode) => ({ mode, ...offsets[mode], stackDepth: 1 }));
+  // Check a unit-width section in its actual gravity direction. Rotating this
+  // section about z gives the other allowed heading with identical support.
+  const standing = verticalAxis === "L";
+  const axes = wedgeAxes(standing ? "HWL" : "LWH");
   const base: PackedItem = { refId: 0, name: "", count: 1, isPallet: false, priority: 2, group: "", pairId: "pair", x: 0, y: 0, z: 0,
-    L: good.l, W: 1, H: good.h, h1: good.h, h2, shape: "l_shaped", l2, wedgeAxis: "x", wedgeHeightAxis: "z",
+    L: standing ? good.h : good.l, W: 1, H: standing ? good.l : good.h, h1: good.h, h2, shape: "l_shaped", l2, ...axes,
     weight: toGrams(good.weight), maxTopWeight: toGrams(good.maxTopWeight), maxLayers: toCount(good.maxLayers), stackable: !good.doNotStack };
   return modes.flatMap((mode) => {
     const { du, dv } = offsets[mode];
-    const flipped = { ...base, x: du, z: dv, wedgeFlip: true };
+    const lower = { ...base };
+    const flipped = { ...base, [axes.wedgeAxis]: du, [axes.wedgeHeightAxis]: dv, wedgeFlip: true };
     let valid = true;
-    validateShapeLayout([{ ...base }, flipped], {}, 0, () => { valid = false; });
-    return valid ? [{ mode, du, dv }] : [];
+    validateShapeLayout([lower, flipped], {}, 0, () => { valid = false; });
+    if (!valid) return [];
+    const stackDepth = Math.max(lower.stackDepth ?? 1, flipped.stackDepth ?? 1);
+    return [{ mode, du, dv, stackDepth }];
   });
 }
 
@@ -55,7 +63,7 @@ export function wedgeOrientations(good: Goods, pair: boolean): WedgeOrientation[
       sideTop: !!marks.allowSideTop && code[2] === "W" }));
 }
 
-interface WedgeGridCell {
+export interface WedgeGridCell {
   orientation: WedgeOrientation;
   nx: number;
   ny: number;
@@ -63,6 +71,20 @@ interface WedgeGridCell {
   singles: number;
   x: number;
   y: number;
+  z?: number;
+}
+
+export interface WedgeGridPlan {
+  code: OrientationCode;
+  total: number;
+  perLayer: number;
+  layers: number;
+  paired: boolean;
+  cells: WedgeGridCell[];
+  single: WedgeOrientation;
+  doorAdjusted?: boolean;
+  loadable?: boolean;
+  layerCounts?: number[];
 }
 
 type WedgeGridSpec = Pick<ContainerSpec, "l" | "w" | "h" | "topGap" | "doorW" | "doorH" | "strictStackLayers"> & Partial<Pick<ContainerSpec, "maxLoad">>;
@@ -73,8 +95,8 @@ export function wedgeGridPlans(good: Goods, spec: WedgeGridSpec, gap: number, al
   const weight = toGrams(good.weight);
   const weightLimit = weight > 0 ? Math.floor((spec.maxLoad ?? Infinity) / weight) : Infinity;
   const height = usableHeight(spec);
-  const singles = wedgeOrientations(marks, false).filter(({ code, dims: [, w, h] }) =>
-    (!onlyCode || onlyCode === code) && w <= (spec.doorW || spec.w) + PACKING_EPS && h <= (spec.doorH || spec.h) + PACKING_EPS);
+  const singles = wedgeOrientations(marks, false).filter(({ code, dims }) =>
+    (!onlyCode || onlyCode === code) && canEnter(spec, ...dims));
   const pairs = allowPairs ? wedgeOrientations(marks, true).filter(({ code }) => !onlyCode || onlyCode === code) : [];
   const base: PackedItem = { refId: good.id, x: 0, y: 0, z: 0, L: good.l, W: good.w, H: good.h, name: good.name,
     count: 1, isPallet: false, priority: good.priority, group: good.group, weight, maxTopWeight: toGrams(good.maxTopWeight),
@@ -121,7 +143,7 @@ export function wedgeGridPlans(good: Goods, spec: WedgeGridSpec, gap: number, al
     }
     return best;
   };
-  const plans = [];
+  const plans: WedgeGridPlan[] = [];
   for (const { orientation: single, layers } of singleColumns) {
     for (const paired of [undefined, ...pairs.filter(({ code }) => code === single.code)]) {
       const orientation = paired ?? single;
@@ -160,6 +182,7 @@ export function wedgeGridCapacity(good: Goods, spec: WedgeGridSpec, gap: number)
 }
 
 export function pairStackDepth(h: number, h2: number, orientation: WedgeOrientation): number {
+  if (orientation.pairOffset?.stackDepth) return orientation.pairOffset.stackDepth;
   return orientation.code[2] === "H" && (!orientation.pairOffset || orientation.pairOffset.dv > PACKING_EPS ||
     Math.abs(h2 - h / 2) <= PACKING_EPS / 2) ? 2 : 1;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildItems, pack, runPackingJob } from "@/lib/packing/engine";
+import { loaderSequence } from "@/lib/packing/loadingGuideRoute";
 import { getPackingDeadline, revalidateContainer, setPackingDeadline } from "@/lib/packing/validate";
 import type { Goods } from "@/lib/packing/types";
 import { containerSpec, makeGood, makeJob } from "./fixtures";
@@ -27,12 +28,16 @@ describe("shape grid scale", () => {
     }
   });
 
-  it("gets automatic trapezoid quantity from the verified grid in one pass", () => {
+  it("fills the end of the trapezoid grid with 16 rotated cartons at 10 mm clearance", () => {
     const spec = containerSpec("40HQ", { singleContainer: true });
     const start = performance.now();
     const { result } = runPackingJob(makeJob([sample({ ...shapes[1], qty: "" })], spec, { gap: 10 }));
     console.info(`Trapezoid auto ${(performance.now() - start).toFixed(1)} ms · ${result.autoFilled?.qty} cartons`);
-    expect(result.autoFilled?.qty).toBe(1292);
+    expect(result.autoFilled?.qty).toBe(1360);
+    const { items } = result.containers[0];
+    expect(items.filter(item => item.x === 11740 && item.L === 300)).toHaveLength(16);
+    expect(loaderSequence(items, spec)).toHaveLength(1360);
+    expect(revalidateContainer(result.containers[0], spec, 10).ok).toBe(true);
     expect(result.unplaced).toHaveLength(0);
     expect(result.budgetExhausted).toBe(false);
   });

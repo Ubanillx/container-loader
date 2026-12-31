@@ -137,6 +137,9 @@ export function containerSourceSignature(state: {
       dimensions(option), ...(option.cost === 1 ? [true] : [])])];
   return JSON.stringify([mode, source, c.cgap, c.sameSkuStackOnly, c.noLooseOnPallet, ...(mode === "auto"
     ? [c.balanceLength, c.packOrder, c.uniformOrientation, c.zonePacking, c.zoneOverlapMode === "custom" ? c.zoneOverlapLen : 0,
-      ...((c.topGap > 0 || c.strictStackLayers) ? [c.topGap, c.strictStackLayers] : [])]
+      ...((c.topGap > 0 || c.strictStackLayers) ? [c.topGap, c.strictStackLayers] : []),
+      ...(c.keepSkuTogether || c.strictGroups ? ["batch", !!c.keepSkuTogether, !!c.strictGroups] : []),
+      ...(c.groupOrder?.length ? ["groupOrder", c.groupOrder] : []),
+      ...(c.loadPlan ? ["loadPlan", c.loadPlan] : [])]
     : (c.topGap > 0 || c.strictStackLayers) ? [c.topGap, c.strictStackLayers] : [])]);
 }

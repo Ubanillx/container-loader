@@ -1,12 +1,15 @@
 import { translate } from "../i18n/translate";
-import { DEFAULT_FLEET_TIME_BUDGET_MS } from "./constants";
+import { DEFAULT_FLEET_TIME_BUDGET_MS, MAX_PACKING_ITEMS } from "./constants";
+import { sectionFleet } from "./sectionFleet";
 import { manualOrientationLock, orientations, resolveOrientationLock } from "./orientation";
 import type { createPackingProgress } from "./progress";
 import { diagnoseFleetUnplaced } from "./unplacedReason";
 import { toCount, toGrams, usableHeight } from "./units";
+import { canEnter } from "./tiltLoading";
 import { getPackingDeadline, setPackingDeadline } from "./validate";
 import type { buildItems, calculateAutoQuantity, pack } from "./engine";
 import { loaderSequence } from "./loadingGuideRoute";
+import { factoryKey, hasMultipleFactories } from "./factoryZones";
 import type { ContainerResult, FleetOption, Goods, PackedItem, PackOrder, PackingJob, PackingProgress, PackingResult, UnplacedItem } from "./types";
 import { goodVolume, isWedgeGood, itemVolume } from "./wedge";
 import { unpackUnplacedWedge, wedgeUnit } from "./wedgePacking";
@@ -21,6 +24,8 @@ interface Demand {
 }
 
 interface State {
+  skuLoads?: number;
+  groupLoads?: number;
   remaining: number[];
   counts: number[];
   loads: { container: ContainerResult; optionIndex: number }[];
@@ -68,10 +73,8 @@ function canGoodFitOption(good: Goods, option: FleetOption, gap: number, buildIt
   const usableL = Math.max(0, spec.l - gapSpan);
   const usableW = Math.max(0, spec.w - gapSpan);
   const usableH = Math.max(0, usableHeight(spec));
-  const doorW = spec.doorW || spec.w;
-  const doorH = spec.doorH || spec.h;
   return (wedgeUnit(unit)?.orientations.map((o) => o.dims) ?? orientations(unit)).some(
-    ([l, w, h]) => l <= usableL + 0.01 && w <= usableW + 0.01 && h <= usableH + 0.01 && w <= doorW + 0.01 && h <= doorH + 0.01
+    ([l, w, h]) => l <= usableL + 0.01 && w <= usableW + 0.01 && h <= usableH + 0.01 && canEnter(spec, l, w, h, unit.isPallet)
   );
 }
 
@@ -175,6 +178,7 @@ function estimateRemainingCostLB(
 
 function compareComplete(a: State, b: State): number {
   return a.cost - b.cost || a.loads.length - b.loads.length ||
+    (a.skuLoads ?? 0) - (b.skuLoads ?? 0) || (a.groupLoads ?? 0) - (b.groupLoads ?? 0) ||
     (b.loads.at(-1)?.container.loadRate ?? 0) - (a.loads.at(-1)?.container.loadRate ?? 0);
 }
 
@@ -242,6 +246,8 @@ function addLoad(state: State, index: number, container: ContainerResult, option
     remaining: fixed.map((good, i) => state.remaining[i] - (placed.get(good.id) ?? 0)),
     counts,
     loads: [...state.loads, { container, optionIndex: index }],
+    ...(container.spec.keepSkuTogether && { skuLoads: (state.skuLoads ?? 0) + placed.size }),
+    ...(container.spec.strictGroups && { groupLoads: (state.groupLoads ?? 0) + new Set(container.items.map(factoryKey)).size }),
     cost: state.cost + optionCost(options[index]),
     autoQty: auto ? placed.get(auto.id) ?? state.autoQty : 0,
   };
@@ -249,20 +255,39 @@ function addLoad(state: State, index: number, container: ContainerResult, option
 
 function partitionCargo(
   units: PackedItem[], combination: number[], options: FleetOption[], order: number, hasTime: () => boolean, autoId?: number,
+  whole?: ReadonlySet<number>,
 ): Map<number, number>[] {
   const bins = combination.map((index) => ({ option: options[index], weight: 0, volume: 0, quantities: new Map<number, number>() }));
   // Construct groups in descending unit weight, density or volume, and choose the
   // bin with the lowest projected joint weight/volume utilization for each unit.
-  const sorted = [...units].sort([
-    (a: PackedItem, b: PackedItem) => b.weight - a.weight,
-    (a: PackedItem, b: PackedItem) => b.weight / itemVolume(b) - a.weight / itemVolume(a),
-    (a: PackedItem, b: PackedItem) => itemVolume(b) - itemVolume(a),
+  type Batch = Pick<PackedItem, "refId" | "count" | "weight"> & { volume: number };
+  const batches = new Map<number, Batch>();
+  const separate: Batch[] = [];
+  for (const item of units) {
+    const { refId, count, weight } = item;
+    const volume = itemVolume(item);
+    if (!whole?.has(item.refId)) {
+      separate.push({ refId, count, weight, volume });
+      continue;
+    }
+    const batch = batches.get(item.refId);
+    if (batch) {
+      batch.count += item.count;
+      batch.weight += item.weight;
+      batch.volume += volume;
+    } else {
+      batches.set(refId, { refId, count, weight, volume });
+    }
+  }
+  const sorted = [...batches.values(), ...separate].sort([
+    (a: Batch, b: Batch) => b.weight - a.weight,
+    (a: Batch, b: Batch) => b.weight / b.volume - a.weight / a.volume,
+    (a: Batch, b: Batch) => b.volume - a.volume,
   ][order]);
   for (let index = 0; index < sorted.length; index++) {
     if (!(index & 255) && !hasTime()) return [];
     const item = sorted[index];
-    const { weight } = item;
-    const volume = itemVolume(item);
+    const { weight, volume } = item;
     const score = (bin: (typeof bins)[number]) => {
       const load = (bin.weight + weight) / bin.option.spec.maxLoad;
       const space = (bin.volume + volume) / capacityVolume(bin.option);
@@ -278,6 +303,7 @@ function partitionCargo(
 
 function consolidateFleet(
   complete: State, options: FleetOption[], goods: Goods[], tryLoad: Trial, hasTime: () => boolean, auto?: Goods,
+  whole?: ReadonlySet<number>,
   onTail?: (tailSize: number, best: State) => void,
 ): State {
   let best = complete;
@@ -309,7 +335,7 @@ function consolidateFleet(
         if (combination.reduce((sum, index) => sum + options[index].spec.maxLoad, 0) < demand.weight ||
           combination.reduce((sum, index) => sum + capacityVolume(options[index]), 0) < demand.volume) return false;
         for (let order = 0; order < (combination.length === 1 ? 1 : 3) && hasTime(); order++) {
-          const groups = combination.length === 1 ? [cargo] : partitionCargo(units, combination, options, order, hasTime, auto?.id).map(cargoFor);
+          const groups = combination.length === 1 ? [cargo] : partitionCargo(units, combination, options, order, hasTime, auto?.id, whole).map(cargoFor);
           const loads = [...prefix];
           for (const [i, group] of groups.entries()) {
             if (!group.length) break;
@@ -319,6 +345,8 @@ function consolidateFleet(
           }
           if (loads.length !== prefix.length + combination.length) continue;
           const candidate = { ...best, loads, counts: [...counts], cost: best.cost - oldCost + cost };
+          if (whole) candidate.skuLoads = loads.reduce((n, l) => n + new Set(l.container.items.map(i => i.refId)).size, 0);
+          if (best.groupLoads) candidate.groupLoads = loads.reduce((n, l) => n + new Set(l.container.items.map(factoryKey)).size, 0);
           if (compareComplete(candidate, best) < 0) {
             best = candidate;
             return true;
@@ -351,6 +379,77 @@ function consolidateFleet(
   return best;
 }
 
+/** An unsuccessful trial is not proof of overflow. Only upper bounds may
+ * authorize a split. For a fixed box pose the axis grid bound is exact. */
+function singleSkuBound(good: Goods, option: FleetOption, gap: number, build: typeof buildItems) {
+  const { spec } = option;
+  const length = spec.l - 2 * gap;
+  const width = spec.w - 2 * gap;
+  const height = usableHeight(spec);
+  const weight = unitWeight(good);
+  const bound = Math.min(weight ? Math.floor(spec.maxLoad / weight) : Infinity,
+    Math.floor(length * width * height / unitVolume(good) + 1e-8));
+  if (!bound || isWedgeGood(good) || good.isPallet) return bound;
+  if (!canGoodFitOption(good, option, gap, build)) return 0;
+  const sample = build([{ ...good, qty: 1 }], { ...spec, gap })[0];
+  const poses = orientations(sample).filter(([l, w, h]) => l <= length && w <= width && h <= height && canEnter(spec, l, w, h));
+  if (!poses.length) return 0;
+  // Expand every footprint by the clearance on one side. At a fixed
+  // height all such rectangles are disjoint. Integrate over the height.
+  const area = (length + gap) * (width + gap);
+  const minArea = Math.min(...poses.map(([l, w]) => (l + gap) * (w + gap)));
+  const minH = Math.min(...poses.map(p => p[2]));
+  let layers = Math.floor(height / minH);
+  if (good.doNotStack) layers = 1;
+  if (good.maxLayers) layers = Math.min(layers, good.maxLayers);
+  const floor = poses.length === 1
+    ? Math.floor((length + gap) / (poses[0][0] + gap)) * Math.floor((width + gap) / (poses[0][1] + gap))
+    : Math.floor(area / minArea + 1e-8);
+  return Math.min(bound, floor * layers);
+}
+
+/** Generate alternative whole-SKU combinations for one cabinet. The next
+ * beam round reallocates the complement, including one-for-many swaps. */
+function batchVariants(goods: Goods[], option: FleetOption, whole: ReadonlySet<number>, strict: boolean): Goods[][] {
+  const bySize = [...goods].sort((a, b) => unitVolume(b) * toCount(b.qty) - unitVolume(a) * toCount(a.qty));
+  const variants = [goods];
+  const seen = new Set([goods.map(g => g.id).join(",")]);
+  const add = (batch: Goods[]) => {
+    const key = batch.map(g => g.id).join(",");
+    if (!batch.length || seen.has(key)) return;
+    seen.add(key);
+    variants.push(batch);
+  };
+  const size = capacityVolume(option);
+  const fits = (weight: number, volume: number) => weight <= option.spec.maxLoad && volume <= size;
+  for (const first of bySize.slice(0, 12)) {
+    const rest = bySize.filter(g => g !== first);
+    if (strict && first.group) rest.sort((a, b) => Number(b.group === first.group) - Number(a.group === first.group));
+    const batch: Goods[] = [];
+    let volume = 0, weight = 0;
+    for (const good of [first, ...rest]) {
+      const qty = toCount(good.qty);
+      const v = qty * unitVolume(good), w = qty * unitWeight(good);
+      if (whole.has(good.id) && !fits(weight + w, volume + v)) continue;
+      batch.push(good);
+      volume += v;
+      weight += w;
+    }
+    add(batch);
+    if (strict && first.group) add(goods.filter(g => g.group === first.group));
+    add([first]);
+    if (goods.length <= 8) add(rest);
+  }
+  if (goods.length <= 7) {
+    for (let mask = (1 << goods.length) - 2; mask > 0; mask--) {
+      const set = goods.filter((_, i) => mask & (1 << i));
+      const { weight, volume } = sumDemand(set);
+      if (fits(weight, volume)) add(set);
+    }
+  }
+  return variants;
+}
+
 export function solveFleet(
   job: PackingJob, options: FleetOption[], fixed: Goods[], auto: Goods | undefined,
   engine: { buildItems: typeof buildItems; pack: typeof pack; calculateAutoQuantity: typeof calculateAutoQuantity },
@@ -371,8 +470,22 @@ export function solveFleet(
   const totalUnits = cargoCount(fixed);
   const large = totalUnits > 600;
   const mixedShapes = fixed.length > 1 && fixed.some(isWedgeGood);
+  const keepWhole = options.some(option => option.spec.keepSkuTogether);
+  const strict = options.some(option => option.spec.strictGroups);
+  const whole = new Set<number>();
+  const confirmed = new Set<number>();
   const initial: State = { remaining: fixed.map((good) => toCount(good.qty)), counts: options.map(() => 0), loads: [], cost: 0, autoQty: 0 };
   const types = options.map((_, index) => index).filter((index) => options[index].maxCount > 0);
+  const minimumLoads = keepWhole || strict ? minimumContainers(sumDemand(fixed), remainingStock(options, [])) : 0;
+  const factories = new Map<string, Goods[]>();
+  if (strict) {
+    for (const good of fixed) {
+      const key = factoryKey({ refId: good.id, group: good.group });
+      const batch = factories.get(key) ?? [];
+      batch.push(good);
+      factories.set(key, batch);
+    }
+  }
   let bestComplete: State | undefined;
   let bestPartial = initial;
   let trials = 0;
@@ -398,6 +511,11 @@ export function solveFleet(
     }
   };
   const isComplete = (state: State) => !state.remaining.some(Boolean) && (!auto || state.autoQty > 0);
+  // With equal rates a minimum-count fleet also meets the cost lower bound.
+  const equalRates = types.every(i => optionCost(options[i]) === optionCost(options[types[0]]));
+  const reachedMinimum = () => (keepWhole || strict) && !auto && equalRates && bestComplete &&
+    bestComplete.loads.length === minimumLoads && (!keepWhole || bestComplete.skuLoads === fixed.length) &&
+    (!strict || bestComplete.groupLoads === factories.size);
   const canOpen = (state: State, index: number) => state.counts[index] < options[index].maxCount &&
     (job.fleetMaxTotal === undefined || state.loads.length < job.fleetMaxTotal);
   const consider = (state: State) => {
@@ -415,12 +533,11 @@ export function solveFleet(
     } catch (error) {
       // The explicit lock is valid for the SKU but this cabinet's door can reject it.
       const locked = manualOrientationLock(good);
-      if (!locked || (locked[1] <= (option.spec.doorW || option.spec.w) + 0.01 &&
-        locked[2] <= (option.spec.doorH || option.spec.h) + 0.01)) throw error;
+      if (!locked || canEnter(option.spec, ...locked)) throw error;
       return [];
     }
   });
-  const tryLoad: Trial = (index, goods, fillAuto = false, recovery = false, searchDeadline = deadline) => {
+  const trial: Trial = (index, goods, fillAuto = false, recovery = false, searchDeadline = deadline) => {
     const option = options[index];
     const key = `${index}|${fillAuto}|${goods.map((good) => `${good.id}:${good.qty}`).join(",")}`;
     const cached = trialMemo.get(key);
@@ -449,24 +566,32 @@ export function solveFleet(
       if (!units?.length) return undefined;
       let best: ContainerResult | undefined;
       let bestAccess = false;
-      for (const [i, order] of orders.entries()) {
-        if (i > 0 && (recovery || timedOut || units.length > 400 || Date.now() >= trialDeadline)) break;
+      // A tempting rooftop slot can disconnect the rest of a factory's load.
+      // Retry with separate floor zones before changing the packing direction.
+      const strategies = orders.map(order => ({ order, separateFloors: false }));
+      if (strict && !option.spec.sameSkuStackOnly && hasMultipleFactories(selected)) {
+        strategies.splice(1, 0, { order: job.order, separateFloors: true });
+      }
+      for (const [i, { order, separateFloors }] of strategies.entries()) {
+        // In recovery a failed first door path must not discard an unused cabinet.
+        if (i > 0 && ((recovery && best) || timedOut || Date.now() >= trialDeadline)) break;
+        if (i > 0 && units.length > 400 && !separateFloors && !recovery) break;
         // pack finalizes every nonempty container through the independent physical validator.
         const trialSelection = autoQuantity && selection === "default" ? "autoQuantity" : selection;
-        const result = attempt(() => engine.pack(units, option.spec, job.gap, order, true, trialSelection));
+        const result = attempt(() => engine.pack(units, option.spec, job.gap, order, true, trialSelection, separateFloors));
         if (result?.budgetExhausted) timedOut = exhausted = true;
         if (!result || (autoQuantity && result.unplaced.length)) continue;
         const candidate = result.containers[0];
         if (!candidate?.items.length) continue;
         const plan = result._plans?.[result._planSel ?? 0];
-        const verified = !trialSelection || (plan?.orderLoadable ?? plan?.loadable ??
-          Boolean(attempt(() => loaderSequence(candidate.items, candidate.spec))));
-        if (trialSelection === "autoQuantity" && !verified) continue;
+        const verified = strict || keepWhole ? Boolean(attempt(() => loaderSequence(candidate.items, candidate.spec))) :
+          !trialSelection || (plan?.orderLoadable ?? plan?.loadable ?? Boolean(attempt(() => loaderSequence(candidate.items, candidate.spec))));
+        if ((strict || keepWhole || trialSelection === "autoQuantity") && !verified) continue;
         if (placedCount(candidate) > placedCount(best) || (placedCount(candidate) === placedCount(best) &&
           (verified !== bestAccess ? verified : candidate.loadRate > (best?.loadRate ?? 0)))) {
           best = candidate;
           bestAccess = verified;
-          if (options.length === 1 && result?._plans?.length) {
+          if (options.length === 1 && result?._plans?.length && (!(keepWhole || strict) || job.goods.length === 1)) {
             uniformPlans.set(candidate, { _plans: result._plans, _planSel: result._planSel });
           }
         }
@@ -495,7 +620,60 @@ export function solveFleet(
     return best;
   };
 
+  // Retry from scratch after rejecting partial batches. Removing them from
+  // a placed layout could leave unsupported cartons or invalidate a route.
+  const requested = new Map(fixed.map(g => [g.id, toCount(g.qty)]));
+  const tryLoad: Trial = (index, goods, fillAuto, recovery, until) => {
+    if (!keepWhole) return trial(index, goods, fillAuto, recovery, until);
+    let selected = goods.filter(g => !whole.has(g.id) || g.qty === requested.get(g.id));
+    while (selected.length || (fillAuto && !goods.length)) {
+      const load = trial(index, selected, fillAuto, recovery, until);
+      if (!load) return;
+      const counts = new Map<number, number>();
+      for (const item of load.items) counts.set(item.refId, (counts.get(item.refId) ?? 0) + item.count);
+      const retry = selected.filter(g => !whole.has(g.id) || !counts.has(g.id) || counts.get(g.id) === requested.get(g.id));
+      if (retry.length === selected.length) return load;
+      selected = retry;
+    }
+  };
+
   try {
+    // For grouped cartons, first try a full allocation across the actual fleet.
+    // This trial never splits a SKU or a factory. Other searches remain available
+    // if the geometry, rate, handling rules or time limit rule it out.
+    if (strict && !auto && minimumLoads >= (job.loadPlan ? 1 : 2) && minimumLoads <= factories.size &&
+      minimumLoads <= (job.fleetMaxTotal ?? Infinity) && totalUnits <= MAX_PACKING_ITEMS &&
+      !job.uniformOrientation && fixed.every(g => !g.isPallet && !isWedgeGood(g) && !manualOrientationLock(g))) {
+      setPackingDeadline(Math.min(deadline, startedAt + (job.spec.manualGroupOrder ? 1200 : 500)));
+      try {
+        const units = engine.buildItems(fixed, { ...options[types[0]].spec, gap: job.gap });
+        const plan = sectionFleet(options, minimumLoads, job.gap, units, options[types[0]].spec.groupOrder ?? [...factories.keys()]);
+        if (plan) {
+          let state = initial;
+          for (const { index, container } of plan) state = addLoad(state, index, container, options, fixed);
+          if (isComplete(state)) consider(state);
+        }
+      } catch (error) {
+        if ((error as { code?: string }).code !== "PACKING_TIMEOUT") throw error;
+      } finally {
+        setPackingDeadline(previousDeadline);
+      }
+    }
+    if (keepWhole && !reachedMinimum() && types.length && job.fleetMaxTotal !== 0) {
+      for (const good of fixed) {
+        setPackingDeadline(previousDeadline);
+        const possible = types.filter(i => singleSkuBound(good, options[i], job.gap, engine.buildItems) >= toCount(good.qty));
+        if (!possible.length) continue;
+        whole.add(good.id);
+        for (const index of possible) {
+          if (!hasTime()) break;
+          if (placedCount(trial(index, [good])) === good.qty) {
+            confirmed.add(good.id);
+            break;
+          }
+        }
+      }
+    }
     progress?.finish("prepare", progress.text("cargoSummary", { skus: job.goods.length, units: totalUnits }), 0, metrics());
 
     // Try all remaining SKUs first, advancing the incumbent after each validated cabinet.
@@ -509,10 +687,26 @@ export function solveFleet(
       progress?.skip("baseline", progress.text("noAvailableTypes"), metrics());
     }
     for (const [position, index] of baselineTypes.entries()) {
+      if (reachedMinimum()) break;
       let state = initial;
       let attempted = false;
       const remainingTypes = baselineTypes.length - position - 1;
       const baselineDeadline = deadline - Math.min(500, budget / (baselineTypes.length + 1)) * remainingTypes;
+      // When every factory can have its own cabinet at the volume/weight
+      // lower bound, try that allocation before an expensive mixed trial.
+      if (!auto && factories.size > 1 && factories.size === minimumLoads &&
+        minimumLoads <= Math.min(options[index].maxCount, job.fleetMaxTotal ?? Infinity)) {
+        let grouped = initial;
+        for (const batch of factories.values()) {
+          if (!hasTime(baselineDeadline)) break;
+          attempted = true;
+          const load = tryLoad(index, batch, false, false, baselineDeadline);
+          if (!load || placedCount(load) !== cargoCount(batch)) break;
+          grouped = addLoad(grouped, index, load, options, fixed);
+          consider(grouped);
+        }
+        if (isComplete(grouped)) state = grouped;
+      }
       while (!isComplete(state) && canOpen(state, index) && hasTime(baselineDeadline)) {
         if (progress && !attempted && position > 0) {
           progress.update("baseline", progress.text("baselineTrial", {
@@ -523,7 +717,7 @@ export function solveFleet(
         const goods = remainingGoods(fixed, state);
         const availableCabinets = Math.min(options[index].maxCount - state.counts[index], (job.fleetMaxTotal ?? Infinity) - state.loads.length);
         let load: ContainerResult | undefined;
-        if (mixedShapes && goods.length > 1 && availableCabinets > 1) {
+        if (mixedShapes && !keepWhole && !strict && goods.length > 1 && availableCabinets > 1) {
           const share = Math.min(availableCabinets, Math.max(2, Math.ceil(sumDemand(goods).volume / capacityVolume(options[index]))));
           const portion = goods.map((good) => ({ ...good, qty: Math.ceil(toCount(good.qty) / share) }));
           load = tryLoad(index, portion, false, false, baselineDeadline);
@@ -536,6 +730,19 @@ export function solveFleet(
         }
         state = addLoad(state, index, load, options, fixed, auto);
         consider(state);
+      }
+      // A same-type baseline can stop with stock of another type still unused.
+      // Extend it before spending the remaining time on first-cabinet variants.
+      if (strict && !auto && state.loads.length && !isComplete(state)) {
+        for (const other of baselineTypes) {
+          if (other === index) continue;
+          while (!isComplete(state) && canOpen(state, other) && hasTime(baselineDeadline)) {
+            const load = tryLoad(other, remainingGoods(fixed, state), false, false, baselineDeadline);
+            if (!load) break;
+            state = addLoad(state, other, load, options, fixed);
+            consider(state);
+          }
+        }
       }
       if (progress && attempted) {
         checkedTypes++;
@@ -555,7 +762,7 @@ export function solveFleet(
     );
     reportingSearch = !!progress;
     let beam = [initial];
-    while (beam.length && hasTime()) {
+    while (beam.length && !reachedMinimum() && hasTime()) {
       if (progress) {
         round++;
         if (round === 1) {
@@ -573,12 +780,14 @@ export function solveFleet(
           const option = options[index];
           if (!hasTime()) break;
           if (bestComplete && state.cost + optionCost(option) > bestComplete.cost + COST_EPS) continue;
-          if (mixedShapes && bestComplete && state.cost + optionCost(option) >= bestComplete.cost - COST_EPS &&
+          if (mixedShapes && !keepWhole && !strict && bestComplete && state.cost + optionCost(option) >= bestComplete.cost - COST_EPS &&
             state.loads.length + 1 >= bestComplete.loads.length) continue;
-          for (const variant of cargoVariants(goods, option, large)) {
+          const variants = keepWhole || strict ? batchVariants(goods, option, whole, strict) : cargoVariants(goods, option, large);
+          for (const variant of variants) {
             if (!hasTime()) break;
             const load = tryLoad(index, variant);
             if (load) candidates.push(addLoad(state, index, load, options, fixed, auto));
+            if ((keepWhole || strict) && load && placedCount(load) === cargoCount(goods)) break;
           }
         }
         // Reserve automatic cargo for the last cabinet and open an auto-only cabinet
@@ -607,11 +816,12 @@ export function solveFleet(
           if (!bestComplete || projectedCost <= bestComplete.cost + COST_EPS) next.push({ state: candidate, projectedCost });
         }
       }
-      beam = selectBeam(next, fixed, large ? 2 : 6);
+      beam = selectBeam(next, fixed, keepWhole ? 12 : large ? 2 : 6);
     }
     reportingSearch = false;
     if (progress) {
-      if (round) progress.finish("search", progress.text("searchSummary", { round, trials }), 0, metrics());
+      if (reachedMinimum()) progress.finish("search", progress.text("lowerBound"), 0, metrics());
+      else if (round) progress.finish("search", progress.text("searchSummary", { round, trials }), 0, metrics());
       else progress.finish("search", progress.text("budgetReached"), 0, metrics());
     }
 
@@ -683,11 +893,13 @@ export function solveFleet(
       minCost: Number.isFinite(referenceCost) ? referenceCost : 0,
       hasExplicitCosts, costComplete,
     };
-    const canImprove = bestComplete && (bestComplete.cost > benchmark.minCost + COST_EPS || bestComplete.loads.length > benchmark.minContainers);
+    const canImprove = bestComplete && !reachedMinimum() &&
+      (bestComplete.cost > benchmark.minCost + COST_EPS || bestComplete.loads.length > benchmark.minContainers);
     if (bestComplete && bestComplete.loads.length >= 2 && canImprove && hasTime()) {
       const before = bestComplete;
       let consolidating = false;
       bestComplete = consolidateFleet(bestComplete, options, auto ? [...fixed, auto] : fixed, tryLoad, hasTime, auto,
+        keepWhole ? whole : undefined,
         progress && ((count, best) => {
           if (!consolidating) {
             consolidating = true;
@@ -723,11 +935,20 @@ export function solveFleet(
       }
       units = units.flatMap(unpackUnplacedWedge);
       const diagnosis = diagnoseFleetUnplaced({ item: units[0] ?? null, good, options, counts: winner.counts,
-        fleetMaxTotal: job.fleetMaxTotal, gap: job.gap, exhausted, lang: job.lang });
+        fleetMaxTotal: job.fleetMaxTotal, assigned: !!job.loadPlan, gap: job.gap, exhausted, lang: job.lang });
+      if (whole.has(good.id)) {
+        diagnosis.reason += " " + translate(job.lang, confirmed.has(good.id) ? "results.wholeBatch" : "results.unknownBatch");
+      } else if (strict) diagnosis.reason += " " + translate(job.lang, "results.groupLimit");
       if (units.length) unplaced.push(...units.map((item) => ({ ...item, ...diagnosis })));
       else unplaced.push({ refId: good.id, name: good.name, count: toCount(good.qty), weight: unitWeight(good) * toCount(good.qty), ...diagnosis });
     }
-    const containers = winner.loads.map(({ container, optionIndex }, index) => {
+    const loads = [...winner.loads];
+    if (job.spec.manualGroupOrder) {
+      const stages = new Map(job.spec.groupOrder?.map((key, i) => [key, i]));
+      const firstStage = (load: State["loads"][number]) => stages.get(factoryKey(load.container.items[0])) ?? Infinity;
+      loads.sort((a, b) => firstStage(a) - firstStage(b));
+    }
+    const containers = loads.map(({ container, optionIndex }, index) => {
       const cost = options[optionIndex].cost;
       return { ...container, index, ...(cost === undefined ? {} : { fleetUnitCost: cost }) };
     });

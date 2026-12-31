@@ -15,6 +15,7 @@
  */
 import { ORIENTATION_CODES, type Goods, type Lang, type OrientationCode } from "./types";
 import { fitCount, toMm, usableHeight } from "./units";
+import { canEnter } from "./tiltLoading";
 import { isWedgeGood } from "./wedge";
 
 export type Dims = [number, number, number];
@@ -285,8 +286,6 @@ export function chooseUniformOrientation(
   gap: number,
   allowedOrientationCodes: readonly OrientationCode[] | undefined = good.allowedOrientations?.length ? effectiveOrientationCodes(good) : undefined,
 ): Dims | null {
-  const doorW = Number(spec.doorW) || Number(spec.w);
-  const doorH = Number(spec.doorH) || Number(spec.h);
   const candidates = orientations({
     L: toMm(good.l),
     W: toMm(good.w),
@@ -299,7 +298,7 @@ export function chooseUniformOrientation(
     noSideLay: good.noSideLay,
     noStand: good.noStand,
     doNotRoll: good.doNotRoll,
-  }, allowedOrientationCodes).filter((o) => o[1] <= doorW + 0.01 && o[2] <= doorH + 0.01 &&
+  }, allowedOrientationCodes).filter((o) => canEnter(spec, ...o) &&
     (!(Number(spec.topGap) > 0) || o[2] <= usableHeight(spec) + 0.01));
   if (!candidates.length) return null;
   const gapValue = Math.max(0, +gap || 0);
@@ -346,7 +345,7 @@ export function resolveOrientationLock(
   if (locked && (!codes || codes.some((code) => code === good.orientation))) {
     const doorW = Number(spec.doorW) || Number(spec.w);
     const doorH = Number(spec.doorH) || Number(spec.h);
-    if (locked[1] > doorW + 0.01 || locked[2] > doorH + 0.01) {
+    if (!canEnter(spec, ...locked)) {
       throw new Error(
         "货物「" +
           good.name +

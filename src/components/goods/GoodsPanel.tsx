@@ -164,6 +164,7 @@ export function GoodsPanel({ onCollapse, distribution, onShowContainer, onShowUn
                     <span className="sku-row-body">
                       <span className="sku-row-title"><strong title={good.name}>{good.name}</strong><span>{quantity}</span></span>
                       <span className="sku-row-meta">
+                        {good.group?.trim() && <span className="sku-tag max-w-full truncate" title={good.group}>{good.group}</span>}
                         {good.l > 0 && good.w > 0 && good.h > 0 ? (
                           <span>{[good.l, good.w, good.h].map((value) => dimToDisplay(value, unit).toLocaleString(lang)).join("×")} {unit}</span>
                         ) : (

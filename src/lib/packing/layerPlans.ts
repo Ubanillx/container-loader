@@ -87,7 +87,7 @@ function trimRegions(regions: LayerRegion[], remove: number, gap: number): Layer
   return kept;
 }
 
-function floorPlan(spec: ContainerSpec, gap: number, poses: Dims[], top: boolean): FloorPlan {
+export function floorPlan(spec: Pick<ContainerSpec, "l" | "w">, gap: number, poses: Dims[], top: boolean): FloorPlan {
   const length = spec.l - 2 * gap;
   const width = spec.w - 2 * gap;
   const fit = (space: number, unit: number) => Math.max(0, Math.floor((space + gap + 1e-9) / (unit + gap)));
@@ -122,7 +122,7 @@ function floorPlan(spec: ContainerSpec, gap: number, poses: Dims[], top: boolean
   return { height: poses[0][2], regions: best, total: bestCount, top };
 }
 
-function layerOrders(indices: number[]): number[][] {
+export function layerOrders(indices: number[]): number[][] {
   if (indices.length <= 1) return [indices];
   return indices.flatMap((index) => layerOrders(indices.filter((other) => other !== index)).map((rest) => [index, ...rest]));
 }
@@ -161,6 +161,11 @@ function describeLayers(regions: LayerRegion[]): LayerPlan {
   return { regions, total: layerCounts.reduce((sum, n) => sum + n, 0), perLayer: layerCounts[0], layers: counts.size, layerCounts };
 }
 
+export function doorColumn(nx: number, start: number, length: number, gap: number, columns = 1) {
+  const remaining = Math.max(0, nx - columns);
+  return { remaining, removed: nx - remaining, x: start + remaining * (length + gap) };
+}
+
 /** Free a lift lane at the threshold. Try turning the last column against either
  * wall before dropping it. Always start with the untrimmed layer so a payload
  * limit doesn't remove cartons from the far end as well. */
@@ -170,9 +175,9 @@ function repairDoorEnd(regions: LayerRegion[], spec: ContainerSpec, gap: number,
   const end = (r: LayerRegion) => r.ox + r.nx * (r.uL + gap) - gap;
   const last = regions.filter((r) => r.oz === top.oz).sort((a, b) => end(b) - end(a))[0];
   const shortened = regions.filter((r) => r !== last);
-  if (last.nx > 1) shortened.push({ ...last, nx: last.nx - 1, n: last.n - last.ny });
+  const { remaining, x } = doorColumn(last.nx, last.ox, last.uL, gap);
+  if (remaining) shortened.push({ ...last, nx: remaining, n: remaining * last.ny });
   const trials: LayerRegion[][] = [];
-  const x = end(last) - last.uL;
   if (last.uW < last.uL && candidates.some(([l, w, h]) => l === last.uW && w === last.uL && h === last.uH)) {
     const rows = Math.min(last.ny, Math.floor((spec.w - gap) / (last.uL + gap)));
     const right = spec.w - rows * (last.uL + gap);
@@ -195,6 +200,32 @@ function repairDoorEnd(regions: LayerRegion[], spec: ContainerSpec, gap: number,
       return plan;
     }
   }
+}
+
+/** Enumerate height allocations using carton counts and physical stack depths. */
+export function layerCombinations(floors: { height: number; total: number; top: boolean; depth?: number; limit?: number }[],
+  available: number, maxLayers: number, maxKinds = floors.length) {
+  const combinations: { counts: number[]; total: number; height: number }[] = [];
+  let visited = 0;
+  function enumerate(index: number, counts: number[], height: number, layers: number, total: number, kinds: number): void {
+    if (++visited > MAX_COMBINATIONS) return;
+    if (!(visited & 255)) checkPackingTime();
+    if (index === floors.length) {
+      if (kinds > 1) combinations.push({ counts, total, height });
+      return;
+    }
+    const floor = floors[index];
+    const depth = floor.depth ?? 1;
+    const limit = kinds === maxKinds ? 0 : Math.min(Math.floor((available - height + 1e-9) / floor.height),
+      Math.floor((maxLayers - layers) / depth),
+      Math.floor((MAX_PACKING_ITEMS - total) / floor.total), floor.top ? 1 : floor.limit ?? MAX_LAYERS);
+    for (let count = limit; count >= 0 && visited <= MAX_COMBINATIONS; count--) {
+      enumerate(index + 1, [...counts, count], height + count * floor.height, layers + count * depth,
+        total + count * floor.total, kinds + Number(count > 0));
+    }
+  }
+  enumerate(0, [], 0, 0, 0, 0);
+  return combinations.sort((a, b) => b.total - a.total || a.height - b.height);
 }
 
 /**
@@ -225,24 +256,7 @@ export function layerCombinationPlans(sample: PackedItem, spec: ContainerSpec, g
   // Each physical height has at most one ordinary and one top-only floor.
   // The six orientations therefore yield at most three distinct heights.
   const maxLayers = Math.min(MAX_LAYERS, Number(sample.maxLayers) || MAX_LAYERS);
-  const combinations: { counts: number[]; total: number; height: number }[] = [];
-  let visited = 0;
-  function enumerate(index: number, counts: number[], height: number, layers: number, total: number): void {
-    if (++visited > MAX_COMBINATIONS) return;
-    if (!(visited & 255)) checkPackingTime();
-    if (index === floors.length) {
-      if (counts.filter((count) => count > 0).length > 1) combinations.push({ counts, total, height });
-      return;
-    }
-    const floor = floors[index];
-    const limit = Math.min(Math.floor((usableHeight(spec) - height + 1e-9) / floor.height), maxLayers - layers,
-      Math.floor((MAX_PACKING_ITEMS - total) / floor.total), floor.top ? 1 : MAX_LAYERS);
-    for (let count = limit; count >= 0 && visited <= MAX_COMBINATIONS; count--) {
-      enumerate(index + 1, [...counts, count], height + count * floor.height, layers + count, total + count * floor.total);
-    }
-  }
-  enumerate(0, [], 0, 0, 0);
-  combinations.sort((a, b) => b.total - a.total || a.height - b.height);
+  const combinations = layerCombinations(floors, usableHeight(spec), maxLayers);
   const plans: LayerPlan[] = [];
   const original = new Map<LayerPlan, LayerRegion[]>();
   let trials = 0;

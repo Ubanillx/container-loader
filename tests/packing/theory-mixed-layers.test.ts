@@ -64,7 +64,11 @@ describe("混层理论容量与实装共用候选", () => {
       expect(result.unplaced).toEqual([]);
       expect(loaderSequence(container.items, container.spec)).toHaveLength(144);
       const steps = buildLoadingGuide(container, "inside", goods);
-      expect(steps).toHaveLength(12);
+      expect(steps.at(-1)?.cumulative).toBe(144);
+      const firstTop = steps.findIndex(step => step.zFrom === 2200);
+      const lastBase = steps.findLastIndex(step => step.zFrom === 0);
+      expect(firstTop).toBeGreaterThan(0);
+      expect(firstTop).toBeLessThan(lastBase);
       expect(steps.some(({ accessWarning }) => accessWarning)).toBe(false);
     }
   });
@@ -258,16 +262,16 @@ describe("混层理论容量与实装共用候选", () => {
     expect(revalidateContainer(container, limits, 0).ok).toBe(true);
   });
 
-  it("异形自动数量可以选用顺序已确认的散放布局", () => {
+  it("异形箱混层后优先采用已验证的门端留位，保留散放布局", () => {
     const good = makeGood({ shape: "l_shaped", l: 600, w: 400, h: 400, l2: 300, h2: 200, qty: 0 });
-    expect(theoryCapacity(spec, 0, good)).toMatchObject({ total: 800 });
+    expect(theoryCapacity(spec, 0, good)).toMatchObject({ total: 946, layerCounts: [220, 220, 220, 146, 140] });
     const { result } = runPackingJob({ ...makeJob([good], spec, { order: "inside" }), palletCartonRules: true });
     const [container] = result.containers;
-    expect(result.autoFilled?.qty).toBe(800);
+    expect(result.autoFilled?.qty).toBe(946);
     expect(result._plans?.map(({ total, loadable, recommended }) => [total, loadable, recommended])).toEqual([
-      [800, true, true], [780, true, false], [110, true, false],
+      [952, false, false], [946, true, true], [110, true, false],
     ]);
-    expect(loaderSequence(container.items, spec)).toHaveLength(800);
+    expect(loaderSequence(container.items, spec)).toHaveLength(946);
     expect(revalidateContainer(container, spec, 0).ok).toBe(true);
   });
 
